@@ -13,8 +13,10 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod'
 
 const UPSTREAM_REPOSITORY = 'margelo/nitro-ui'
-/** The folders of the suite in the upstream repository: the test files, and the servers its networking tests call. */
-export const SUITE_DIRECTORIES = ['apps/example/__tests__', 'apps/example/test-server'] as const
+/** The upstream app the suite belongs to. The suite keeps its path here, as its tests import upstream packages by relative path. */
+export const SUITE_APP = 'apps/example'
+/** The parts of the suite in the upstream repository: the test files, the servers its networking tests call, and the app's public environment. */
+export const SUITE_MEMBERS = [`${SUITE_APP}/__tests__`, `${SUITE_APP}/test-server`, `${SUITE_APP}/.env`] as const
 const STAMP_FILE = 'VERSION'
 
 /**
@@ -25,6 +27,7 @@ const STAMP_FILE = 'VERSION'
 export const UPSTREAM_SUITE_COMMITS: Readonly<Record<string, string>> = {
   '0.5.0': '0d462c76e77fdb9225004b9da276f9e939e2ec42',
   '0.6.1': '069a53a5bb62a13b3ad681419e7ad5a87550131a',
+  '0.8.0': '3cb76308541e0ff621db7cb95c15f9bd9ba5d631',
 }
 
 /** The upstream git tag of a NitroUI release. Refuses anything that isn't a release version, such as a branch name. */
@@ -49,7 +52,7 @@ export function upstreamSuiteCommit(version: string, commits: Readonly<Record<st
     throw new Error(
       `No upstream commit is pinned for NitroUI ${version}, so its harness suite can't be fetched. ` +
       `Resolve the tag with \`git ls-remote https://github.com/${UPSTREAM_REPOSITORY} refs/tags/${tag}\`, read what changed in ` +
-      `${SUITE_DIRECTORIES.join(' and ')} since the last pinned release, and add the commit to UPSTREAM_SUITE_COMMITS in scripts/upstreamHarness.ts.`,
+      `${SUITE_MEMBERS.join(', ')} since the last pinned release, and add the commit to UPSTREAM_SUITE_COMMITS in scripts/upstreamHarness.ts.`,
     )
   }
   assertCommit(commit)
@@ -109,8 +112,8 @@ export async function downloadArchive(url: string, options: { attempts?: number;
 }
 
 /**
- * Downloads the suite of NitroUI `version` at its pinned commit and replaces `destination` with it: `__tests__/`,
- * `test-server/` and a `VERSION` stamp. `download` returns the archive's bytes, or `undefined` when there is none.
+ * Downloads the suite of NitroUI `version` at its pinned commit and replaces `destination` with it: `SUITE_MEMBERS`
+ * at their upstream paths and a `VERSION` stamp. `download` returns the archive's bytes, or `undefined` when there is none.
  * macOS only: the archive is extracted with the system's tar.
  */
 export async function fetchUpstreamSuite(options: {
@@ -132,17 +135,17 @@ export async function fetchUpstreamSuite(options: {
     throw new Error(`${UPSTREAM_REPOSITORY} has no commit ${commit}, which is pinned for NitroUI ${version} (${url}).`)
   }
 
-  // The archive is extracted on its own, outside the repository, and only the suite's folders are taken from it.
+  // The archive is extracted on its own, outside the repository, and only the suite is taken from it.
   const scratch = await mkdtemp(join(tmpdir(), 'nitro-ui-upstream-suite-'))
   try {
     const archivePath = join(scratch, 'source.tar.gz')
     const extracted = join(scratch, 'suite')
     await writeFile(archivePath, archive)
     await mkdir(extracted)
-    // Members are `nitro-ui-<commit>/apps/example/<folder>/...`; three components go.
-    const members = SUITE_DIRECTORIES.map((directory) => `*/${directory}`)
+    // Members are `nitro-ui-<commit>/apps/example/...`; the first component goes.
+    const members = SUITE_MEMBERS.map((member) => `*/${member}`)
     // By path: a GNU tar earlier in PATH needs other arguments for the member patterns.
-    const tar = Bun.spawn(['/usr/bin/tar', '-xzf', archivePath, '-C', extracted, '--strip-components', '3', ...members], {
+    const tar = Bun.spawn(['/usr/bin/tar', '-xzf', archivePath, '-C', extracted, '--strip-components', '1', ...members], {
       stdin: 'ignore',
       stdout: 'ignore',
       stderr: 'pipe',
@@ -150,10 +153,10 @@ export async function fetchUpstreamSuite(options: {
     const [status, errors] = await Promise.all([tar.exited, new Response(tar.stderr).text()])
     if (status !== 0) throw new Error(`Could not extract the suite from ${url}: ${errors.trim()}`)
     await assertPlainFiles(extracted)
-    const folders = (await readdir(extracted)).sort()
-    const expected = SUITE_DIRECTORIES.map((directory) => directory.split('/').at(-1) ?? '').sort()
-    if (JSON.stringify(folders) !== JSON.stringify(expected)) {
-      throw new Error(`Expected ${expected.join(' and ')} in ${url}, found ${folders.join(', ') || 'nothing'}. Did the upstream suite move?`)
+    const found = (await readdir(join(extracted, SUITE_APP))).map((name) => `${SUITE_APP}/${name}`).sort()
+    const expected = [...SUITE_MEMBERS].sort()
+    if (JSON.stringify(found) !== JSON.stringify(expected)) {
+      throw new Error(`Expected ${expected.join(', ')} in ${url}, found ${found.join(', ') || 'nothing'}. Did the upstream suite move?`)
     }
     await writeFile(join(extracted, STAMP_FILE), `${suiteStamp(version, commit)}\n`)
     await rm(destination, { recursive: true, force: true })
@@ -169,19 +172,29 @@ export async function fetchUpstreamSuite(options: {
   }
 }
 
+const oneLine = z.string().min(1).regex(/^[^\n\r]*$/, 'a name must be one line')
+
 const skipListSchema = z.strictObject({
+  /** Test files that can't be bundled here, so none of their tests can be skipped by name. */
+  files: z.array(z.strictObject({
+    /** The file's path in the upstream repository. */
+    file: oneLine,
+    /** Why it can't be bundled on this platform. */
+    reason: z.string().trim().min(1),
+  })),
   skip: z.array(z.strictObject({
     /** The test's `describe` names and its own name, outermost first. The report lists a test on one line. */
-    path: z.array(z.string().min(1).regex(/^[^\n\r]*$/, 'a name must be one line')).min(1),
+    path: z.array(oneLine).min(1),
     /** Why it can't pass on this platform. */
     reason: z.string().trim().min(1),
   })),
 })
 
-export type SkipEntry = z.infer<typeof skipListSchema>['skip'][number]
+export type SkipList = z.infer<typeof skipListSchema>
+export type SkipEntry = SkipList['skip'][number]
 
 /** Reads a skip list (JSON with comments). Every entry needs a reason. */
-export function parseSkipList(contents: string, path: string): SkipEntry[] {
+export function parseSkipList(contents: string, path: string): SkipList {
   const result = skipListSchema.safeParse(Bun.JSONC.parse(contents))
   if (result.success === false) {
     const issues = result.error.issues.map((issue) => `  ${issue.path.join('.')}: ${issue.message}`).join('\n')
@@ -193,7 +206,18 @@ export function parseSkipList(contents: string, path: string): SkipEntry[] {
     if (seen.has(name)) throw new Error(`Invalid ${path}: "${name}" is listed twice.`)
     seen.add(name)
   }
-  return result.data.skip
+  return result.data
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+/** A test file pattern that matches every file in `folder` except the listed ones. The harness only includes files by pattern. */
+export function suiteFilePattern(folder: string, files: SkipList['files']): string {
+  const prefix = `^${escapeRegExp(folder)}/`
+  if (files.length === 0) return prefix
+  return `${prefix}(?!(?:${files.map((entry) => escapeRegExp(entry.file)).join('|')})$)`
 }
 
 /** The name the harness matches `--test-name-pattern` against. */
@@ -207,7 +231,7 @@ function fullTestName(entry: SkipEntry): string {
  */
 export function skipTestNamePattern(entries: readonly SkipEntry[]): string | undefined {
   if (entries.length === 0) return undefined
-  const names = entries.map((entry) => fullTestName(entry).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
+  const names = entries.map((entry) => escapeRegExp(fullTestName(entry)))
   return `^(?!(?:${names.join('|')})$)`
 }
 

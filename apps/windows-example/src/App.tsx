@@ -24,10 +24,25 @@ import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
+/** The tab bar colors the self-test sets and takes away. */
+const tabColors = {
+  tabBarActiveTintColor: '#c026d3',
+  tabBarInactiveTintColor: '#0f766e',
+  tabBarBackgroundColor: '#fef3c7',
+  tabBarActiveIndicatorColor: '#dc2626',
+}
+const noTabColors = {}
+const recordTabPress = ({ route }: { route: { name: string } }) => ({
+  tabPress: () => {
+    probeState.tabs.presses += `${route.name},`
+  },
+})
+
 /** The example screens, navigation demos, dev loop probe and desktop tools. */
 export function App() {
   // The Stack tab's icon, a decoded image the self-test sets (1: the logo, 2: a one-color icon) and takes away (the Counter
   // tab's is a bundled image's loader).
+  const [hasTabColors, setHasTabColors] = useState(false)
   const [stackIcon, setStackIcon] = useState<NativeImage | undefined>(undefined)
   useEffect(() => {
     probeActions.stackTabIcon = (shown) => {
@@ -38,13 +53,15 @@ export function App() {
       const image = shown === 2 ? templateIcon : logo
       image.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
     }
+    probeActions.tabColors = (on) => setHasTabColors(on !== 0)
     return () => {
       delete probeActions.stackTabIcon
+      delete probeActions.tabColors
     }
   }, [])
   return (
     <NavigationContainer>
-      <Tab.Navigator>
+      <Tab.Navigator screenOptions={hasTabColors ? tabColors : noTabColors} screenListeners={recordTabPress}>
         <Tab.Screen name="Counter" component={CounterScreen} options={{ tabBarIcon: counterIcon }} />
         <Tab.Screen name="Gallery" component={GalleryScreen} />
         <Tab.Screen name="Desktop" component={DesktopScreen} />

@@ -32,11 +32,11 @@ Commands:
   prepare [--clean]
       Verify NitroUI/nitro-core versions, run the Windows nitrogen pass, and stage .nitro/windows (CMake project,
       stubs, Windows App SDK, C++/WinRT projection).
-  start [--port <port>]
+  start [--port <port>] [--env-file <file>]
       Start the NitroUI dev server with the Windows platform transform, on 127.0.0.1 only, on --port, else the port of
       NITRO_DEV_SERVER_URL, else 8081. Debug apps' output prints here.
       In its terminal, d builds and launches the Windows app and shift+d launches the last build.
-  build [--release [--symbols <directory>]] [--arch x64|arm64] [--jobs <n>] [--clean]
+  build [--release [--symbols <directory>]] [--arch x64|arm64] [--jobs <n>] [--clean] [--env-file <file>]
       Bundle JS and build windows/build/<Debug|Release>/<Name>.exe (x64) or windows/build/arm64/<Debug|Release>/<Name>.exe.
       --arch defaults to this PC's architecture; arm64 needs Visual Studio's "MSVC C++ ARM64/ARM64EC build tools".
       --symbols writes a Release build's PDB (line tables, for crash dumps) to <directory>, not next to the exe.
@@ -46,9 +46,9 @@ Commands:
       which has to answer before the app launches; --no-dev-server runs the JS bundled into the build. Release apps
       always run their own bundle, so --server goes with Debug runs that launch the app only.
       --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
-      Also takes build's --arch and --jobs; an x64 PC builds arm64 with --build-only but can't launch it.
+      Also takes build's --arch, --jobs and --env-file; an x64 PC builds arm64 with --build-only but can't launch it.
   package [--format zip|msix|folder] [--skip-build] [--cert <file.pfx> | --cert-thumbprint <sha1> | --test-cert]
-          [--timestamp-url <url>] [--arch x64|arm64] [--jobs <n>]
+          [--timestamp-url <url>] [--arch x64|arm64] [--jobs <n>] [--env-file <file>]
       Build Release and lay it out with the Windows App Runtime and the C++ runtime next to the exe, so it runs on a
       PC without either installed, in windows/dist/: a zip (default) of that folder, an MSIX, or only the folder.
       --cert-thumbprint signs with a certificate in the user's store (the choice for CI); --cert with a .pfx, imported
@@ -62,13 +62,15 @@ Commands:
 
 Global options:
   --root <directory>  Run against a specific app directory instead of the current directory (all but create).
+  --env-file <file>   Read the app's NITRO_PUBLIC_* variables from this file instead of its .env files
+                      (start, build, run and package). Relative to the app directory.
   --verbose           Print each tool command and all of its output.
   --version, -v       Print the nitro-ui-windows version.
   --help, -h          Show this help message.
 `
 
 const GLOBAL_OPTIONS = ['verbose', 'help', 'version']
-const BUILD_OPTIONS = ['root', 'arch', 'jobs']
+const BUILD_OPTIONS = ['root', 'arch', 'jobs', 'env-file']
 const RUN_OPTIONS = ['release', 'attach', 'build-only', 'skip-build', 'server', 'no-dev-server', ...BUILD_OPTIONS]
 
 /** The options each command takes, besides the global ones. */
@@ -81,7 +83,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   windows: RUN_OPTIONS,
   package: ['root', 'format', 'skip-build', 'cert', 'cert-thumbprint', 'test-cert', 'timestamp-url', ...BUILD_OPTIONS],
   create: ['no-install', 'package'],
-  start: ['root', 'port'],
+  start: ['root', 'port', 'env-file'],
 }
 
 /** `--arch`, checked; undefined (the PC's own architecture) when left out. */
@@ -124,6 +126,7 @@ try {
       server: { type: 'string' },
       'no-dev-server': { type: 'boolean', default: false },
       port: { type: 'string' },
+      'env-file': { type: 'string' },
       format: { type: 'string' },
       cert: { type: 'string' },
       'cert-thumbprint': { type: 'string' },
@@ -161,6 +164,7 @@ try {
     console.log(usage)
   } else {
     const root = command === 'create' ? '' : appRoot(resolve(values.root ?? process.cwd()))
+    const envFile = values['env-file'] === undefined ? undefined : resolve(root, values['env-file'])
     switch (command) {
       case 'doctor': {
         const { doctor } = await import('./doctor')
@@ -184,6 +188,7 @@ try {
           release: values.release,
           arch: archOption(values.arch),
           jobs: parseJobs(values.jobs),
+          envFile: envFile,
           clean: values.clean,
           symbols: values.symbols === undefined ? undefined : resolve(values.symbols),
           verbose: verbose,
@@ -203,6 +208,7 @@ try {
           release: values.release,
           arch: archOption(values.arch),
           jobs: parseJobs(values.jobs),
+          envFile: envFile,
           attach: values.attach,
           buildOnly: values['build-only'],
           skipBuild: values['skip-build'],
@@ -224,6 +230,7 @@ try {
           timestampUrl: values['timestamp-url'],
           arch: archOption(values.arch),
           jobs: parseJobs(values.jobs),
+          envFile: envFile,
           verbose: verbose,
         })
         break
@@ -238,7 +245,7 @@ try {
           }
         }
         const { startWindowsDevServer } = await import('./start')
-        await startWindowsDevServer({ root: root, port: port })
+        await startWindowsDevServer({ root: root, port: port, envFile: envFile })
         break
       }
       case 'create': {

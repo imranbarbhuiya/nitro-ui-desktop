@@ -334,7 +334,8 @@ public:
           "errors: over an app sheet the error sheet takes and keeps the focus, Escape dismisses it only, and the focus goes back",
           "errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
           "dev loop: a toast says when the dev server stops",
-          "dev loop: the app reconnects to the restarted dev server and reloads from it",
+          "dev loop: the app reconnects to the restarted dev server and keeps running while its code is the same",
+          "dev loop: the app reloads from the restarted dev server when its code changed meanwhile",
           "dev loop: a test run saves no bundle and does not remember its server",
       };
     }
@@ -564,9 +565,9 @@ private:
   void checkLoaded(Done done) {
     waitFor([] { return AppHost::rootWindow() != nullptr; }, [this, done](bool shown) {
       const auto& session = dev::currentSession();
-      const bool fromServer = session.has_value() && session->serverURL == _serverURL && !session->fromCache && session->appLoaded;
+      const bool fromServer = session.has_value() && session->serverURL == _serverURL && !session->offline && session->appLoaded;
       record("dev loop: the app loads its bundle from the dev server", shown && fromServer,
-             session.has_value() ? format("server %s, saved bundle %s, app loaded %s", session->serverURL.c_str(), session->fromCache ? "yes" : "no",
+             session.has_value() ? format("server %s, offline bundle %s, app loaded %s", session->serverURL.c_str(), session->offline ? "yes" : "no",
                                           session->appLoaded ? "yes" : "no")
                                  : std::string("no dev session"));
       _reloads = AppHost::reloadCount();
@@ -731,7 +732,7 @@ private:
         });
   }
 
-  /** Ctrl+R held down (a press and 4 repeats): one reload, one load, one download of each script. */
+  /** Ctrl+R held down (a press and 4 repeats): one reload, one load, one request each for the manifest and the two scripts. */
   void checkControlR(Done done) {
     const size_t reloads = AppHost::reloadCount();
     const uint64_t loads = dev::loadsStarted();
@@ -750,7 +751,7 @@ private:
                   const uint64_t loadsNow = dev::loadsStarted();
                   const uint64_t openedNow = dev::httpStats().opened;
                   record("dev loop: Ctrl+R held down reloads the app from the dev server once",
-                         reloaded && AppHost::reloadCount() == reloads + 1 && loadsNow == loads + 1 && openedNow == opened + 2 && fresh.ok,
+                         reloaded && AppHost::reloadCount() == reloads + 1 && loadsNow == loads + 1 && openedNow == opened + 3 && fresh.ok,
                          format("reloads %zu -> %zu, loads %llu -> %llu, requests %llu -> %llu, ", reloads, AppHost::reloadCount(),
                                 static_cast<unsigned long long>(loads), static_cast<unsigned long long>(loadsNow), static_cast<unsigned long long>(opened),
                                 static_cast<unsigned long long>(openedNow)) +
@@ -769,7 +770,7 @@ private:
   /** Reloads from the test's server (after a check that loaded from another), then `then`. */
   void backToTestServer(std::function<void(bool)> then) {
     const size_t back = AppHost::reloadCount();
-    dev::pendingServer() = dev::ServerChoice{_serverURL, false};
+    dev::pendingServer() = _serverURL;
     dev::DevSession::reload();
     waitFor(
         [this, back] {
@@ -853,7 +854,7 @@ private:
     const size_t reloads = AppHost::reloadCount();
     auto opened = std::make_shared<int>(0);
     dev::DevSession::reload();
-    dev::launcher::show([opened](const std::string&, bool) { ++*opened; }, [] {}, true);
+    dev::launcher::show([opened](const std::string&) { ++*opened; }, [] {}, true);
     const bool listShown = dev::launcher::visible();
     waitFor(
         [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
@@ -1102,7 +1103,7 @@ private:
     const std::string other = "http://localhost" + port;
     const size_t reloads = AppHost::reloadCount();
     const uint64_t superseded = dev::httpStats().superseded;
-    dev::pendingServer() = dev::ServerChoice{other, false};
+    dev::pendingServer() = other;
     // The chosen server's load starts, then a reload comes before its scripts are here.
     dev::DevSession::reload();
     dev::DevSession::reload();
@@ -1134,25 +1135,45 @@ private:
           [this, done, reloads, acknowledged](Seen toast) {
             record("dev loop: a toast says when the dev server stops", acknowledged && toast.ok, toast.detail);
             request("start-server", [this, done, reloads](bool acknowledged) {
-              waitFor(
-                  [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
-                  [this, done, reloads, acknowledged](bool reloaded) {
-                    until(
-                        [](Uia& uia) -> Seen {
-                          auto loading = loadingHidden(uia);
-                          const bool toastGone = !uia.roots.empty() && uia.byId(L"DevToast") == nullptr;
-                          return {toastGone && loading.ok, std::string(toastGone ? "toast gone" : "toast still shown") + ", " + loading.detail};
-                        },
-                        [this, done, reloads, reloaded, acknowledged](Seen back) {
-                          record("dev loop: the app reconnects to the restarted dev server and reloads from it",
-                                 acknowledged && reloaded && back.ok && dev::currentSession().has_value() && dev::currentSession()->serverURL == _serverURL,
-                                 format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
-                          done();
-                        });
+              until(
+                  [](Uia& uia) { return reconnected(uia); },
+                  [this, done, reloads, acknowledged](Seen back) {
+                    record("dev loop: the app reconnects to the restarted dev server and keeps running while its code is the same",
+                           acknowledged && back.ok && AppHost::reloadCount() == reloads,
+                           format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
+                    checkEditWhileDisconnected(done);
                   },
                   60'000);
             });
           });
+    });
+  }
+
+  static Seen reconnected(Uia& uia) {
+    auto loading = loadingHidden(uia);
+    const bool toastGone = !uia.roots.empty() && uia.byId(L"DevToast") == nullptr;
+    return {toastGone && loading.ok, std::string(toastGone ? "toast gone" : "toast still shown") + ", " + loading.detail};
+  }
+
+  void checkEditWhileDisconnected(Done done) {
+    const size_t reloads = AppHost::reloadCount();
+    request("stop-server", [this, done, reloads](bool stopped) {
+      request("edit-probe v1", [this, done, reloads, stopped](bool edited) {
+        request("start-server", [this, done, reloads, stopped, edited](bool started) {
+          waitFor(
+              [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
+              [this, done, reloads, stopped, edited, started](bool reloaded) {
+                until([](Uia& uia) { return reconnected(uia); }, [this, done, reloads, stopped, edited, started, reloaded](Seen back) {
+                  record("dev loop: the app reloads from the restarted dev server when its code changed meanwhile",
+                         stopped && edited && started && reloaded && back.ok && dev::currentSession().has_value() &&
+                             dev::currentSession()->serverURL == _serverURL,
+                         format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
+                  done();
+                });
+              },
+              60'000);
+        });
+      });
     });
   }
 
@@ -1243,7 +1264,7 @@ private:
       done();
       return;
     }
-    dev::loadFrom(_stubURL, false);
+    dev::loadFrom(_stubURL);
     // The stub answers app.js after 2 s: the loading indicator shows meanwhile, over the app still running.
     until(
         [](Uia& uia) -> Seen {
@@ -1297,7 +1318,7 @@ private:
   void checkDownloadWithoutWorker(Done done) {
     const uint64_t loads = dev::loadsStarted();
     dev::refuseWorkersForTest(true);
-    dev::loadFrom(_serverURL, false);
+    dev::loadFrom(_serverURL);
     dev::refuseWorkersForTest(false);
     until(
         [](Uia& uia) -> Seen {
@@ -1366,9 +1387,9 @@ private:
                 // As the app (a warning, which hides the loading indicator) and the dev client (the list again, then a
                 // failed load's error) do.
                 dev::errors::show("Dev loop probe warning", "Warning");
-                dev::launcher::show([](const std::string& url, bool saved) { dev::loadFrom(url, saved); }, nullptr, false);
+                dev::launcher::show([](const std::string& url) { dev::loadFrom(url); }, nullptr, false);
                 dev::launcher::showWithError(L"Dev loop probe: still not connected", "http://127.0.0.1:9",
-                                             [](const std::string& url, bool saved) { dev::loadFrom(url, saved); });
+                                             [](const std::string& url) { dev::loadFrom(url); });
                 until(
                     [](Uia& uia) -> Seen {
                       auto error = uia.byId(L"DevLauncherError");

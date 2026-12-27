@@ -1,6 +1,6 @@
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/NitroDefines.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -75,7 +75,7 @@ State& state() {
 }
 
 void reportCurrent() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 void installTeardownHook() {

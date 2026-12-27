@@ -4,7 +4,7 @@
 #include "DevInternal.hpp"
 
 #include "OverlayLayers.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 
@@ -101,7 +101,7 @@ UIState& state() {
 }
 
 void report() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 template <typename Function>
@@ -323,7 +323,7 @@ void refuse(const std::string& input) {
   s.errorMessage = wide(redactedServerURL(input)) + L" is not a server address. Enter one like http://127.0.0.1:8081.";
 }
 
-void select(const std::string& input, bool useSavedBundle) {
+void select(const std::string& input) {
   auto& s = state().launcher;
   const auto url = serverURL(input);
   if (!url.has_value()) {
@@ -334,7 +334,7 @@ void select(const std::string& input, bool useSavedBundle) {
   s.attemptedURL = *url;
   // Remembered once its app ran (DevSession.cpp), not when it is picked.
   if (auto onOpen = s.onOpen) {
-    onOpen(*url, useSavedBundle);
+    onOpen(*url);
   }
 }
 
@@ -366,7 +366,7 @@ void buildPicker(LauncherWindow& window) {
   const winrt::weak_ref<controls::TextBox> weakBox = box;
   auto connect = ui::button(L"Connect", [weakBox] {
     if (const auto box = weakBox.get()) {
-      select(winrt::to_string(box.Text()), false);
+      select(winrt::to_string(box.Text()));
     }
   });
   if (auto style = accentStyle()) {
@@ -379,7 +379,7 @@ void buildPicker(LauncherWindow& window) {
       args.Handled(true);
       guarded([&] {
         if (const auto box = weakBox.get()) {
-          select(winrt::to_string(box.Text()), false);
+          select(winrt::to_string(box.Text()));
         }
       });
     }
@@ -432,7 +432,7 @@ void updatePicker(Picker& picker) {
   }
   picker.saved.Children().Append(ui::text(L"Saved bundles", 14, true));
   for (size_t index = 0; index < saved.size(); ++index) {
-    auto open = ui::button(labels[index], [url = saved[index].serverURL] { select(url, true); });
+    auto open = ui::button(labels[index], [url = saved[index].serverURL] { select(url); });
     open.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
     open.HorizontalContentAlignment(mux::HorizontalAlignment::Left);
     picker.saved.Children().Append(open);
@@ -1005,7 +1005,7 @@ void switchServer() {
   }
   // No dev client to ask (a reload is on its way): the native list. What it picks loads directly; a reload through the
   // client would load the client's own server, as the next runtime's client may have its handler set by then.
-  launcher::show([](const std::string& url, bool useSavedBundle) { loadFrom(url, useSavedBundle); },
+  launcher::show([](const std::string& url) { loadFrom(url); },
                  hasAppWindow() ? std::function<void()>([] {}) : nullptr, false);
 }
 
@@ -1040,22 +1040,23 @@ void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs) {
   s.errorMessage.reset();
   if (auto pending = pendingServer()) {
     pendingServer().reset();
-    s.attemptedURL = pending->url;
-    onOpen(pending->url, pending->useSavedBundle);
+    const std::string url = *pending;
+    s.attemptedURL = url;
+    onOpen(url);
     return;
   }
   if (autoConnect) {
     if (const auto launch = launchServerURL()) {
       if (const auto url = serverURL(*launch)) {
         s.attemptedURL = *url;
-        onOpen(*url, false);
+        onOpen(*url);
         return;
       }
       refuse(*launch);
     } else {
       const std::string url = rememberedServerURL();
       s.attemptedURL = url;
-      onOpen(url, false);
+      onOpen(url);
       return;
     }
   }

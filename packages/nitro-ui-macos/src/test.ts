@@ -21,6 +21,8 @@ interface TestOptions {
   arch?: BuildArch
   jobs?: number
   scratchPath?: string
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
 }
 
@@ -57,6 +59,7 @@ export async function testMacOS(options: TestOptions): Promise<void> {
       arch: options.arch,
       jobs: options.jobs,
       scratchPath: options.scratchPath,
+      envFile: options.envFile,
       verbose: options.verbose,
     })
   }
@@ -81,6 +84,7 @@ export async function testMacOS(options: TestOptions): Promise<void> {
         outputPath: testOutputPath(root),
         reactCompiler: config.reactCompiler,
         plugins: config.bundlerPlugins,
+        envFile: options.envFile,
         patterns: patterns,
         // The native projects never hold the app's tests, and their build trees are large.
         ignored: [resolve(root, config.iosProject), join(root, 'macos'), join(root, '.nitro')],
@@ -93,7 +97,7 @@ export async function testMacOS(options: TestOptions): Promise<void> {
     if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
     const worker = Bun.spawn(command, {
       cwd: root,
-      env: { ...process.env, NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts') },
+      env: { ...process.env, NITRO_UI_MACOS_BUNDLER_DIRECTORY: bundlerDir },
       stdin: 'ignore',
       stdout: 'inherit',
       stderr: 'inherit',

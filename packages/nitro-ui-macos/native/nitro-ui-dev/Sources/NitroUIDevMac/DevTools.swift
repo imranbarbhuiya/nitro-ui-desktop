@@ -131,7 +131,7 @@ public enum NitroDevUIPreview {
     Launcher.shared.showWithError(
       errorMessage ?? "Could not connect to \(url): Could not connect to the server.",
       attemptedURL: url,
-      onOpen: { _, _ in },
+      onOpen: { _ in },
       onClose: onClose
     )
     return NSApp.windows.first { $0.isVisible && $0.title.contains("Dev Server") }

@@ -5,7 +5,7 @@ import NitroUIRuntime
 struct NitroStep0 {
   @MainActor
   static func main() {
-    let runtime = JSRuntime()
+    let runtime = JSRuntime(modules: .app)
     let script = """
     (function() {
       const Platform = globalThis.NitroModulesProxy.getHybridClass("core.Platform");

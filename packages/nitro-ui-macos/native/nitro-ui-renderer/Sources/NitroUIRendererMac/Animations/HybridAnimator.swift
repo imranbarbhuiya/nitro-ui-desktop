@@ -521,13 +521,10 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     self.animationsBlock = nil
     clearRecorded()
 
-    let previousSession = NitroAnimationContext.activeSession
-    NitroAnimationContext.activeSession = self
     do {
-      defer {
-        NitroAnimationContext.activeSession = previousSession
+      try NitroAnimationContext.performRecording(for: self) {
+        try animationsBlock.callSync()
       }
-      try animationsBlock.callSync()
     } catch {
       UIErrorHandler.report(error)
     }

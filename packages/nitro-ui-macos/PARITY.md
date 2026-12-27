@@ -1,6 +1,6 @@
-# NitroUI 0.6.1 macOS Feature Parity
+# NitroUI 0.8.0 macOS Feature Parity
 
-This matrix tracks every member of every Nitrogen spec in NitroUI `0.6.1` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.8.0` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
 
 `test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
 
@@ -17,6 +17,9 @@ Status legend:
 | `AnimationFrameScheduler` | `constructor` | `works` | CoreVideo display link with main-display and timer fallbacks |
 | `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Falls back to `CGMainDisplayID()` when display is asleep and 60 Hz timer on headless hosts; a frame that overruns gets the newest timestamp instead of a backlog; pauses while the app is hidden |
 | `AnimationFrameScheduler` | `cancelAnimationFrame()` | `works` | Cancels pending callback and stops display link when idle |
+| `ApplicationLifecycle` | `constructor` | `works` | Created by `Application` in JS |
+| `ApplicationLifecycle` | `state` | `Mac equivalent` | `active` while the app is frontmost, `inactive` while another app is, `background` while it is hidden; the app keeps running in all three |
+| `ApplicationLifecycle` | `addOnStateChangedListener()` | `works` | Calls back on each change; returning from `background` passes through `inactive`, as on iOS |
 | `Logger` | `static debug()` | `works` | Shared Apple `os.Logger` implementation |
 | `Logger` | `static info()` | `works` | Shared Apple `os.Logger` implementation |
 | `Logger` | `static warn()` | `works` | Shared Apple `os.Logger` implementation |
@@ -50,7 +53,7 @@ Status legend:
 | `Performance` | `constructor` | `works` | Shared Apple monotonic clock |
 | `Performance` | `timeOrigin` | `works` | Shared Apple monotonic clock |
 | `Performance` | `now()` | `works` | Shared Apple monotonic clock |
-| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.6.1 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
+| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.8.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
 | `Timers` | `constructor` | `works` | Shared Apple dispatch timers |
 | `Timers` | `setTimeout()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `clearTimeout()` | `works` | Shared Apple dispatch timers |
@@ -64,6 +67,8 @@ Status legend:
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
 | `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open(_:configuration:)` without blocking the main thread; rejects `file:` URLs (use `DesktopShell.openPath`) and scheme-less strings, like iOS rejects URLs no app can open |
+| `Linking` | `static canOpenURL()` | `works` | Asks Launch Services for an app that opens the URL; `false` for `file:` URLs and scheme-less strings, which `openURL` rejects. No `LSApplicationQueriesSchemes` entry is needed |
+| `Linking` | `static openSettings()` | `Mac equivalent` | Opens System Settings: macOS has no settings page per app |
 
 ## nitro-ui-runtime
 
@@ -71,7 +76,7 @@ Status legend:
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.6.1` |
+| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.8.0` |
 | `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, standard main menu (About, Services, Hide, Zoom, Full Screen, Bring All to Front), reopen, opened URLs kept until a handler is set, memory pressure, runtime reload that keeps the window frame, and Debug `DevLoader` hook |
 | JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
 
@@ -112,10 +117,11 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
 | `DevBundles` | `static getServerURL()` | `Mac equivalent` | Reads `-NitroUIDevServerURL`, Bonjour selection, or cached server URL |
-| `DevBundles` | `static isSavedBundle()` | `Mac equivalent` | Reports whether the active bundle came from local Debug cache |
+| `DevBundles` | `static getBundleID()` | `works` | The version of the running app bundle, which the dev server compares with its own |
+| `DevBundles` | `static isOfflineBundle()` | `works` | Whether the saved bundle runs because the server did not answer |
 | `DevBundles` | `static hasAppBundle()` | `Mac equivalent` | Reports whether `app.js` evaluated in the current session |
 | `DevBundles` | `static showLauncher()` | `Mac equivalent` | Shows AppKit Dev Server launcher window with Bonjour discovery, cached bundles, Retry, and Cancel (or Quit when there is no app to return to) |
-| `DevBundles` | `static openAfterRestart()` | `Mac equivalent` | Stores pending server URL and triggers full runtime reload |
+| `DevBundles` | `static openAfterRestart()` | `Mac equivalent` | Stores the server that the next runtime reload loads from |
 | `DevBundles` | `static hideLauncher()` | `Mac equivalent` | Closes the AppKit Dev Server launcher window |
 | `DevErrors` | `static setOnReload()` | `Mac equivalent` | Registers reload callback invoked by `Cmd+R` and Error Overlay Reload button |
 | `DevErrors` | `static configure()` | `Mac equivalent` | Configures dev server base URL for source-map symbolication and open-in-editor |
@@ -200,6 +206,10 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `NavigationTabs` | `attachTo()` | `Mac equivalent` | Attaches tab view controller to parent |
 | `NavigationTabs` | `removeFromParent()` | `Mac equivalent` | Detaches tab view controller |
 | `NavigationTabs` | `selectedIndex` | `works` | Gets and sets selected tab index |
+| `NavigationTabs` | `tabBarActiveTintColor` | `no-op by design` | Accepted; AppKit draws the tab control's labels and icons in system colors |
+| `NavigationTabs` | `tabBarInactiveTintColor` | `no-op by design` | Accepted; AppKit draws the tab control's labels and icons in system colors |
+| `NavigationTabs` | `tabBarBackgroundColor` | `Mac equivalent` | Fills the strip behind the segmented tab control |
+| `NavigationTabs` | `tabBarActiveIndicatorColor` | `Mac equivalent` | Fills the selected segment (`selectedSegmentBezelColor`) |
 | `NavigationTabs` | `addOnTabSelectedListener()` | `works` | Emits user-initiated tab changes |
 
 ## nitro-ui-renderer
@@ -221,16 +231,23 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ContainerView` | `constructor` | `works` | `NativeContainerView` supporting solid fills, gradients, shadows, corners, borders |
 | `ContainerView` | `setBackgroundGradient()` | `works` | `CAGradientLayer` with animated color, location, startPoint, endPoint, frame, and corner transitions |
 | `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for every shadow, with a `CAShapeLayer` mask clipping inset shadows and knocking outset shadows out of translucent fills; animates shadow color, radius, and path; accepts and ignores the Android-only `renderEffectOnAndroid` argument, as iOS does |
-| `Fonts` | `static registerFont()` | `works` | Registers bundled/file fonts via CoreText (`CTFontManagerRegisterFontsForURL`) |
+| `Fonts` | `static registerFont()` | `works` | Loads the font file with CoreText (`CTFontManagerCreateFontDescriptorFromData`) |
+| `Fonts` | `static hasFont()` | `works` | Whether `Text` can show the font now: the app packages it, or `registerFont` added it |
+| `Fonts` | `static expectFont()` | `works` | `Text` in this font shows the system font until `registerFont` adds it or `rejectFont` says why it cannot |
+| `Fonts` | `static rejectFont()` | `works` | `Text` that waits for this font, or uses it later, reports the reason as an error |
 | `GestureRecognizer` | `numberOfTouches` | `Mac equivalent` | Reports active mouse pointer count (`0` or `1`) |
 | `GestureRecognizer` | `isEnabled` | `works` | Enables or disables recognition |
 | `GestureRecognizer` | `state` | `works` | Maps `NSGestureRecognizer.State` to Nitro gesture state |
+| `GestureRecognizer` | `location()` | `works` | The pointer's last position in the given view's coordinates, through its transforms; `{ x: 0, y: 0 }` before the first event |
 | `LongPressGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse press-and-hold recognizer |
 | `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Configures hold duration; NaN reports an error and keeps the previous value |
 | `LongPressGestureRecognizer` | `allowableMovement` | `works` | Configures movement tolerance in points; NaN reports an error and keeps the previous value |
 | `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures required clicks; NaN reports an error and keeps the previous value |
 | `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse input; NaN reports an error and keeps the previous value |
 | `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, when the press delay ends and the recognizer is about to begin |
+| `LongPressGestureRecognizer` | `shouldRecognizeSimultaneouslyWith` | `works` | Asked when another recognizer could run at the same time; both run when either side agrees, as in UIKit |
+| `LongPressGestureRecognizer` | `shouldRequireFailureOf` | `works` | `true` makes this recognizer wait until the other one fails |
+| `LongPressGestureRecognizer` | `shouldBeRequiredToFailBy` | `works` | `true` makes the other recognizer wait until this one fails |
 | `LongPressGestureRecognizer` | `onLongPress` | `works` | Fires state transitions |
 | `PanGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse drag pan recognizer; begins after 10 pt of movement so small wobbles still reach tappable children |
 | `PanGestureRecognizer` | `maximumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input; NaN reports an error and keeps the previous value |
@@ -238,11 +255,17 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `PanGestureRecognizer` | `translation()` | `works` | Returns pan delta in points |
 | `PanGestureRecognizer` | `velocity()` | `works` | Returns pan velocity in points/second |
 | `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, when the drag passes 10 pt, with `translation()` and `velocity()` already set; the deepest pan that agrees begins |
+| `PanGestureRecognizer` | `shouldRecognizeSimultaneouslyWith` | `works` | Asked when another recognizer could run at the same time; both run when either side agrees, as in UIKit |
+| `PanGestureRecognizer` | `shouldRequireFailureOf` | `works` | `true` makes this recognizer wait until the other one fails |
+| `PanGestureRecognizer` | `shouldBeRequiredToFailBy` | `works` | `true` makes the other recognizer wait until this one fails |
 | `PanGestureRecognizer` | `onPan` | `works` | Fires state transitions |
 | `TapGestureRecognizer` | `constructor` | `Mac equivalent` | Click recognizer with transform-aware hit testing, AXPress, and Space/Return keyboard activation |
 | `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count; NaN reports an error and keeps the previous value |
 | `TapGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse click; NaN reports an error and keeps the previous value |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, on release; the deepest tap that agrees fires and an ancestor gets the click when it declines |
+| `TapGestureRecognizer` | `shouldRecognizeSimultaneouslyWith` | `works` | Asked when another recognizer could run at the same time; both run when either side agrees, as in UIKit |
+| `TapGestureRecognizer` | `shouldRequireFailureOf` | `works` | `true` makes this recognizer wait until the other one fails |
+| `TapGestureRecognizer` | `shouldBeRequiredToFailBy` | `works` | `true` makes the other recognizer wait until this one fails |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on click, AXPress, or focused Space/Return |
 | `Image` | `width` | `works` | Image width in points |
 | `Image` | `height` | `works` | Image height in points |
@@ -321,6 +344,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
+| `ScrollView` | `panGestureRecognizer` | `Mac equivalent` | The same object on every read, for gesture relations and `isEnabled`, which stops user scrolling with the wheel, the trackpad and the scroller. AppKit scrolls from scroll-wheel events, so it stays `Possible` and never competes with a mouse gesture; attaching it to a view throws |
 | `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously with the clip view's origin as `contentOffset` each time it moves, like `scrollViewDidScroll` on iOS, including trackpad overscroll and safe-area inset changes; a top inset reads as a negative offset at rest, as on iOS; `undefined` removes the callback |
 | `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView`; the scroll range runs from zero to the content's far edge, as on iOS, so content laid out with a margin keeps the space before it reachable and content pulled before zero by a negative margin is cut off |
 | `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles; multiline follows the system scroll bar setting |
@@ -377,9 +401,15 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ViewController` | `present()` | `works` | Presents modal child controller with optional fade animation |
 | `ViewController` | `dismiss()` | `works` | Dismisses presented controller with completion callback |
 | `ViewController` | `addOnKeyPressedListener()` | `works` | Handles key + modifier shortcuts in visible controllers, innermost first, including modal sheets; special keys use the iOS `UIKeyInput*` names. While a text input has focus, only shortcuts with Command or Control reach it |
+| `ViewSizeObserver` | `static subscribe()` | `works` | Calls back with the view's size each time a layout pass changes it, from inside the pass |
 | `Window` | `constructor` | `works` | Creates a `NitroWindow` (`NSWindow`) |
 | `Window` | `screen` | `works` | Returns the window's `HybridScreen` |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `makeKeyAndOrderFront(nil)` |
 | `Window` | `showSplashScreen()` | `Mac equivalent` | Overlays a macOS `.storyboardc`, `.nib`, or bundled image resource over the window; throws if missing |
 | `Window` | `hideSplashScreen()` | `Mac equivalent` | Lays out committed views and removes the splash overlay |
+| `Window` | `addOnClosedListener()` | `works` | Calls back once when the window is gone for good, such as when a reload replaces it. A main window the user closes stays, and the Dock icon opens it again |
 | `WindowScene` | `windows` | `works` | Returns the scene's open windows |
+| `WindowScene` | `initialURLs` | `works` | The URLs and universal links the app was opened with, before the scene existed |
+| `WindowScene` | `addOnOpenURLListener()` | `works` | Calls back for each URL or universal link the running app is asked to open |
+| `WindowScene` | `activationState` | `Mac equivalent` | `foregroundActive` while the app is frontmost, `foregroundInactive` while another app is, `background` while the app is hidden or every window is minimized or closed, `unattached` once a reload replaced the scene |
+| `WindowScene` | `addOnActivationStateChangedListener()` | `works` | Calls back on each change; returning from `background` passes through `foregroundInactive`, as on iOS |

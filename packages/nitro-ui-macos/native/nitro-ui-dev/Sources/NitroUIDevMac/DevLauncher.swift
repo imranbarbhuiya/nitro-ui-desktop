@@ -19,7 +19,7 @@ public enum DevLauncher {
     }
   }
 
-  public static func show(onOpen: @escaping (String, Bool) -> Void) {
+  public static func show(onOpen: @escaping (String) -> Void) {
     Launcher.shared.show(onOpen: onOpen, onClose: nil)
   }
 
@@ -39,8 +39,8 @@ public enum DevLauncher {
     ErrorSheet.shared.showBuildError(message, title: title)
   }
 
-  public static func prepareSession(serverURL: String, fromCache: Bool) {
-    DevSession.shared.session = (serverURL: serverURL, fromCache: fromCache, appLoaded: false)
+  public static func prepareSession(serverURL: String, bundleID: String?, isOffline: Bool) {
+    DevSession.shared.session = DevSessionState(serverURL: serverURL, bundleID: bundleID, isOffline: isOffline)
   }
 
   public static func markAppLoaded() {
@@ -72,7 +72,7 @@ final class Launcher: NSObject {
     launchArguments["NitroUITestRun"] as? String == "YES" ? launchServerURL : nil
 
   private var windowController: LauncherWindowController?
-  private var onOpen: ((String, Bool) -> Void)?
+  private var onOpen: ((String) -> Void)?
   private var onClose: (() -> Void)?
   private var shouldAutoConnect = true
   private var attemptedURL: String?
@@ -84,27 +84,27 @@ final class Launcher: NSObject {
     super.init()
   }
 
-  func show(onOpen: @escaping (String, Bool) -> Void, onClose: (() -> Void)?) {
+  func show(onOpen: @escaping (String) -> Void, onClose: (() -> Void)?) {
     let autoConnect = shouldAutoConnect
     shouldAutoConnect = false
     errorMessage = nil
 
     if let pendingServer = DevSession.shared.pendingServer {
       DevSession.shared.pendingServer = nil
-      attemptedURL = pendingServer.url
-      onOpen(pendingServer.url, pendingServer.useSavedBundle)
+      attemptedURL = pendingServer
+      onOpen(pendingServer)
       return
     }
     if autoConnect, let url = Self.launchServerURL {
       if Self.testServerURL == nil { remember(url) }
       attemptedURL = url
-      onOpen(url, false)
+      onOpen(url)
       return
     }
     if autoConnect {
       let url = UserDefaults.standard.string(forKey: Self.lastServerURLKey) ?? Self.defaultServerURL
       attemptedURL = url
-      onOpen(url, false)
+      onOpen(url)
       return
     }
 
@@ -116,7 +116,7 @@ final class Launcher: NSObject {
   func showWithError(
     _ message: String,
     attemptedURL: String,
-    onOpen: @escaping (String, Bool) -> Void,
+    onOpen: @escaping (String) -> Void,
     onClose: (() -> Void)? = nil
   ) {
     self.errorMessage = message
@@ -137,7 +137,7 @@ final class Launcher: NSObject {
   }
 
   func markAppLoaded() {
-    DevSession.shared.session?.appLoaded = true
+    DevSession.shared.session?.isAppLoaded = true
     attemptedURL = nil
     errorMessage = nil
   }
@@ -150,7 +150,7 @@ final class Launcher: NSObject {
     closeHandler?()
   }
 
-  private func select(_ url: String, useSavedBundle: Bool) {
+  private func select(_ url: String) {
     let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.isEmpty == false else { return }
     guard let serverURL = Self.serverURL(from: trimmed) else {
@@ -161,7 +161,7 @@ final class Launcher: NSObject {
     }
     attemptedURL = serverURL
     if Self.testServerURL == nil { remember(serverURL) }
-    onOpen?(serverURL, useSavedBundle)
+    onOpen?(serverURL)
   }
 
   /// An http(s) server URL for what was typed, adding `http://` when the scheme was left out.
@@ -192,9 +192,9 @@ final class Launcher: NSObject {
     let controller = LauncherWindowController(
       initialURL: initialURL,
       errorMessage: errorMessage,
-      savedBundles: SavedBundles.list(),
-      onConnect: { [weak self] url, useSavedBundle in
-        self?.select(url, useSavedBundle: useSavedBundle)
+      storedBundles: DevBundleLoader.storedBundles(),
+      onConnect: { [weak self] url in
+        self?.select(url)
       },
       onClose: onClose == nil ? nil : { [weak self] in
         self?.close()

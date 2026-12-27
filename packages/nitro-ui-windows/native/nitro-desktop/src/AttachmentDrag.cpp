@@ -1,6 +1,6 @@
 #include "Attachment.hpp"
 #include "DesktopPaths.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Storage.h>
 #include <algorithm>
@@ -45,7 +45,7 @@ void emit(std::optional<Listener> callback, Args&&... args) noexcept {
   try {
     callback->callSync(std::forward<Args>(args)...);
   } catch (...) {
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
   }
 }
 

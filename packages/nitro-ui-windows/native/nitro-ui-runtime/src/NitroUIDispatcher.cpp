@@ -1,8 +1,9 @@
 #include "NitroUIDispatcher.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/NitroDefines.hpp>
 #include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUICallbacks/CallbackBatch.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <cassert>
 #include <future>
 #include <stdexcept>
@@ -43,7 +44,7 @@ void NitroUIDispatcher::runAsync(std::function<void()>&& function) {
     try {
       dispatcher->withJSEntry(*dispatcher->_runtime, task);
     } catch (...) {
-      nitro::GlobalErrorHandler::reportError(nitro::ErrorSource::JSCallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(nitro::ErrorSource::JSCallback, std::current_exception());
     }
   });
 }
@@ -77,6 +78,9 @@ void NitroUIDispatcher::leaveJS(jsi::Runtime& runtime) noexcept {
   assert(_entryDepth > 0 && "Cannot leave a JS runtime without entering it!");
 #endif
   if (_entryDepth == 1) {
+    if (nitroui::deferJSExit(*this, runtime)) {
+      return;
+    }
     drainMicrotasks(runtime);
   }
   --_entryDepth;
@@ -98,13 +102,13 @@ void NitroUIDispatcher::drainMicrotasks(jsi::Runtime& runtime) noexcept {
         return;
       }
     } catch (...) {
-      nitro::GlobalErrorHandler::reportError(nitro::ErrorSource::Microtask, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(nitro::ErrorSource::Microtask, std::current_exception());
     }
   }
   try {
     throw std::runtime_error("Stopped draining microtasks after 255 attempts!");
   } catch (...) {
-    nitro::GlobalErrorHandler::reportError(nitro::ErrorSource::Microtask, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(nitro::ErrorSource::Microtask, std::current_exception());
   }
 }
 

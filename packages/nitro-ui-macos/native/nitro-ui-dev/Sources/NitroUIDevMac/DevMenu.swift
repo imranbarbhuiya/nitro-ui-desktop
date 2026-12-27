@@ -169,8 +169,8 @@ final class DevMenu: NSObject, NSWindowDelegate {
     if let handler {
       handler()
     } else {
-      Launcher.shared.show(onOpen: { url, saved in
-        DevSession.shared.pendingServer = (url, saved)
+      Launcher.shared.show(onOpen: { url in
+        DevSession.shared.pendingServer = url
         DevSession.shared.triggerReload()
       }, onClose: nil)
     }

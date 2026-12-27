@@ -1155,6 +1155,7 @@ public:
         {"scale", [this](Done done) { checkScale(std::move(done)); }},
         {"resize", [this](Done done) { checkResize(std::move(done)); }},
         {"tabIcons", [this](Done done) { checkTabIcons(std::move(done)); }},
+        {"tabPresses", [this](Done done) { checkTabPresses(std::move(done)); }},
         {"gallery", [this](Done done) { checkGallery(std::move(done)); }},
         {"glass", [this](Done done) { checkGlass(std::move(done)); }},
         {"links", [this](Done done) { checkLinks(std::move(done)); }},
@@ -1176,6 +1177,7 @@ public:
         {"js", [this](Done done) { checkJs(std::move(done)); }},
         {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
         {"desktopInstance", [this](Done done) { checkDesktopInstance(std::move(done)); }},
+        {"appState", [this](Done done) { checkAppState(std::move(done)); }},
         {"desktopWindow", [this](Done done) { checkDesktopWindow(std::move(done)); }},
         {"desktopMenu", [this](Done done) { checkDesktopMenu(std::move(done)); }},
         {"desktopPopup", [this](Done done) { checkPopup(false, std::move(done)); }},
@@ -3130,7 +3132,7 @@ private:
     auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
     script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
     const std::string name = "gestures: a double tap on the card fires numberOfTapsRequired 2 once, and the one-tap recognizer twice";
-    gestureStep(name, std::move(script), [this, done] { checkTapTouch(done); }, [this, name, taps, doubleTaps](Done next) {
+    gestureStep(name, std::move(script), [this, done] { checkTapWaitsForDoubleTap(done); }, [this, name, taps, doubleTaps](Done next) {
       waitUntil([taps] { return probeNumber("gestures.cardTaps") == taps + 2; }, [this, next, name, taps, doubleTaps](bool met) {
         record(name, met && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
                format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps, probeNumber("gestures.cardDoubleTaps")) +
@@ -3144,6 +3146,81 @@ private:
   void afterTapRun(Done then) {
     const ULONGLONG start = GetTickCount64();
     waitUntil([start] { return GetTickCount64() - start > GetDoubleClickTime() + 100; }, [then](bool) { then(); });
+  }
+
+  void checkTapWaitsForDoubleTap(Done done) {
+    // With `shouldRequireFailureOf`, the same double tap fires only the two-tap recognizer, and a single tap fires the
+    // one-tap recognizer once a second tap can no longer come.
+    afterTapRun([this, done] {
+      const auto error = actInJs("gesturesTapWaits", {1});
+      const double taps = probeNumber("gestures.cardTaps");
+      const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
+      const auto finish = [this, done] {
+        checkDoubleTapListedFirst([this, done] {
+          actInJs("gesturesTapWaits", {0});
+          checkDoubleTapAround([this, done] { checkTapTouch(done); });
+        });
+      };
+      auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
+      auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
+      script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
+      const std::string name = "gestures: a tap that requires the double tap to fail does not fire on a double tap";
+      gestureStep(name, std::move(script), finish, [this, name, taps, doubleTaps, error, finish](Done) {
+        afterTapRun([this, name, taps, doubleTaps, error, finish] {
+          record(name, error.empty() && probeNumber("gestures.cardTaps") == taps && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
+                 error + format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps,
+                                probeNumber("gestures.cardDoubleTaps")));
+          const std::string single = "gestures: a tap that requires the double tap to fail fires after the double-click time";
+          gestureStep(single, pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0), finish, [this, single, taps, finish](Done) {
+            const double atOnce = probeNumber("gestures.cardTaps");
+            waitUntil([taps] { return probeNumber("gestures.cardTaps") == taps + 1; }, [this, single, taps, atOnce, finish](bool met) {
+              record(single, met && atOnce == taps, format("taps %.0f, %.0f right after the touch, then %.0f", taps, atOnce, probeNumber("gestures.cardTaps")) + waited(met));
+              finish();
+            });
+          });
+        });
+      });
+    });
+  }
+
+  static PointerScript doubleTapAt(WinView& view) {
+    auto script = pointerScript(PT_TOUCH, {pointIn(view, 0.5, 0.5)}, {0, 0}, 2, 0);
+    auto second = pointerScript(PT_TOUCH, {pointIn(view, 0.5, 0.5)}, {0, 0}, 2, 0);
+    script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
+    return script;
+  }
+
+  void checkDoubleTapListedFirst(Done done) {
+    const auto error = actInJs("gesturesTapWaits", {2});
+    afterTapRun([this, done, error] {
+      const double taps = probeNumber("gestures.cardTaps");
+      const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
+      const std::string name = "gestures: a tap that requires the double tap to fail does not fire on a double tap listed before it";
+      gestureStep(name, doubleTapAt(*gestureCard()), done, [this, name, taps, doubleTaps, error](Done next) {
+        afterTapRun([this, name, taps, doubleTaps, error, next] {
+          record(name, error.empty() && probeNumber("gestures.cardTaps") == taps && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
+                 error + format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps,
+                                probeNumber("gestures.cardDoubleTaps")));
+          next();
+        });
+      });
+    });
+  }
+
+  void checkDoubleTapAround(Done done) {
+    // The puck has a one-tap recognizer, and the area around it a two-tap one.
+    const double taps = probeNumber("gestures.puckTaps");
+    const double around = probeNumber("gestures.areaDoubleTaps");
+    const std::string name = "gestures: a double tap on a view with a one-tap recognizer reaches the double tap of the view around it";
+    gestureStep(name, doubleTapAt(*gesturePuck()), done, [this, name, taps, around](Done next) {
+      waitUntil([around] { return probeNumber("gestures.areaDoubleTaps") == around + 1; }, [this, name, taps, around, next](bool met) {
+        record(name, met && probeNumber("gestures.puckTaps") == taps + 2,
+               format("puck taps %.0f -> %.0f, double taps around %.0f -> %.0f", taps, probeNumber("gestures.puckTaps"), around,
+                      probeNumber("gestures.areaDoubleTaps")) +
+                   waited(met));
+        next();
+      });
+    });
   }
 
   void checkTapTouch(Done done) {
@@ -4185,6 +4262,104 @@ private:
             });
           });
         });
+      });
+    });
+  }
+
+  using TabItem = winrt::Microsoft::UI::Xaml::Controls::SelectorBarItem;
+
+  static TabItem tabBarItem(const wchar_t* title) {
+    winrt::Microsoft::UI::Xaml::DependencyObject root = AppHost::rootWindow()->native().host;
+    return findXaml<TabItem>(root, [title](const TabItem& item) { return item.Text() == title; });
+  }
+
+  /** The color a tab's title is drawn in, `0xRRGGBB`, or -1. */
+  static int32_t tabTitleColor(const wchar_t* title) {
+    using winrt::Microsoft::UI::Xaml::Controls::TextBlock;
+    const auto item = tabBarItem(title);
+    const auto text = item == nullptr ? nullptr : findXaml<TextBlock>(item, [title](const TextBlock& block) { return block.Text() == title; });
+    const auto brush = text == nullptr ? nullptr : text.Foreground().try_as<winrt::Microsoft::UI::Xaml::Media::SolidColorBrush>();
+    return brush == nullptr ? -1 : (brush.Color().R << 16) | (brush.Color().G << 8) | brush.Color().B;
+  }
+
+  /** A click on the selected tab is reported to JS, one on another tab once, and the app's colors reach the bar. */
+  void checkTabPresses(Done done) {
+    clickTab(L"Counter", "Counter,", "tabs: a click on the tab that is already selected is a tabPress", [this, done] {
+      clickTab(L"Motion", "Motion,", "tabs: a click on another tab is one tabPress", [this, done] {
+        clickTab(L"Counter", "Counter,", "tabs: a click back is one tabPress", [this, done] {
+          pressTabKey(L"Motion", "Motion,", "tabs: Enter on a focused tab is one tabPress", [this, done] {
+            clickTab(L"Counter", "Counter,", "tabs: a click after the key press is one tabPress", [this, done] { checkTabColors(done); });
+          });
+        });
+      });
+    });
+  }
+
+  void clickTab(const wchar_t* title, const std::string& expected, const std::string& name, Done next) {
+    const auto item = tabBarItem(title);
+    if (item == nullptr) {
+      record(name, false, "no such tab");
+      next();
+      return;
+    }
+    const POINT point = screenPoint(item, AppHost::rootWindow()->native().hwnd,
+                                    {static_cast<float>(item.ActualWidth() / 2), static_cast<float>(item.ActualHeight() / 2)});
+    const std::string before = probeString("tabs.presses");
+    mouseStep(name, mouseClick(point), next, [this, name, before, expected, title](Done next) {
+      waitUntil([before] { return probeString("tabs.presses") != before; }, [this, name, before, expected, title, next](bool met) {
+        // Long enough for a second report of the same click.
+        afterMs(150, [this, name, before, expected, title, met, next] {
+          const auto presses = probeString("tabs.presses").substr(before.size());
+          const auto item = tabBarItem(title);
+          const bool selected = item != nullptr && item.IsSelected();
+          record(name, met && presses == expected && selected, "pressed \"" + presses + "\", " + (selected ? "selected" : "not selected") + waited(met));
+          next();
+        });
+      });
+    });
+  }
+
+  /** Focuses the tab, which may select it, then presses Enter: one report for the key, whether or not it selects. */
+  void pressTabKey(const wchar_t* title, const std::string& expected, const std::string& name, Done next) {
+    const auto item = tabBarItem(title);
+    if (item == nullptr || !item.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard)) {
+      record(name, false, item == nullptr ? "no such tab" : "the tab took no focus");
+      next();
+      return;
+    }
+    afterMs(150, [this, title, expected, name, next] {
+      const auto item = tabBarItem(title);
+      const bool selectedBefore = item != nullptr && item.IsSelected();
+      const std::string before = probeString("tabs.presses");
+      postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_RETURN);
+      waitUntil([before] { return probeString("tabs.presses") != before; }, [this, title, expected, name, next, before, selectedBefore](bool met) {
+        afterMs(150, [this, title, expected, name, next, before, selectedBefore, met] {
+          const auto presses = probeString("tabs.presses").substr(before.size());
+          const auto item = tabBarItem(title);
+          const bool selected = item != nullptr && item.IsSelected();
+          record(name, met && presses == expected && selected,
+                 "pressed \"" + presses + "\", " + (selectedBefore ? "selected by the focus" : "selected by the key") + (selected ? "" : ", not selected") + waited(met));
+          next();
+        });
+      });
+    });
+  }
+
+  void checkTabColors(Done done) {
+    const std::string name = "tabs: the app's tab bar colors reach the titles, and taking them away brings the theme's back";
+    const int32_t active = tabTitleColor(L"Counter");
+    const int32_t inactive = tabTitleColor(L"Gallery");
+    const auto error = actInJs("tabColors", {1});
+    waitUntil([] { return tabTitleColor(L"Counter") == 0xc026d3 && tabTitleColor(L"Gallery") == 0x0f766e; }, [this, done, name, active, inactive, error](bool colored) {
+      const auto shown = format("Counter #%06X, Gallery #%06X", tabTitleColor(L"Counter"), tabTitleColor(L"Gallery"));
+      screenshot(WinContext::isDark() ? L"tab-colors-dark.png" : L"tab-colors-light.png", [this, done, name, active, inactive, error, colored, shown] {
+        actInJs("tabColors", {0});
+        waitUntil([active, inactive] { return tabTitleColor(L"Counter") == active && tabTitleColor(L"Gallery") == inactive; },
+                  [this, done, name, active, inactive, error, colored, shown](bool restored) {
+                    record(name, error.empty() && colored && restored,
+                           error + shown + format("; then #%06X and #%06X (at first #%06X and #%06X)", tabTitleColor(L"Counter"), tabTitleColor(L"Gallery"), active, inactive));
+                    done();
+                  });
       });
     });
   }
@@ -7257,7 +7432,7 @@ private:
         });
   }
 
-  // Upstream's list-scroll-offset harness tests (v0.6.1, the same expectations as v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
+  // Upstream's list-scroll-offset harness tests (v0.8.0, the same expectations as v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
   // expected offsets and their tolerance (under half a point) are upstream's. Where the Windows port differs: the scene
   // is a list in the List tab next to the long list, not a harness root of its own; each test waits until the new list's
   // rows show before it moves the anchor; each expectation gets 5 s, not 3 s (the hosted runner is slower); "never below
@@ -16602,6 +16777,8 @@ private:
           const size_t reloads = AppHost::reloadCount();
           const auto releasedBefore = WinContext::releaseStats();
           const HWND hwnd = window->native().hwnd;
+          const auto closed = std::make_shared<int>(0);
+          window->addOnClosedListener(margelo::nitro::Callback<void()>::make([closed] { ++*closed; }));
           window.reset();
           const auto shortcutError = actInJs("desktopShortcuts", {});
           record("reload: a global shortcut is registered in the old runtime", shortcutError.empty(), shortcutError);
@@ -16611,7 +16788,7 @@ private:
           const auto menuError = actInJs("desktopMenuBeforeReload", {explorer ? 1.0 : 0.0});
           record("reload: the old runtime installs a menu and a tray when Explorer is present",
                  menuError.empty() && (!explorer || trayReceiver()), menuError);
-          actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore](UiaResult result) {
+          actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore, closed](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
                                 : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
@@ -16621,7 +16798,8 @@ private:
                   return AppHost::reloadCount() == reloads + 1 && old.expired() && window != nullptr && findLabel("Count: 0") != nullptr &&
                          window->native().host.ActualWidth() > 0;
                 },
-                [this, done, old, placement, reloads, releasedBefore](bool met) {
+                [this, done, old, placement, reloads, releasedBefore, closed](bool met) {
+                  record("reload: the old window's closed listener ran once", *closed == 1, format("%d times", *closed));
                   auto window = AppHost::rootWindow();
                   const auto now = window != nullptr ? window->placement() : HybridWindow::Placement{};
                   const auto released = WinContext::releaseStats();
@@ -18158,6 +18336,37 @@ private:
     });
   }
 
+  /** `Application.state`, the scene's state, `canOpenURL` and a font the app waits for. */
+  void checkAppState(Done done) {
+    const auto error = actInJs("appState", {});
+    record("app state: the foreground app and its scene are active", error.empty() && probeString("appState.app") == "active" && probeString("appState.scene") == "foreground-active",
+           error + "app " + probeString("appState.app") + ", scene " + probeString("appState.scene"));
+    actInJs("expectFont", {});
+    record("app state: hasFont is false for a font the app only expects", probeString("appState.hasFont") == "false", probeString("appState.hasFont"));
+    actInJs("canOpenURLs", {});
+    waitUntil([] { return !probeString("appState.canOpen").empty(); }, [this, done](bool met) {
+      record("links: canOpenURL is true for a web page, and false for a scheme without an app and for what openURL refuses",
+             met && probeString("appState.canOpen") == "true,false,false,false", probeString("appState.canOpen") + waited(met));
+      const HWND hwnd = AppHost::rootWindow()->native().hwnd;
+      const std::string scenes = probeString("appState.sceneStates");
+      const std::string apps = probeString("appState.appStates");
+      ShowWindow(hwnd, SW_MINIMIZE);
+      waitUntil([scenes] { return probeString("appState.sceneStates").substr(scenes.size()).ends_with("background,"); }, [this, done, hwnd, scenes, apps](bool hidden) {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+        waitUntil([scenes] { return probeString("appState.sceneStates").substr(scenes.size()).ends_with("active,") && !probeString("appState.sceneStates").ends_with("foreground-inactive,"); },
+                  [this, done, scenes, apps, hidden](bool shown) {
+                    const auto sceneStates = probeString("appState.sceneStates").substr(scenes.size());
+                    const auto appStates = probeString("appState.appStates").substr(apps.size());
+                    record("app state: a minimized window puts the app and its scene in the background, and they come back through inactive",
+                           hidden && shown && sceneStates.ends_with("background,foreground-inactive,foreground-active,") && appStates.ends_with("background,inactive,active,"),
+                           "scene " + sceneStates + " app " + appStates + waited(hidden && shown));
+                    done();
+                  });
+      });
+    });
+  }
+
   void checkDesktopInstance(Done done) {
     const auto pid = GetCurrentProcessId();
     const auto error = actInJs("desktopInstance", {static_cast<double>(pid)});
@@ -18203,9 +18412,9 @@ private:
       const std::string url = "nitro-example://activation";
       const auto expected = "--nitro-test-secondary|" + std::to_string(pid) + "|" + file + "|" + url;
       record(name, met && code == 0 && cleanup.empty() && probeString("desktop.second") == expected &&
-                       probeString("desktop.files") == file && probeString("desktop.urls") == url,
+                       probeString("desktop.files") == file && probeString("desktop.urls") == url && probeString("appState.urls") == url,
              "secondary exit " + std::to_string(code) + ", args " + probeString("desktop.second") + ", files " + probeString("desktop.files") +
-                 ", URLs " + probeString("desktop.urls") + cleanup + (met ? "" : " (after 15 s)"));
+                 ", URLs " + probeString("desktop.urls") + ", the scene's " + probeString("appState.urls") + cleanup + (met ? "" : " (after 15 s)"));
       done();
     });
   }

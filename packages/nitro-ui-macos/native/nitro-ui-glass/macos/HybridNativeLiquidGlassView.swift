@@ -15,25 +15,27 @@ final class HybridNativeLiquidGlassView: HybridNativeLiquidGlassViewSpec {
     view.updateEffect()
   }
 
+  // Setters only record changes. afterUpdate applies them once all props of an update are set,
+  // so animated and animationDuration apply no matter which order the props come in.
+  private var needsEffectUpdate = false
+  private var needsTintUpdate = false
+
   var effect: LiquidGlassEffect = .regular {
     didSet {
       view.glassEffect = effect
-      view.updateEffect()
+      needsEffectUpdate = true
     }
   }
 
   var interactive = false {
     didSet {
       view.isInteractive = interactive
-      view.updateEffect()
+      needsEffectUpdate = true
     }
   }
 
   var tintColor: Double? {
-    didSet {
-      view.glassTintColor = tintColor.map { NSColor(rgba: UInt32($0)) }
-      view.updateEffect()
-    }
+    didSet { needsTintUpdate = true }
   }
 
   var colorScheme: LiquidGlassColorScheme = .system {
@@ -55,8 +57,19 @@ final class HybridNativeLiquidGlassView: HybridNativeLiquidGlassViewSpec {
     set {
       view.glassCornerRadius = CGFloat(newValue)
       view.layer?.cornerRadius = CGFloat(newValue)
-      view.updateEffect()
+      needsEffectUpdate = true
     }
+  }
+
+  func afterUpdate() throws {
+    if needsTintUpdate {
+      view.glassTintColor = try tintColor.map(NSColor.init(rgba:))
+      needsTintUpdate = false
+      needsEffectUpdate = true
+    }
+    guard needsEffectUpdate else { return }
+    needsEffectUpdate = false
+    view.updateEffect()
   }
 
   // Embed children inside the flipped contentHost managed by NSGlassEffectView.contentView.

@@ -1,4 +1,5 @@
 #pragma once
+#include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridLabelStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 
@@ -19,6 +20,8 @@ public:
   void setFontWeight(FontWeight fontWeight) override;
   std::optional<std::string> getFont() override;
   void setFont(const std::optional<std::string>& font) override;
+  /** The font the label waits for was registered, or rejected: shows it, or reports why it never came. UI thread. */
+  void fontSettled();
   std::optional<double> getLineHeight() override;
   void setLineHeight(const std::optional<double>& lineHeight) override;
   std::optional<TextAlignment> getTextAlign() override;
@@ -46,6 +49,10 @@ private:
   double _fontSize = 17;
   FontWeight _fontWeight = FontWeight::REGULAR;
   std::optional<std::string> _font;
+  /** The system font stands in: `_font` is still on its way (HybridFonts::expectFont). */
+  bool _fontPending = false;
+  void showSystemFont();
+  void showFont(const HybridFonts::Face& face);
   std::optional<double> _lineHeight;
   std::optional<TextAlignment> _textAlign;
   double _numberOfLines = 0;

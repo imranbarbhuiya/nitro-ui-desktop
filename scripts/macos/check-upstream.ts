@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
-import { MAC_CORE_OVERRIDES, SHARED_RUNTIME_SWIFT_FILES } from '../../packages/nitro-ui-macos/src/prepare'
+import { MAC_CORE_OVERRIDES, SHARED_CORE_TARGETS, SHARED_RUNTIME_SWIFT_FILES, SHARED_RUNTIME_TARGETS } from '../../packages/nitro-ui-macos/src/prepare'
 import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/versions'
 
 const repoRoot = resolve(import.meta.dir, '../..')
@@ -41,6 +41,7 @@ const OVERRIDDEN_BUNDLER_FILES = [
   'src/inlinePlatform.ts',
   'src/dev.ts',
   'src/release.ts',
+  'src/resolveOptions.ts',
 ] as const
 
 const PackageJsonSchema = z.object({
@@ -298,13 +299,17 @@ function isSharedRuntimeSwiftFile(relFile: string): boolean {
   return SHARED_RUNTIME_SWIFT_FILES.some((file) => relFile === `Sources/NitroUIRuntime/${file}`)
 }
 
+function isInTarget(relFile: string, targets: readonly string[]): boolean {
+  return targets.some((target) => relFile.startsWith(`Sources/${target}/`))
+}
+
 function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
   if (relFile === 'Package.swift') return false
   if (relFile.includes('/android/') || relFile.startsWith('nitrogen/generated/android/')) return false
 
   switch (pkgName) {
     case 'nitro-ui-core':
-      if (relFile.startsWith('Sources/NitroUIURL/')) return true
+      if (isInTarget(relFile, SHARED_CORE_TARGETS)) return true
       if (relFile.startsWith('third-party/')) return true
       if (relFile.startsWith('nitrogen/generated/')) return true
       if (relFile.startsWith('Sources/NitroUICore/')) {
@@ -313,7 +318,7 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
       }
       return false
     case 'nitro-ui-runtime':
-      if (relFile.startsWith('Sources/NitroUIRuntimeCxx/')) return true
+      if (isInTarget(relFile, SHARED_RUNTIME_TARGETS)) return true
       return isSharedRuntimeSwiftFile(relFile)
     case 'nitro-networking':
       return (

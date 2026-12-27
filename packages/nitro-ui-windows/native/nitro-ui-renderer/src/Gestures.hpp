@@ -10,6 +10,7 @@ namespace margelo::nitro::renderer {
 
 class WinView;
 class WinGestureRecognizer;
+class HybridTapGestureRecognizer;
 
 /**
  Turns one view's XAML pointer events into the states of its tap, long-press and pan recognizers.
@@ -17,9 +18,14 @@ class WinGestureRecognizer;
  One press-to-release sequence at a time: it starts with the first primary press (left button, touch contact or pen
  tip) and ends when the last contact lifts. The handlers are registered with handledEventsToo, so an ancestor sees a
  press a descendant took: the descendant captures the pointer, the ancestor follows it through the bubbling events.
- Which view's gesture wins is settled per pointer: the first recognizer to begin (or a tap, on release) claims every
- pointer of its sequence, and the other views tracking those pointers drop theirs. Events reach the innermost view
- first, so the deepest gesture that begins wins. A capture lost to a scroll view's manipulation cancels the sequence.
+ Which gesture wins is settled per pointer: the first recognizer to begin (or a tap, on release) claims every pointer of
+ its sequence, and the other recognizers on those pointers, in this view and in others, give up. Events reach the
+ innermost view first, so the deepest gesture that begins wins. A capture lost to a scroll view's manipulation cancels
+ the sequence.
+
+ The recognizers' relation callbacks change that. Two gestures that recognize simultaneously do not make each other give
+ up. A gesture that requires another one's failure does not begin while the other one may still begin: a pan and a long
+ press are tried again as the press goes on, and a tap waits after its release (`PendingTap`).
 
  Lives in `NativeElement` and is released with the rest of the view's XAML on the UI thread.
  */
@@ -73,17 +79,40 @@ private:
   static void deliver(WinGestureRecognizer& recognizer, GestureRecognizerState state, const std::shared_ptr<WinView>& view);
   /** Asks gestureRecognizerShouldBegin; a throwing predicate is reported and declines. */
   static bool mayBegin(WinGestureRecognizer& recognizer, const std::shared_ptr<WinView>& view);
+  /** Ends `recognizer`'s attempt: Cancelled if it began, Failed otherwise. */
+  static void giveUp(WinGestureRecognizer& recognizer, const std::shared_ptr<WinView>& view);
+  /** Whether `recognizer` waits for `other` to fail, as either of them says. */
+  static bool requiresFailure(const std::shared_ptr<WinGestureRecognizer>& recognizer, const std::shared_ptr<WinGestureRecognizer>& other);
+  /** Whether both may recognize in one press, as either of them says. */
+  static bool mayRecognizeTogether(const std::shared_ptr<WinGestureRecognizer>& a, const std::shared_ptr<WinGestureRecognizer>& b);
+  /** Whether `winner` recognizing in a press ends `other`'s attempt in it. */
+  static bool prevents(const std::shared_ptr<WinGestureRecognizer>& winner, const std::shared_ptr<WinGestureRecognizer>& other);
   /** Average of the contacts, in window points. */
   winrt::Windows::Foundation::Point centroid() const;
   void startSequence(WinView& view, const winrt::Microsoft::UI::Input::PointerPoint& point, bool mouse);
   void endSequence(WinView& view);
   /** Gives up every recognizer of this sequence: active ones are Cancelled, the rest Failed. */
   void cancel(WinView& view);
-  /** Another view's gesture took the pointers. */
+  /** The press is over for this view, without its release: every recognizer sits the rest out. */
   void yield(WinView& view);
-  /** This view's `winner` began: it takes the pointers from other views, and this view's other recognizers fail. */
-  void claim(WinView& view, WinGestureRecognizer* winner);
-  bool claimedElsewhere(const WinView& view) const;
+  /**
+   `winner` began: it takes the pointers, and every other recognizer on them that may not recognize with it gives up
+   (Cancelled if active, Failed otherwise).
+   */
+  void claim(WinView& view, const std::shared_ptr<WinGestureRecognizer>& winner);
+  /** Whether a gesture that claimed one of the pointers keeps `recognizer` from beginning. */
+  bool blocked(WinGestureRecognizer& recognizer) const;
+  /** Whether `recognizer` requires the failure of a gesture on these pointers that may still begin. */
+  bool mustWait(WinGestureRecognizer& recognizer) const;
+  /** The recognizers of every view that tracks one of this sequence's pointers. */
+  std::vector<std::shared_ptr<WinGestureRecognizer>> rivals() const;
+  /** Fires the taps whose rivals failed. */
+  static void resolvePendingTaps();
+  /** A tap recognized on a release that requires another gesture's failure waits here for it. */
+  static void addPendingTap(const std::shared_ptr<HybridTapGestureRecognizer>& tap, const std::shared_ptr<WinView>& view,
+                            std::vector<std::shared_ptr<WinGestureRecognizer>> waitsFor);
+  /** Whether `tap`, whose last release was in run `run`, may still count enough taps. */
+  static bool mayStillTap(HybridTapGestureRecognizer& tap, uint64_t run);
   void updateTouches(WinView& view);
   void updatePans(WinView& view);
   /** Starts the long-press clocks whose contacts are all down, fails those with too many, and arms the timer. */
@@ -113,7 +142,7 @@ private:
   std::map<uint32_t, winrt::Windows::Foundation::Point> contacts;
   size_t mostContacts = 0;
   bool mouse = false;
-  /** Another view claimed the pointers: this view sits the sequence out. */
+  /** The press ended for this view without its release: it sits the sequence out. */
   bool yielded = false;
   /** Where the centroid started, moved along when contacts come or go so the translation does not jump. */
   winrt::Windows::Foundation::Point start{};
@@ -129,6 +158,8 @@ private:
   uint64_t lastMove = 0;
   /** This press's place in a run of quick clicks or taps: 1 for a single one. */
   int tapCount = 0;
+  /** Counts the runs: a tap that waits for a double tap stops waiting when another run starts. */
+  uint64_t run = 0;
   /** How far the centroid strayed from `start` in this sequence: a tap fails past its tolerance. */
   double farthest = 0;
   double lastReleaseMs = -1e12;

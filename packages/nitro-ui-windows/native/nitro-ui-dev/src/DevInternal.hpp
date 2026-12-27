@@ -14,24 +14,20 @@ namespace margelo::nitro::dev {
 /** The server the current runtime loaded from. */
 struct Session {
   std::string serverURL;
-  /** The scripts came from the saved bundle, not the server. */
-  bool fromCache = false;
+  /** The version of the app bundle that runs; nullopt when an older dev server sent none. */
+  std::optional<std::string> bundleID;
+  /** The saved bundle runs because the server did not answer. */
+  bool offline = false;
   /** The app bundle ran (not only the dev client, as when the server reported a build error). */
   bool appLoaded = false;
 };
 
-/** A server to open: its URL, and whether to start from its saved bundle. */
-struct ServerChoice {
-  std::string url;
-  bool useSavedBundle = false;
-};
-
-using OpenHandler = std::function<void(const std::string& url, bool useSavedBundle)>;
+using OpenHandler = std::function<void(const std::string& url)>;
 
 // ----------------------------------------------------------------------------------------- DevSession.cpp
 std::optional<Session>& currentSession();
 /** What `DevBundles.openAfterRestart` (or the launcher) chose for the next load. */
-std::optional<ServerChoice>& pendingServer();
+std::optional<std::string>& pendingServer();
 /** `-NitroUIDevServerURL <url>`, else `NITRO_DEV_SERVER_URL`. */
 std::optional<std::string> launchServerURL();
 /** `-NitroUITestRun YES`: an automated run, which neither saves bundles nor remembers its server. */
@@ -41,8 +37,11 @@ std::string rememberedServerURL();
 void rememberServerURL(const std::string& url);
 /** Ctrl+R, the dev menu's and the error sheet's Reload: the JS client's reload when it set one, else a native reload. */
 void triggerReload();
-/** Loads from `url`, as the launcher's Connect does. A load still in flight is superseded. */
-void loadFrom(const std::string& url, bool useSavedBundle);
+/**
+ Loads from `url`, as the launcher's Connect does. A load still in flight is superseded. The saved bundle of `url` runs
+ without a download when the server says it is current, and as an offline bundle when the server does not answer.
+ */
+void loadFrom(const std::string& url);
 /** How many loads started (the dev loop test). */
 uint64_t loadsStarted();
 /** Whether a load is in flight: started, and its result not delivered yet (the dev loop test). */

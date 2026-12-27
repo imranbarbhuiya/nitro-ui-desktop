@@ -1,5 +1,5 @@
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include "NativeWindow.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIRenderer/HybridViewController.hpp>
@@ -131,7 +131,7 @@ bool HybridViewController::dispatchKey(HybridWindow& window, const std::string& 
       try {
         onPress.callSync();
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }
     return true;
@@ -167,7 +167,7 @@ void HybridViewController::notifySizeChanged() {
     try {
       listener.callSync(size);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
 }
@@ -191,7 +191,7 @@ std::function<void()> settle(const Callback<void()>& completion) {
     try {
       completion.callSync();
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   };
 }

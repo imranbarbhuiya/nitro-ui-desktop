@@ -33,17 +33,21 @@ std::string HybridDevBundles::getServerURL() {
   return session("getServerURL").serverURL;
 }
 
-bool HybridDevBundles::isSavedBundle() {
-  return session("isSavedBundle").fromCache;
+std::optional<std::string> HybridDevBundles::getBundleID() {
+  return session("getBundleID").bundleID;
+}
+
+bool HybridDevBundles::isOfflineBundle() {
+  return session("isOfflineBundle").offline;
 }
 
 bool HybridDevBundles::hasAppBundle() {
   return session("hasAppBundle").appLoaded;
 }
 
-void HybridDevBundles::showLauncher(const Callback<void(const std::string&, bool)>& onOpen, const std::optional<Callback<void()>>& onClose) {
+void HybridDevBundles::showLauncher(const Callback<void(const std::string&)>& onOpen, const std::optional<Callback<void()>>& onClose) {
   // The JS callbacks are released with the runtime (launcher::releaseJsCallbacks); the launcher calls them at most once.
-  OpenHandler open = [onOpen](const std::string& url, bool useSavedBundle) { onOpen.callAndForget(url, useSavedBundle); };
+  OpenHandler open = [onOpen](const std::string& url) { onOpen.callAndForget(url); };
   std::function<void()> close;
   if (onClose.has_value()) {
     close = [onClose = *onClose] { onClose.callAndForget(); };
@@ -51,12 +55,12 @@ void HybridDevBundles::showLauncher(const Callback<void(const std::string&, bool
   launcher::show(std::move(open), std::move(close), true);
 }
 
-void HybridDevBundles::openAfterRestart(const std::string& url, bool useSavedBundle) {
+void HybridDevBundles::openAfterRestart(const std::string& url) {
   const auto valid = serverURL(url);
   if (!valid.has_value()) {
     throw std::invalid_argument("DevBundles.openAfterRestart needs an http or https server URL, got \"" + redactedServerURL(url) + "\".");
   }
-  pendingServer() = ServerChoice{*valid, useSavedBundle};
+  pendingServer() = *valid;
 }
 
 void HybridDevBundles::hideLauncher() {

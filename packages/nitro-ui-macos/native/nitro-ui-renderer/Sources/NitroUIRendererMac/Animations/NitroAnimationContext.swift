@@ -4,7 +4,7 @@ internal import QuartzCore
 /// Coordinates implicit Core Animation suppression outside `View.animate` / `View.animateSpring`
 /// and tracks active animation blocks. All renderer mutations execute on the main thread.
 enum NitroAnimationContext {
-  nonisolated(unsafe) static var activeSession: (any NitroAnimationSession)?
+  nonisolated(unsafe) private(set) static var activeSession: (any NitroAnimationSession)?
   nonisolated(unsafe) private static var suppressRecordingDepth: Int = 0
 
   static var isAnimating: Bool {
@@ -25,6 +25,20 @@ enum NitroAnimationContext {
     suppressRecordingDepth += 1
     defer { suppressRecordingDepth -= 1 }
     performWithoutImplicitAnimations(body)
+  }
+
+  /// Records the changes `body` makes for `session`. A size listener, or the React layout effect it causes, can start
+  /// an animation while a layout pass applies frames. The animation records its own changes even then.
+  static func performRecording(for session: any NitroAnimationSession, _ body: () throws -> Void) rethrows {
+    let previousSession = activeSession
+    let previousDepth = suppressRecordingDepth
+    activeSession = session
+    suppressRecordingDepth = 0
+    defer {
+      activeSession = previousSession
+      suppressRecordingDepth = previousDepth
+    }
+    try body()
   }
 }
 

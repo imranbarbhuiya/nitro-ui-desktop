@@ -1,4 +1,5 @@
 public import AppKit
+internal import Foundation
 internal import NitroModules
 
 public protocol Window {
@@ -28,6 +29,23 @@ final class NitroWindow: NSWindow {
   private var splashOverlay: (resourceName: String, view: NSView, controller: NSViewController?)?
   /// The scene that lists this window while it is open.
   weak var scene: MacWindowScene?
+  private var closedListeners: [UUID: () -> Void] = [:]
+
+  func addOnClosedListener(_ listener: @escaping () -> Void) -> ListenerSubscription {
+    let id = UUID()
+    closedListeners[id] = listener
+    return ListenerSubscription(remove: .native { [weak self] in
+      self?.closedListeners.removeValue(forKey: id)
+    })
+  }
+
+  func notifyClosedListeners() {
+    let listeners = Array(closedListeners.values)
+    closedListeners.removeAll()
+    for listener in listeners {
+      listener()
+    }
+  }
 
   func showSplashScreen(resourceName: String) throws {
     guard splashOverlay?.resourceName != resourceName else { return }

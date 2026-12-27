@@ -8,6 +8,8 @@
 #include <NitroUIRenderer/HybridWindowScene.hpp>
 #include <optional>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace margelo::nitro::renderer {
 
@@ -20,6 +22,12 @@ namespace {
     static std::function<void()> handler;
     return handler;
   }
+  std::shared_ptr<HybridWindowScene>& rootScene() {
+    static std::shared_ptr<HybridWindowScene> scene;
+    return scene;
+  }
+  /** URLs that arrived before the scene, for its `initialURLs`. UI thread only. */
+  std::vector<std::string> pendingURLs;
   /** A reload is queued: more calls before it runs are the same reload. UI thread only. */
   bool reloadQueued = false;
 } // namespace
@@ -64,7 +72,8 @@ std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene(const std::
   }
   // The theme JS sees before the first window exists.
   WinContext::setDark(HybridWindow::themeOverride().value_or(systemPrefersDark()));
-  auto scene = std::make_shared<HybridWindowScene>();
+  auto scene = std::make_shared<HybridWindowScene>(std::exchange(pendingURLs, {}));
+  rootScene() = scene;
   auto window = rootCallback()->callSync(scene);
   scene->addWindow(window);
   if (show && !show()) {
@@ -77,6 +86,17 @@ std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene(const std::
 
 void HybridApplication::reset() {
   rootCallback().reset();
+  if (auto scene = std::exchange(rootScene(), nullptr)) {
+    scene->detach();
+  }
+}
+
+void HybridApplication::openURL(const std::string& url) {
+  if (const auto scene = rootScene()) {
+    scene->openURL(url);
+  } else {
+    pendingURLs.push_back(url);
+  }
 }
 
 } // namespace margelo::nitro::renderer

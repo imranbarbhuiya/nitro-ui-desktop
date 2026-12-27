@@ -1,5 +1,5 @@
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Microsoft.UI.Composition.h>
@@ -48,7 +48,7 @@ double nowMs() {
 }
 
 void report() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 AnimatedValue lerp(const AnimatedValue& from, const AnimatedValue& to, double progress) {

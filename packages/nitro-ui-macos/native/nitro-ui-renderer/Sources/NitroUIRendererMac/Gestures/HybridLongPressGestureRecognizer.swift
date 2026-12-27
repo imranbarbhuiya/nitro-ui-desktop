@@ -14,15 +14,17 @@ private final class LongPressActionTarget: NSObject {
   }
 }
 
-final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer {
+final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer, NitroPointerTrackingRecognizer {
   var minimumPressDuration: TimeInterval = 0.5
   var allowableMovement: CGFloat = 10.0
   var numberOfTapsRequired: Int = 0
   var numberOfTouchesRequired: Int = 1
   var shouldBegin: (() -> Bool)?
 
+  private(set) var pointerWindowPoint: NSPoint?
   private var startWindowPoint: NSPoint?
   private var trackingPress = false
+  private var waitsForNextClick = false
   private var timerWorkItem: DispatchWorkItem?
 
   deinit {
@@ -31,6 +33,8 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
 
   override func mouseDown(with event: NSEvent) {
     cancelTimer()
+    waitsForNextClick = false
+    pointerWindowPoint = event.locationInWindow
     guard isEnabled, let view = self.view else {
       state = .failed
       return
@@ -40,6 +44,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
       return
     }
     guard event.clickCount >= numberOfTapsRequired + 1 else {
+      waitsForNextClick = true
       state = .possible
       return
     }
@@ -79,6 +84,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
 
   override func mouseDragged(with event: NSEvent) {
     guard trackingPress, isEnabled else { return }
+    pointerWindowPoint = event.locationInWindow
     if state == .possible {
       if let start = startWindowPoint {
         let dx = event.locationInWindow.x - start.x
@@ -96,8 +102,13 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
 
   override func mouseUp(with event: NSEvent) {
     cancelTimer()
+    if waitsForNextClick {
+      failWithoutNextClick()
+      return
+    }
     guard trackingPress else { return }
     trackingPress = false
+    pointerWindowPoint = event.locationInWindow
     if state == .began || state == .changed {
       state = .ended
     } else {
@@ -110,6 +121,18 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
     super.reset()
     startWindowPoint = nil
     trackingPress = false
+    waitsForNextClick = false
+  }
+
+  /// Fails once the next click before the press is overdue, so a gesture that waits for this one to fail can fire.
+  private func failWithoutNextClick() {
+    let workItem = DispatchWorkItem { [weak self] in
+      guard let self, self.waitsForNextClick, self.state == .possible else { return }
+      self.timerWorkItem = nil
+      self.state = .failed
+    }
+    timerWorkItem = workItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: workItem)
   }
 
   private func cancelTimer() {
@@ -118,11 +141,16 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
   }
 }
 
-final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSpec, HybridGestureRecognizer {
+final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSpec, HybridGestureRecognizer, RelatedGestureRecognizer {
   let gestureRecognizer = NitroLongPressGestureRecognizer()
   private var actionTarget: LongPressActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridViewSpec), Bool>)?
+  var shouldRecognizeSimultaneouslyWith: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
+  var shouldRequireFailureOf: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
+  var shouldBeRequiredToFailBy: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
+  var spec: any HybridLongPressGestureRecognizerSpec { self }
+  private lazy var relationDelegate = GestureRelationDelegate(self)
   var onLongPress: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridViewSpec), Void>)?
 
   override init() throws {
@@ -134,6 +162,7 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
     installShouldBegin { recognizer, view in
       try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
     }
+    gestureRecognizer.delegate = relationDelegate
     gestureRecognizer.target = target
     gestureRecognizer.action = #selector(LongPressActionTarget.handleLongPress(_:))
   }
@@ -141,6 +170,9 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
   func dispose() {
     gestureRecognizer.shouldBegin = nil
     gestureRecognizerShouldBegin = nil
+    shouldRecognizeSimultaneouslyWith = nil
+    shouldRequireFailureOf = nil
+    shouldBeRequiredToFailBy = nil
     onLongPress = nil
     actionTarget = nil
     disposeGestureRecognizer()

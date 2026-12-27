@@ -24,4 +24,10 @@ public struct RegisterRootCallback {
     let hybridWindow = try onSceneCreated.callSync(hybridWindowScene)
     return hybridWindow.window
   }
+
+  /// Tells JavaScript that a window is gone for good, so its React root unmounts. Call it while the runtime can still
+  /// run the root's cleanup. The user closing the main window isn't that: the Dock icon opens the same window again.
+  public static func onWindowDiscarded(_ window: NSWindow) {
+    (window as? NitroWindow)?.notifyClosedListeners()
+  }
 }

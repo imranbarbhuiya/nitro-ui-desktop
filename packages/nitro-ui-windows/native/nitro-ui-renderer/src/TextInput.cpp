@@ -1,5 +1,5 @@
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridKeyboard.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
@@ -11,7 +11,6 @@
 
 namespace margelo::nitro::renderer {
 
-using winrt::Windows::Foundation::Size;
 namespace controls = mux::Controls;
 
 namespace {
@@ -112,7 +111,7 @@ int32_t utf16Length(const std::string& text) {
 }
 
 void report() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /** The TextBox's event registrations, released with the rest of the XAML on the UI thread. */
@@ -195,7 +194,7 @@ NLSize HybridTextInput::measure(void* context, float width, NLConstraintMode wid
   const float availableWidth = widthMode == NLMeasureUndefined || !std::isfinite(width) ? infinity : width;
   const float availableHeight = heightMode == NLMeasureUndefined || !std::isfinite(height) ? infinity : height;
   auto box = self->_native->textBox;
-  box.Measure(Size{availableWidth, availableHeight});
+  box.Measure({availableWidth, availableHeight});
   const auto desired = box.DesiredSize();
   float resultWidth = desired.Width;
   float resultHeight = desired.Height;
@@ -217,7 +216,7 @@ NLSize HybridTextInput::measure(void* context, float width, NLConstraintMode wid
         textWidth = std::isfinite(availableWidth) ? availableWidth - padding.Left - padding.Right - border.Left - border.Right : infinity;
       }
       text.InvalidateMeasure();
-      text.Measure(Size{static_cast<float>(std::max(textWidth, 0.0)), infinity});
+      text.Measure({static_cast<float>(std::max(textWidth, 0.0)), infinity});
       const double chrome = padding.Top + padding.Bottom + border.Top + border.Bottom;
       resultHeight = static_cast<float>(std::max(self->_ownMinHeight.value_or(box.MinHeight()), chrome + text.DesiredSize().Height));
     }

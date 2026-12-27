@@ -3,7 +3,7 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <shellapi.h>
 #include <winrt/Windows.Data.Json.h>
@@ -26,15 +26,40 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr const char* kDefaultServerURL = "http://127.0.0.1:8081";
+// The manifest never waits for a build. A refused connection fails at once: this bounds an address that drops packets.
+constexpr uint32_t kManifestTimeoutMs = 2'000;
 constexpr uint32_t kClientTimeoutMs = 8'000;
 // The first request for app.js waits for the dev server's first build.
 constexpr uint32_t kAppTimeoutMs = 120'000;
 constexpr uint64_t kMaxScriptBytes = 256ull * 1024 * 1024;
 
+/** What the dev server calls the versions of a bundle's scripts. The app's also covers the client, and is the bundle's ID. */
+struct Versions {
+  std::string client;
+  std::string app;
+  bool complete() const {
+    return !client.empty() && !app.empty();
+  }
+};
+
+/** The scripts kept for a server. */
+struct SavedFiles {
+  fs::path client;
+  fs::path app;
+  Versions versions;
+  /** The app build they last ran on: another one may lack native code they call. */
+  std::string appBuild;
+};
+
 struct Downloaded {
   fs::path client;
   fs::path app;
+  Versions versions;
+  /** The downloaded files, deleted once no runtime maps them. Not a saved bundle's. */
+  std::vector<fs::path> temporary;
+  /** Every script is the saved bundle's. */
   bool fromCache = false;
+  bool offline = false;
   std::optional<std::pair<std::string, std::string>> buildError;  // title, message
   std::string error;
 };
@@ -44,9 +69,9 @@ struct SessionState {
   bool started = false;
   bool shutDown = false;
   std::optional<Session> session;
-  std::optional<ServerChoice> pending;
+  std::optional<std::string> pending;
   /** The server the load in flight is for: a reload meanwhile loads it again, not the session it replaces. */
-  std::optional<ServerChoice> loading;
+  std::optional<std::string> loading;
   /** Ends the load in flight's requests when a newer load supersedes it. */
   std::shared_ptr<Cancellation> download;
   uint64_t generation = 0;
@@ -217,34 +242,59 @@ fs::path rememberedServerFile() {
 
 namespace {
 
-/** The saved client and app for `url`, if a complete pair is there (and saved for that server, not one with the same key). */
-std::optional<std::pair<fs::path, fs::path>> savedFiles(const std::string& url) {
+/** Identifies this build of the app: a linker writes the executable's time stamp (or a hash of it) for every build. */
+const std::string& currentAppBuild() {
+  static const std::string build = [] {
+    const auto* image = reinterpret_cast<const std::byte*>(GetModuleHandleW(nullptr));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+    const auto* headers = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + dos->e_lfanew);
+    std::ostringstream out;
+    out << std::hex << headers->FileHeader.TimeDateStamp << '-' << headers->OptionalHeader.SizeOfImage << '-' << headers->OptionalHeader.CheckSum;
+    return out.str();
+  }();
+  return build;
+}
+
+/** `versions.txt` of a saved pair: the client's version, the app's, and the app build it ran on, a line each. */
+void writeVersions(const fs::path& pair, const Versions& versions) {
+  writeFile(pair / L"versions.txt", versions.client + "\n" + versions.app + "\n" + currentAppBuild() + "\n");
+}
+
+/** The bundle saved for `url`, if a complete pair is there (and saved for that server, not one with the same key). */
+std::optional<SavedFiles> savedFiles(const std::string& url) {
   const fs::path server = savedBundleDirectory(url);
   if (readFile(server / L"server.txt", 4096) != url) {
     return std::nullopt;
   }
-  const std::string version = readFile(server / L"current", 64);
-  if (version.empty() || version.find_first_not_of("0123456789abcdef") != std::string::npos) {
+  const std::string current = readFile(server / L"current", 64);
+  if (current.empty() || current.find_first_not_of("0123456789abcdef") != std::string::npos) {
     return std::nullopt;
   }
-  const fs::path pair = server / version;
+  const fs::path pair = server / current;
   std::error_code error;
   if (!fs::is_regular_file(pair / L"client.js", error) || !fs::is_regular_file(pair / L"app.js", error)) {
     return std::nullopt;
   }
-  return std::make_pair(pair / L"client.js", pair / L"app.js");
+  SavedFiles saved{pair / L"client.js", pair / L"app.js", {}, {}};
+  std::istringstream lines(readFile(pair / L"versions.txt", 4096));
+  std::getline(lines, saved.versions.client);
+  std::getline(lines, saved.versions.app);
+  std::getline(lines, saved.appBuild);
+  // One saved before the dev server sent versions cannot be checked against it.
+  return saved.versions.complete() ? std::optional(saved) : std::nullopt;
 }
 
 /** Keeps the scripts that just ran as `url`'s saved bundle, replacing older ones. */
-void saveBundle(const fs::path& client, const fs::path& app, const std::string& url) {
+void saveBundle(const Downloaded& loaded, const std::string& url) {
   const fs::path server = savedBundleDirectory(url);
   const std::string previous = readFile(server / L"current", 64);
   const std::string version = randomHex();
   const fs::path pair = server / version;
   fs::create_directories(pair);
   try {
-    fs::copy_file(client, pair / L"client.js", fs::copy_options::overwrite_existing);
-    fs::copy_file(app, pair / L"app.js", fs::copy_options::overwrite_existing);
+    fs::copy_file(loaded.client, pair / L"client.js", fs::copy_options::overwrite_existing);
+    fs::copy_file(loaded.app, pair / L"app.js", fs::copy_options::overwrite_existing);
+    writeVersions(pair, loaded.versions);
     writeFile(server / L"server.txt", url);
     writeFile(server / L"current", version);
   } catch (...) {
@@ -264,7 +314,7 @@ void saveBundle(const fs::path& client, const fs::path& app, const std::string& 
 }
 
 void reportError() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 std::wstring wide(const std::string& text) {
@@ -345,7 +395,7 @@ void failLoad(const std::string& url, const std::wstring& message) {
   if (endLoadForExit()) {
     return;
   }
-  launcher::showWithError(message, url, [](const std::string& next, bool saved) { loadFrom(next, saved); });
+  launcher::showWithError(message, url, [](const std::string& next) { loadFrom(next); });
 }
 
 /** What the exception being handled says. */
@@ -375,17 +425,10 @@ void failLoadAfterException(const std::string& url) {
 void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   auto& s = state();
   if (generation != s.generation || s.shutDown) {
-    if (!loaded.fromCache) {
-      removeScripts({loaded.client, loaded.app});
-    }
+    removeScripts(std::move(loaded.temporary));
     return;
   }
-  if (!loaded.fromCache) {
-    s.scriptsInUse = {loaded.client};
-    if (!loaded.app.empty()) {
-      s.scriptsInUse.push_back(loaded.app);
-    }
-  }
+  s.scriptsInUse = loaded.temporary;
   DevScripts scripts;
   scripts.client = loaded.client;
   scripts.clientURL = joinURL(url, "client.js");
@@ -416,7 +459,7 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
         return;
       }
       launcher::showWithError(L"The dev client failed to start: " + wide(error.what()), url,
-                              [](const std::string& next, bool saved) { loadFrom(next, saved); });
+                              [](const std::string& next) { loadFrom(next); });
       return;
     }
     // The client runs and stays connected: fixing the app reloads it.
@@ -443,14 +486,19 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
     std::printf("NITRO_DEV_LOADED %s\n", url.c_str());
     std::fflush(stdout);
   }
-  if (loaded.fromCache || isTestRun()) {
+  if (loaded.offline || isTestRun()) {
     return;
   }
   // A server is remembered once its app ran from it: one that never answered (picked in the launcher, or named at
   // launch) does not become the next launch's first try.
   rememberServerURL(url);
   try {
-    saveBundle(loaded.client, loaded.app, url);
+    if (loaded.fromCache) {
+      // It ran on this build of the app, so it may run offline from now on.
+      writeVersions(loaded.client.parent_path(), loaded.versions);
+    } else if (loaded.versions.complete()) {
+      saveBundle(loaded, url);
+    }
   } catch (const std::exception& error) {
     errors::show(std::string("Could not save the Debug bundle: ") + error.what(), "Warning");
   }
@@ -459,29 +507,23 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
 void deliver(uint64_t generation, const std::string& url, Downloaded loaded) {
   auto& s = state();
   if (generation != s.generation || s.shutDown) {
-    if (!loaded.fromCache) {
-      removeScripts({loaded.client, loaded.app});
-    }
+    removeScripts(std::move(loaded.temporary));
     return;
   }
   s.loading.reset();
   s.download.reset();
   if (!loaded.error.empty()) {
-    if (!loaded.fromCache) {
-      removeScripts({loaded.client, loaded.app});
-    }
+    removeScripts(std::move(loaded.temporary));
     failLoad(url, L"Could not connect to " + wide(redactedServerURL(url)) + L": " + wide(loaded.error));
     return;
   }
   // The runtime that was running keeps running until the new scripts are here.
   tearDownRuntime();
-  s.session = Session{url, loaded.fromCache, false};
+  s.session = Session{url, loaded.versions.app.empty() ? std::nullopt : std::optional(loaded.versions.app), loaded.offline, false};
   // AppHost::exit from a teardown hook of the runtime that went (or before): no new runtime, and nothing shown while
   // the exit's teardown, queued ahead of the run, waits.
   if (endLoadForExit()) {
-    if (!loaded.fromCache) {
-      removeScripts({loaded.client, loaded.app});
-    }
+    removeScripts(std::move(loaded.temporary));
     return;
   }
   errors::configure(url);
@@ -506,34 +548,97 @@ std::string jsonText(const winrt::Windows::Data::Json::JsonObject& object, const
   return value.ValueType() == winrt::Windows::Data::Json::JsonValueType::String ? winrt::to_string(value.GetString()) : fallback;
 }
 
-/** Downloads the dev client and the app into `loaded`. Worker; may throw. */
-void downloadScripts(Downloaded& loaded, const std::string& url, Cancellation* cancellation) {
-  loaded.client = temporaryScript("client.js");
-  loaded.app = temporaryScript("app.js");
-  const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes, cancellation);
-  if (client.status != 200) {
-    loaded.error = client.error.empty() ? "the dev client answered HTTP " + std::to_string(client.status) : client.error;
-  } else {
-    const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes, cancellation);
-    if (app.status == 500) {
-      // The dev server's build error, read leniently: a field of another type (a null message) gives the default.
-      winrt::Windows::Data::Json::JsonObject object{nullptr};
-      if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::to_hstring(readFile(loaded.app, 8 * 1024 * 1024)), object)) {
-        std::string message = jsonText(object, L"message", "");
-        if (message.empty()) {
-          message = "The dev server could not build the app (HTTP 500) and gave no message.";
-        }
-        loaded.buildError = std::make_pair(jsonText(object, L"title", "Build Error"), message);
-      } else {
-        loaded.error = "the app bundle answered HTTP 500";
-      }
-      std::error_code ignored;
-      fs::remove(loaded.app, ignored);
-      loaded.app.clear();
-    } else if (app.status != 200) {
-      loaded.error = app.error.empty() ? "the app bundle answered HTTP " + std::to_string(app.status) : app.error;
-    }
+/** The versions the server would send now, `saved`'s when they are current. Empty ones are unknown, as with an older server. */
+Versions currentVersions(const std::string& url, const std::optional<SavedFiles>& saved, Cancellation* cancellation, bool& unreachable, std::string& error) {
+  std::string body;
+  const std::string headers =
+      std::string("Cache-Control: no-cache\r\n") + (saved.has_value() ? "If-None-Match: \"" + saved->versions.app + "\"\r\n" : "");
+  const auto answer = get(joinURL(url, "manifest?platform=ios"), headers, body, kManifestTimeoutMs, 1024 * 1024, cancellation);
+  unreachable = answer.unreachable;
+  error = answer.error;
+  if (answer.status == 304 && saved.has_value()) {
+    return saved->versions;
   }
+  namespace json = winrt::Windows::Data::Json;
+  json::JsonObject object{nullptr};
+  // Any other failure is the download's to report. An older dev server answers 404.
+  if (answer.status != 200 || !json::JsonObject::TryParse(winrt::to_hstring(body), object) || !object.HasKey(L"versions") ||
+      object.Lookup(L"versions").ValueType() != json::JsonValueType::Object) {
+    return {};
+  }
+  const auto versions = object.GetNamedObject(L"versions");
+  return {jsonText(versions, L"client.js", ""), jsonText(versions, L"app.js", "")};
+}
+
+/**
+ Puts the dev client and the app into `loaded`: the saved bundle when the server says it is current, or does not answer
+ and the bundle ran on this build; otherwise the scripts that changed are downloaded. Worker; may throw.
+ */
+void downloadScripts(Downloaded& loaded, const std::string& url, Cancellation* cancellation) {
+  // A test run loads what its server has, never what an earlier session left.
+  const auto saved = isTestRun() ? std::nullopt : savedFiles(url);
+  bool unreachable = false;
+  std::string error;
+  const Versions versions = currentVersions(url, saved, cancellation, unreachable, error);
+  if (unreachable) {
+    if (saved.has_value() && saved->appBuild == currentAppBuild()) {
+      loaded.client = saved->client;
+      loaded.app = saved->app;
+      loaded.versions = saved->versions;
+      loaded.fromCache = true;
+      loaded.offline = true;
+    } else {
+      loaded.error = error;
+    }
+    return;
+  }
+  const bool clientCurrent = saved.has_value() && versions.client == saved->versions.client;
+  const bool appCurrent = saved.has_value() && versions.app == saved->versions.app;
+  loaded.fromCache = clientCurrent && appCurrent;
+  if (clientCurrent) {
+    loaded.client = saved->client;
+    loaded.versions.client = versions.client;
+  } else {
+    loaded.client = temporaryScript("client.js");
+    loaded.temporary.push_back(loaded.client);
+    const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes, cancellation);
+    if (client.status != 200) {
+      loaded.error = client.error.empty() ? "the dev client answered HTTP " + std::to_string(client.status) : client.error;
+      return;
+    }
+    loaded.versions.client = client.etag;
+  }
+  if (appCurrent) {
+    loaded.app = saved->app;
+    loaded.versions.app = versions.app;
+    return;
+  }
+  loaded.app = temporaryScript("app.js");
+  loaded.temporary.push_back(loaded.app);
+  const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes, cancellation);
+  if (app.status == 200) {
+    loaded.versions.app = app.etag;
+    return;
+  }
+  if (app.status != 500) {
+    loaded.error = app.error.empty() ? "the app bundle answered HTTP " + std::to_string(app.status) : app.error;
+    return;
+  }
+  // The dev server's build error, read leniently: a field of another type (a null message) gives the default.
+  winrt::Windows::Data::Json::JsonObject object{nullptr};
+  if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::to_hstring(readFile(loaded.app, 8 * 1024 * 1024)), object)) {
+    std::string message = jsonText(object, L"message", "");
+    if (message.empty()) {
+      message = "The dev server could not build the app (HTTP 500) and gave no message.";
+    }
+    loaded.buildError = std::make_pair(jsonText(object, L"title", "Build Error"), message);
+  } else {
+    loaded.error = "the app bundle answered HTTP 500";
+  }
+  std::error_code ignored;
+  fs::remove(loaded.app, ignored);
+  loaded.temporary.pop_back();
+  loaded.app.clear();
 }
 
 /** Downloads on a worker; `deliver` always gets the result on the UI thread, an error included. */
@@ -582,7 +687,7 @@ std::optional<Session>& currentSession() {
   return state().session;
 }
 
-std::optional<ServerChoice>& pendingServer() {
+std::optional<std::string>& pendingServer() {
   return state().pending;
 }
 
@@ -622,7 +727,7 @@ void triggerReload() {
   errors::callReloadHandler();
 }
 
-void loadFrom(const std::string& url, bool useSavedBundle) {
+void loadFrom(const std::string& url) {
   auto& s = state();
   if (s.shutDown) {
     return;
@@ -634,23 +739,10 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
     s.download->cancel();
   }
   s.download = std::make_shared<Cancellation>();
-  s.loading = ServerChoice{url, useSavedBundle};
+  s.loading = url;
   launcher::hide();
   launcher::setStatus(L"Loading the app from " + wide(redactedServerURL(url)) + L"…");
   ui::showLoading(true);
-  if (useSavedBundle) {
-    if (const auto saved = savedFiles(url)) {
-      // After the current task, as a download's result arrives.
-      windows::enqueueOnUIThread([generation, url, files = *saved] {
-        try {
-          deliver(generation, url, Downloaded{files.first, files.second, true, std::nullopt, {}});
-        } catch (...) {
-          failLoadAfterException(url);
-        }
-      });
-      return;
-    }
-  }
   startDownload(generation, url, s.download);
 }
 
@@ -687,10 +779,10 @@ std::vector<SavedBundle> savedBundles() {
       continue;
     }
     std::error_code ignored;
-    const auto written = fs::last_write_time(files->second, ignored);
+    const auto written = fs::last_write_time(files->app, ignored);
     SavedBundle entry;
     entry.serverURL = url;
-    entry.size = fs::file_size(files->second, ignored);
+    entry.size = fs::file_size(files->app, ignored);
     // The file time as local time, for the launcher.
     const auto system = std::chrono::clock_cast<std::chrono::system_clock>(written);
     const std::time_t time = std::chrono::system_clock::to_time_t(system);
@@ -727,7 +819,7 @@ void DevSession::start(DevHostDelegate delegate) {
   registerErrorRedraws();
   // JS callbacks the dev UI holds go before the runtime that owns them (a reload, the exit).
   windows::addRuntimeTeardownHook([] { releaseJsCallbacks(); });
-  launcher::show([](const std::string& url, bool saved) { loadFrom(url, saved); }, nullptr, false);
+  launcher::show([](const std::string& url) { loadFrom(url); }, nullptr, false);
 }
 
 void DevSession::reload() {
@@ -736,18 +828,18 @@ void DevSession::reload() {
     return;
   }
   // The server chosen for the next load, else the one a load in flight is for, else the current one.
-  std::optional<ServerChoice> choice = std::exchange(s.pending, std::nullopt);
+  std::optional<std::string> choice = std::exchange(s.pending, std::nullopt);
   if (!choice.has_value()) {
     choice = s.loading;
   }
   if (!choice.has_value() && s.session.has_value()) {
-    choice = ServerChoice{s.session->serverURL, false};
+    choice = s.session->serverURL;
   }
   if (!choice.has_value()) {
-    launcher::show([](const std::string& url, bool saved) { loadFrom(url, saved); }, nullptr, false);
+    launcher::show([](const std::string& url) { loadFrom(url); }, nullptr, false);
     return;
   }
-  loadFrom(choice->url, choice->useSavedBundle);
+  loadFrom(*choice);
 }
 
 void DevSession::windowShown(mux::Controls::Grid host) {

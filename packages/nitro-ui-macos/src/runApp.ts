@@ -21,6 +21,8 @@ interface RunAppOptions {
   serverURL?: string
   noDevServer?: boolean
   appArgs?: string[]
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
 }
 
@@ -168,7 +170,7 @@ async function launchDetached(args: string[], root: string, outputPath: string):
 async function launchAttached(args: string[], root: string, executablePath: string): Promise<number> {
   let stopLogs: () => void = () => {}
   try {
-    stopLogs = await streamAppLogs(executablePath)
+    stopLogs = await streamAppLogs(executablePath, { javaScript: true })
   } catch (error) {
     console.warn(`JS logs won't stream here: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -210,7 +212,7 @@ export async function lastBuild(root: string, release: boolean): Promise<{ confi
 
 export async function runMacOS(options: RunAppOptions): Promise<void> {
   const { root, release, arch, jobs, scratchPath, skipBuild, buildOnly, serverURL, noDevServer, verbose } = options
-  const buildOptions = { root: root, release: release, arch: arch, jobs: jobs, scratchPath: scratchPath, verbose: verbose }
+  const buildOptions = { root: root, release: release, arch: arch, jobs: jobs, scratchPath: scratchPath, envFile: options.envFile, verbose: verbose }
   if (buildOnly === true) {
     await buildMacOS(buildOptions)
     return

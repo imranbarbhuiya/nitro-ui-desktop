@@ -274,7 +274,7 @@ bool HybridImageFactory::hasResource(const std::string& name) {
   return HybridImageLoader::hasResource(name);
 }
 
-std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromSymbol(const std::string&) {
+std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromSymbol(const std::string&, const std::optional<SymbolOptions>&) {
   // As on Android: SF Symbols are Apple's.
   throw std::runtime_error("SF Symbols are only available on iOS and macOS.");
 }

@@ -26,7 +26,7 @@ cd MyApp
 bun run macos:start   # dev server: press d to build and launch the app, or run `bun run macos` in a second terminal
 ```
 
-Add it to an existing NitroUI 0.6.1 app:
+Add it to an existing NitroUI 0.8.0 app:
 
 ```sh
 bun add nitro-ui-macos
@@ -53,7 +53,7 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 
 ## Status
 
-Both desktop targets are stable and require NitroUI 0.6.1 exactly. The feature matrices describe how each NitroUI spec member behaves on each platform.
+Both desktop targets are stable and require NitroUI 0.8.0 exactly. The feature matrices describe how each NitroUI spec member behaves on each platform.
 
 - [macOS](packages/nitro-ui-macos/PARITY.md) targets macOS 13.0 or later. See the [macOS limitations](packages/nitro-ui-macos/README.md#limitations).
 - [Windows](packages/nitro-ui-windows/PARITY.md) requires Windows 10 version 2004 or later on x64, or Windows 11 on ARM64.

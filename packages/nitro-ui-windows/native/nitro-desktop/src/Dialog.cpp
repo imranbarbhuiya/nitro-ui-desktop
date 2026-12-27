@@ -10,7 +10,7 @@
 #include "NativeWindow.hpp"
 #include <NitroDesktop/HybridDesktopDialog.hpp>
 #include <NitroDesktop/HybridDesktopWindow.hpp>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
@@ -84,7 +84,7 @@ void dismiss(HWND owner) noexcept {
     try {
       std::visit([](const auto& promise) { cancel(promise); }, request.promise);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
   if (active && active->picker) active->picker->Close(canceled);
@@ -115,7 +115,7 @@ void presentDialogs() {
       }
       present(modal);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
   scheduled = false;

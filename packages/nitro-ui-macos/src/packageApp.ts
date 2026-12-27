@@ -15,6 +15,8 @@ interface PackageOptions {
   notarizeProfile?: string
   output?: string
   noDmg?: boolean
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
 }
 
@@ -115,6 +117,7 @@ export async function packageMacOS(options: PackageOptions): Promise<PackageResu
     jobs: jobs,
     scratchPath: scratchPath,
     signIdentity: signIdentity,
+    envFile: options.envFile,
     verbose: verbose,
   })
 

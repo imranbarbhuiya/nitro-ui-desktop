@@ -4,7 +4,7 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
@@ -114,7 +114,7 @@ ErrorState& state() {
 }
 
 void report() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 template <typename Function>

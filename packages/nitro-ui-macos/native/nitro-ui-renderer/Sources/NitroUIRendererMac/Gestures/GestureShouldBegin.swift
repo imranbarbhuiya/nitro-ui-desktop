@@ -3,7 +3,7 @@ internal import NitroModules
 
 /// A recognizer asks this as it leaves `.possible`, like UIKit: a pan once it moves past its
 /// threshold, a long press when its delay ends, a tap on release. The Nitro recognizers call it
-/// themselves and set no `NSGestureRecognizerDelegate`, so AppKit never asks a second time.
+/// themselves and their delegate has no `gestureRecognizerShouldBegin(_:)`, so AppKit never asks a second time.
 protocol NitroShouldBeginRecognizer: NSGestureRecognizer {
   var shouldBegin: (() -> Bool)? { get set }
 }

@@ -2,19 +2,22 @@ import { open, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { devServerMarkerPath, writeDevServerMarker } from '#tooling/devServerMarker'
+import { writeEnvTypes } from '#tooling/envTypes'
 import { displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
-import { forwardSignals, runCapture } from '#tooling/run'
+import { runCapture, stopOnSignals } from '#tooling/run'
 import { readOptionalAppConfig, readWindowsConfig, WINDOWS_CONFIG_PATH } from './config'
 import { SERVE_HOST_VARIABLE } from './loopbackServer'
 import { resolutionRoots } from './packageDirectory'
 import { appLogPath, awaitConsoleStop, parseServerURL, redactServerURL } from './runApp'
-import { DEFAULT_DEV_SERVER_PORT, DEV_SERVER_HOST, devServerURL, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
+import { DEFAULT_DEV_SERVER_PORT, DEV_SERVER_HOST, devServerURL, START_ENV_FILE_VARIABLE, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
 import { verifyInstalledVersions } from './versions'
 
 interface StartOptions {
   root: string
   port?: number
+  /** Replaces the app's `.env` files. */
+  envFile?: string
 }
 
 /**
@@ -149,7 +152,7 @@ export function followAppLog(
 }
 
 export async function startWindowsDevServer(options: StartOptions): Promise<void> {
-  const { root, port } = options
+  const { root, port, envFile } = options
   const hasProject = await fileExists(join(root, WINDOWS_CONFIG_PATH))
   // windows/config.json can override the entry; everything else comes from app.json.
   const windowsConfig = hasProject ? await readWindowsConfig(root) : undefined
@@ -161,11 +164,12 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
 
   const roots = resolutionRoots(root)
   await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })
+  await writeEnvTypes(root, roots)
 
   const bundlerDirectory = packageDirectory('nitro-ui-bundler', roots)
   const env: Record<string, string | undefined> = {
     ...process.env,
-    NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts'),
+    NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDirectory,
     // The dev server takes its port from this URL, and prints it.
     NITRO_DEV_SERVER_URL: devServerURL(effectivePort),
     [SERVE_HOST_VARIABLE]: DEV_SERVER_HOST,
@@ -174,6 +178,7 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
   // Windows project to build.
   env[START_PORT_VARIABLE] = String(effectivePort)
   if (hasProject) env[START_ROOT_VARIABLE] = root
+  env[START_ENV_FILE_VARIABLE] = envFile
 
   const server = Bun.spawn(
     [
@@ -192,13 +197,14 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
       resolve(root),
       '--plugins',
       JSON.stringify(appConfig.bundler.plugins),
+      ...(envFile === undefined ? [] : ['--env-file', envFile]),
     ],
     { cwd: root, env: env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
   )
   console.log(`This dev server builds Windows bundles and listens on ${DEV_SERVER_HOST} only. Run iOS and Android apps against \`nitro-ui start\`.`)
 
   // Ctrl+C reaches the dev server through the console it shares with this command (see awaitConsoleStop).
-  const stopForwarding = process.platform === 'win32' ? awaitConsoleStop(server.pid) : forwardSignals(server)
+  const stopForwarding = process.platform === 'win32' ? awaitConsoleStop(server.pid) : stopOnSignals(server)
   let removeMarker = () => {}
   let stopAppLog = () => {}
   try {

@@ -68,6 +68,24 @@ export const probeState = {
     errors: 0,
     lastError: '',
   },
+  appState: {
+    /** What the scene and `Application` said when the `appState` action asked. */
+    scene: '',
+    app: '',
+    /** Every state they reported to their listeners, each followed by a comma. */
+    sceneStates: '',
+    appStates: '',
+    initialURLs: '',
+    /** The URLs the scene's listener got. */
+    urls: '',
+    /** `Linking.canOpenURL` for each of the probe's URLs, or an error. */
+    canOpen: '',
+    hasFont: '',
+  },
+  tabs: {
+    /** The tabs pressed, each followed by a comma. */
+    presses: '',
+  },
   shadows: {
     /** Taps on the child whose parent gets its first box shadow while the child is pressed (ShadowsScreen). */
     pressTaps: 0,
@@ -92,6 +110,8 @@ export const probeState = {
     cardTaps: 0,
     puckTaps: 0,
     cardDoubleTaps: 0,
+    /** Double taps on the area around the puck. */
+    areaDoubleTaps: 0,
     puckPairTaps: 0,
     /** The pan's latest translation in the pan area, its top speed in the latest drag (points per second) and most contacts. */
     panX: 0,

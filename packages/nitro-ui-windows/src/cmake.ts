@@ -294,7 +294,9 @@ target_include_directories(NitroUISimdUTF
   PUBLIC "\${NITRO_SIMDUTF}/Sources/CSimdUTF/include"
   PRIVATE "\${NITRO_SIMDUTF}/simdutf/include" "\${NITRO_SIMDUTF}/simdutf/src")
 set(NITRO_UI_CORE_WINDOWS_SOURCES
+  "\${NITRO_WINDOWS}/nitro-ui-core/src/AppActivity.cpp"
   "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridAnimationFrameScheduler.cpp"
+  "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridApplicationLifecycle.cpp"
   "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridLogger.cpp"
   "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridPerformance.cpp"
   "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridTimers.cpp")
@@ -304,10 +306,12 @@ add_library(${cmakeTargetName(core.lib)} STATIC
   "\${NITRO_UI_CORE}/third-party/ada/src/ada.cpp"
   "\${NITRO_UI_CORE}/Sources/NitroUIURL/HybridNativeURL.cpp"
   "\${NITRO_UI_CORE}/Sources/NitroUIURL/HybridNativeURLSearchParams.cpp"
+  "\${NITRO_UI_CORE}/Sources/NitroUICallbacks/CallbackBatch.cpp"
+  "\${NITRO_UI_CORE}/Sources/NitroUIErrors/UncaughtErrorReporter.cpp"
   \${NITRO_UI_CORE_WINDOWS_SOURCES})
 target_compile_definitions(${cmakeTargetName(core.lib)} PRIVATE ADA_INCLUDE_URL_PATTERN=0)
 target_include_directories(${cmakeTargetName(core.lib)}
-  PUBLIC "\${NITRO_WINDOWS}/nitro-ui-core/include"
+  PUBLIC "\${NITRO_WINDOWS}/nitro-ui-core/include" "\${NITRO_UI_CORE}/Sources/NitroUIErrors/include" "\${NITRO_UI_CORE}/Sources/NitroUICallbacks/include"
   PRIVATE "\${NITRO_UI_CORE}/third-party/ada/include" "\${NITRO_UI_CORE}/Sources/NitroUIURL/include")
 target_link_libraries(${cmakeTargetName(core.lib)} PUBLIC NitroWindowsGeneratedHeaders NitroModules NitroUISimdUTF)
 
@@ -323,7 +327,7 @@ add_library(NitroUIRuntimeWindows STATIC \${NITRO_RUNTIME_WINDOWS_SOURCES})
 target_include_directories(NitroUIRuntimeWindows PUBLIC
   "\${NITRO_WINDOWS}/nitro-ui-runtime/include"
   "\${NITRO_UI_RUNTIME}/Sources/NitroUIRuntimeCxx/include")
-target_link_libraries(NitroUIRuntimeWindows PUBLIC NitroUILayout NitroLayoutProvider NitroModules hermesvm_a jsi)
+target_link_libraries(NitroUIRuntimeWindows PUBLIC ${cmakeTargetName(core.lib)} NitroUILayout NitroLayoutProvider NitroModules hermesvm_a jsi)
 
 # ---------------------------------------------------------------------------- WinUI 3
 # The renderer's XAML panel is a WinRT class (native/nitro-ui-renderer/idl/NitroPanel.idl): midl compiles the IDL to a
@@ -384,7 +388,7 @@ target_include_directories(NitroWindowsUI PUBLIC
   "\${NITRO_WINUI_COMPONENT}"
   "\${NITRO_NUGET}/Microsoft.WindowsAppSDK.WinUI/include")
 target_precompile_headers(NitroWindowsUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
-target_link_libraries(NitroWindowsUI PUBLIC NitroWindowsGeneratedHeaders NitroModules NitroUILayout WindowsApp dwmapi${winuiLibrariesToLink})
+target_link_libraries(NitroWindowsUI PUBLIC ${cmakeTargetName(core.lib)} NitroWindowsGeneratedHeaders NitroModules NitroUILayout WindowsApp dwmapi${winuiLibrariesToLink})
 
 # ---------------------------------------------------------------------------- App
 # The WinUI host, the module registration, and the app's own native sources (windows/native, staged by prepare).

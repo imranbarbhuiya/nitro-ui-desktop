@@ -45,6 +45,7 @@ interface HarnessHostOptions {
   launchTimeout: number
   reactCompiler: boolean
   plugins: unknown[]
+  envFile: string | undefined
   launch(serverURL: string, port: number): Promise<void>
 }
 
@@ -267,6 +268,8 @@ export interface HarnessRunOptions {
   platform: string
   reactCompiler: boolean
   plugins: unknown[]
+  /** Replaces the app's `.env` files. */
+  envFile: string | undefined
   /** Regular expressions; only files whose path relative to `root` matches one run. Empty runs every file. */
   patterns: string[]
   /** Absolute folders to leave out of the search. */
@@ -308,6 +311,7 @@ export async function runHarnessTests(options: HarnessRunOptions): Promise<Harne
       launchTimeout: options.launchTimeout,
       reactCompiler: options.reactCompiler,
       plugins: options.plugins,
+      envFile: options.envFile,
       launch: async (serverURL) => {
         launches += 1
         const launch = launches

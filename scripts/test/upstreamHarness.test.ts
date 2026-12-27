@@ -9,7 +9,8 @@ import {
   fetchUpstreamSuite,
   parseSkipList,
   skipTestNamePattern,
-  SUITE_DIRECTORIES,
+  suiteFilePattern,
+  SUITE_MEMBERS,
   suiteStamp,
   UPSTREAM_SUITE_COMMITS,
   upstreamArchiveURL,
@@ -58,6 +59,7 @@ const suiteFiles = {
   'apps/example/__tests__/fetch.harness.ts': 'fetch tests\n',
   'apps/example/__tests__/testServer.ts': 'helpers\n',
   'apps/example/test-server/server.ts': 'server\n',
+  'apps/example/.env': 'NITRO_PUBLIC_EXAMPLE_GREETING=Hello\n',
   'apps/example/app.json': '{}\n',
   'apps/example/src/index.tsx': 'app\n',
   'packages/nitro-ui-harness/src/index.ts': 'harness\n',
@@ -91,11 +93,15 @@ describe('the pinned upstream commit', () => {
     expect(upstreamSuiteCommit('0.6.1')).toBe('069a53a5bb62a13b3ad681419e7ad5a87550131a')
   })
 
+  test('is the commit the 0.8.0 tag pointed to', () => {
+    expect(upstreamSuiteCommit('0.8.0')).toBe('3cb76308541e0ff621db7cb95c15f9bd9ba5d631')
+  })
+
   test('is required: a release without one says how to pin it', () => {
     expect(() => upstreamSuiteCommit('0.6.0', pins)).toThrow(
       "No upstream commit is pinned for NitroUI 0.6.0, so its harness suite can't be fetched. " +
       'Resolve the tag with `git ls-remote https://github.com/margelo/nitro-ui refs/tags/v0.6.0`, read what changed in ' +
-      'apps/example/__tests__ and apps/example/test-server since the last pinned release, and add the commit to UPSTREAM_SUITE_COMMITS in scripts/upstreamHarness.ts.',
+      'apps/example/__tests__, apps/example/test-server, apps/example/.env since the last pinned release, and add the commit to UPSTREAM_SUITE_COMMITS in scripts/upstreamHarness.ts.',
     )
     // Not a property every object has.
     expect(() => upstreamSuiteCommit('1.0.0', {})).toThrow('No upstream commit is pinned for NitroUI 1.0.0')
@@ -119,7 +125,7 @@ describe('the pinned upstream commit', () => {
   })
 
   test('holds the suite in the example app', () => {
-    expect([...SUITE_DIRECTORIES]).toEqual(['apps/example/__tests__', 'apps/example/test-server'])
+    expect([...SUITE_MEMBERS]).toEqual(['apps/example/__tests__', 'apps/example/test-server', 'apps/example/.env'])
   })
 })
 
@@ -143,8 +149,14 @@ describe('fetchUpstreamSuite', () => {
     })
 
     expect(requested).toEqual([`https://codeload.github.com/margelo/nitro-ui/tar.gz/${commit}`])
-    expect(await listFiles(destination)).toEqual(['VERSION', '__tests__/fetch.harness.ts', '__tests__/testServer.ts', 'test-server/server.ts'])
-    expect(await readFile(join(destination, '__tests__/fetch.harness.ts'), 'utf8')).toBe('fetch tests\n')
+    expect(await listFiles(destination)).toEqual([
+      'VERSION',
+      'apps/example/.env',
+      'apps/example/__tests__/fetch.harness.ts',
+      'apps/example/__tests__/testServer.ts',
+      'apps/example/test-server/server.ts',
+    ])
+    expect(await readFile(join(destination, 'apps/example/__tests__/fetch.harness.ts'), 'utf8')).toBe('fetch tests\n')
     expect(await fetchedSuiteStamp(destination)).toBe(`0.5.0 ${commit}`)
   })
 
@@ -285,14 +297,17 @@ describe('the skip list', () => {
   ]
 
   test('is read from JSON with comments, and every entry needs a path and a reason', () => {
-    expect(parseSkipList('// Nothing is skipped.\n{ "skip": [] }\n', 'skip.jsonc')).toEqual([])
-    expect(parseSkipList(JSON.stringify({ skip: entries }), 'skip.jsonc')).toEqual(entries)
+    expect(parseSkipList('// Nothing is skipped.\n{ "files": [], "skip": [] }\n', 'skip.jsonc')).toEqual({ files: [], skip: [] })
+    const files = [{ file: 'apps/example/__tests__/ota.harness.ts', reason: 'No macOS target.' }]
+    expect(parseSkipList(JSON.stringify({ files: files, skip: entries }), 'skip.jsonc')).toEqual({ files: files, skip: entries })
     const invalid: unknown[] = [
-      { skip: [{ path: ['a'] }] },
-      { skip: [{ path: ['a'], reason: '  ' }] },
-      { skip: [{ path: [], reason: 'because' }] },
-      { skip: [{ path: 'a › b', reason: 'because' }] },
-      { skip: [{ path: ['a'], reason: 'because', file: 'x' }] },
+      { files: [], skip: [{ path: ['a'] }] },
+      { files: [], skip: [{ path: ['a'], reason: '  ' }] },
+      { files: [], skip: [{ path: [], reason: 'because' }] },
+      { files: [], skip: [{ path: 'a › b', reason: 'because' }] },
+      { files: [], skip: [{ path: ['a'], reason: 'because', file: 'x' }] },
+      { files: [{ file: 'a' }], skip: [] },
+      { skip: [] },
       { skipped: [] },
       [],
     ]
@@ -303,14 +318,25 @@ describe('the skip list', () => {
 
   test('refuses the same test twice', () => {
     const [first] = entries
-    expect(() => parseSkipList(JSON.stringify({ skip: [first, first] }), 'skip.jsonc')).toThrow(
+    expect(() => parseSkipList(JSON.stringify({ files: [], skip: [first, first] }), 'skip.jsonc')).toThrow(
       'Invalid skip.jsonc: "WebSocket - Close close() fires the closed listener" is listed twice.',
     )
   })
 
   test('the checked-in list parses, and each of its entries has a reason', async () => {
     const path = resolve(import.meta.dir, '../macos/upstream-harness-skip.jsonc')
-    for (const entry of parseSkipList(await readFile(path, 'utf8'), path)) expect(entry.reason.length).toBeGreaterThan(10)
+    const { files, skip } = parseSkipList(await readFile(path, 'utf8'), path)
+    for (const entry of [...files, ...skip]) expect(entry.reason.length).toBeGreaterThan(10)
+  })
+
+  test('the file pattern matches every file of the suite except the listed ones', () => {
+    expect(suiteFilePattern('upstream', [])).toBe('^upstream/')
+    const pattern = new RegExp(suiteFilePattern('upstream', [{ file: 'apps/example/__tests__/ota.harness.ts', reason: 'because' }]))
+    expect(pattern.test('upstream/apps/example/__tests__/ota.harness.ts')).toBe(false)
+    for (const file of ['ota.harness.tsx', 'otaXharness.ts', 'my-ota.harness.ts', 'fetch.harness.ts']) {
+      expect(pattern.test(`upstream/apps/example/__tests__/${file}`)).toBe(true)
+    }
+    expect(pattern.test('src/fetch.harness.ts')).toBe(false)
   })
 
   test('an empty list needs no pattern', () => {
@@ -336,11 +362,11 @@ describe('the skip list', () => {
 
   test('refuses a name with a line break, which no line of the report could match', () => {
     const entry = { path: ['WebSocket', 'first line\nsecond line'], reason: 'because' }
-    expect(() => parseSkipList(JSON.stringify({ skip: [entry] }), 'skip.jsonc')).toThrow('skip.0.path.1: a name must be one line')
+    expect(() => parseSkipList(JSON.stringify({ files: [], skip: [entry] }), 'skip.jsonc')).toThrow('skip.0.path.1: a name must be one line')
   })
 
   const report = [
-    ' PASS  upstream/__tests__/websocket.harness.ts (1.18 s)',
+    ' PASS  upstream/apps/example/__tests__/websocket.harness.ts (1.18 s)',
     '  ✓ WebSocket - Close › closed listener fires exactly once (202 ms)',
     '  \u001B[33m○\u001B[0m \u001B[2mWebSocket - Close › close() fires the closed listener\u001B[0m',
     '  ✓ fetch › sends a body with GET (a+b)? (3 ms)',
@@ -355,7 +381,7 @@ describe('the skip list', () => {
   test('an entry that skipped tests of the same name in two files is ambiguous', () => {
     const twoFiles = [
       report,
-      ' PASS  upstream/__tests__/other.harness.ts (0.2 s)',
+      ' PASS  upstream/apps/example/__tests__/other.harness.ts (0.2 s)',
       '  ○ WebSocket - Close › close() fires the closed listener',
     ].join('\n')
     expect(checkSkipEntries(entries.slice(0, 1), twoFiles)).toEqual({ stale: [], ambiguous: entries.slice(0, 1).map((entry) => ({ entry: entry, tests: 2 })) })

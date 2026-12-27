@@ -22,7 +22,7 @@ public:
   static std::shared_ptr<HybridImageSpec> loadFromResources(const std::string& name);
   static Promise<std::shared_ptr<HybridImageSpec>> loadFromResourcesAsync(const std::string& name);
   static bool hasResource(const std::string& name);
-  static std::shared_ptr<HybridImageSpec> loadFromSymbol(const std::string& symbolName);
+  static std::shared_ptr<HybridImageSpec> loadFromSymbol(const std::string& symbolName, const std::optional<SymbolOptions>& options);
   static std::shared_ptr<HybridImageSpec> loadFromRawPixelData(const RawPixelData& data, const std::optional<bool>& allowGpu);
   static Promise<std::shared_ptr<HybridImageSpec>> loadFromRawPixelDataAsync(const RawPixelData& data, const std::optional<bool>& allowGpu);
   static std::shared_ptr<HybridImageSpec> loadFromEncodedImageData(const ArrayBuffer& data);

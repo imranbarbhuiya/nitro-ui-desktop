@@ -2,7 +2,7 @@
 
 Open more native windows, each with its own React tree, and control their size, position, title bar, and lifetime.
 
-`createDesktopWindow` opens a WinUI 3 window on Windows or an `NSWindow` on macOS and renders a React element into it. Every window shares the app's JavaScript runtime, so windows can share state through module variables, stores, or context providers you render in each tree.
+`createDesktopWindow` opens a WinUI 3 window on Windows or an `NSWindow` on macOS and renders a React element into it. Every window shares the app's JavaScript runtime, so windows can share state through module variables, stores, or context providers you render in each tree. `useWindowScene` works only in the app's first window, and throws in a window from `createDesktopWindow`.
 
 The app host creates the first window. `createDesktopWindow` adds windows next to it. On Windows, each window shows the same [application menu](menus.md#set-the-menu-bar) above its React content.
 

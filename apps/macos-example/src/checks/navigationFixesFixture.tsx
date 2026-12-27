@@ -42,6 +42,8 @@ const keyPresses: Record<string, number> = {}
 const actions: Record<string, () => void> = {}
 /** Times the image on the second tab asked its loader for the image. */
 let imageRequests = 0
+/** The tabs pressed since the check last asked, by name. */
+let tabPresses: string[] = []
 let tapTarget: ViewRef | null = null
 let tapTargetTaps = 0
 let pivotTarget: ViewRef | null = null
@@ -62,6 +64,7 @@ declare global {
         tapTargetTranslationY: () => number | undefined
         tapTargetTaps: () => number
         pivotTargetTranslation: () => string
+        takeTabPresses: () => string
       }
     | undefined
 }
@@ -84,6 +87,11 @@ globalThis.__nitroNavigationFixesBridge = {
   tapTargetFrame: () => JSON.stringify(tapTarget?.getFrameInWindow() ?? null),
   tapTargetTranslationY: () => tapTarget?.translation.y,
   tapTargetTaps: () => tapTargetTaps,
+  takeTabPresses: () => {
+    const presses = tabPresses.join(',')
+    tabPresses = []
+    return presses
+  },
   pivotTargetTranslation: () => JSON.stringify(pivotTarget?.translation ?? null),
 }
 
@@ -493,10 +501,23 @@ function ThirdHome() {
 export function NavigationFixesFixture() {
   // The fixture's parent listens for the same key as the nested screen; the nested screen must win.
   useKeyCounter('fixtureRoot', 'j')
+  const [isColored, setIsColored] = useState(false)
+  useEffect(() => {
+    actions.colorTabBar = () => setIsColored(true)
+    actions.resetTabBar = () => setIsColored(false)
+  }, [])
   return (
     <View layout={{ flex: 1 }}>
       <NavigationContainer>
-        <Tabs.Navigator initialRouteName="First">
+        <Tabs.Navigator
+          initialRouteName="First"
+          screenOptions={isColored ? { tabBarActiveIndicatorColor: '#ff0000', tabBarBackgroundColor: '#eeeeff' } : {}}
+          screenListeners={({ route }) => ({
+            tabPress: () => {
+              tabPresses.push(route.name)
+            },
+          })}
+        >
           <Tabs.Screen name="First" component={FirstTab} options={{ title: 'NavFix First', lazy: false }} />
           <Tabs.Screen name="Second" component={SecondTab} options={{ title: 'NavFix Second', lazy: false }} />
           <Tabs.Screen name="Third" component={ThirdTab} options={{ title: 'NavFix Third', lazy: false }} />

@@ -20,6 +20,10 @@ class HybridLinking final : public HybridLinkingStub {
 public:
   HybridLinking() = delete;
   static Promise<void> openURL(const std::string& url);
+  /** Whether an app opens `url` with `openURL`; false for the URLs `openURL` refuses. */
+  static Promise<bool> canOpenURL(const std::string& url);
+  /** Opens the app's page in Windows Settings when it is installed as a package, else the list of installed apps. */
+  static Promise<void> openSettings();
   /** Why `openURL` refuses `url` before trying to open it, or empty. Any thread. */
   static std::string refusalFor(const std::string& url);
   /** Whether this process runs elevated, so that `openURL` opens through Explorer. Any thread. */

@@ -411,6 +411,8 @@ export interface PackageOptions {
   /** The PC's own architecture when left out. */
   arch?: WindowsArch
   jobs?: number
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
 }
 
@@ -657,7 +659,7 @@ async function packageLocked(options: PackageOptions, password: string | undefin
 
   const built = options.skipBuild
     ? await builtExecutable(root, config, arch)
-    : await buildWindows({ root: root, release: true, arch: arch, jobs: options.jobs, verbose: options.verbose })
+    : await buildWindows({ root: root, release: true, arch: arch, jobs: options.jobs, envFile: options.envFile, verbose: options.verbose })
   config = built.config
   const executable = built.executablePath
 

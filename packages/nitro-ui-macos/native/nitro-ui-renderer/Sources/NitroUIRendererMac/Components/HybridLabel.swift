@@ -31,7 +31,8 @@ enum LabelStyleCache {
     lineHeight: Double?,
     alignment: NSTextAlignment,
     isSingleLine: Bool,
-    containerBreakMode: NSLineBreakMode
+    containerBreakMode: NSLineBreakMode,
+    label: HybridLabel
   ) throws -> LabelResolvedStyle {
     let key = LabelStyleKey(
       rgba: rgba,
@@ -47,8 +48,9 @@ enum LabelStyleCache {
       return cached
     }
     let resolvedFont: NSFont
-    if let fontName {
-      resolvedFont = try AssetFonts.load(name: fontName, size: CGFloat(fontSize))
+    let loadedFont = try fontName.flatMap { try AssetFonts.load(name: $0, size: CGFloat(fontSize), label: label) }
+    if let loadedFont {
+      resolvedFont = loadedFont
     } else {
       resolvedFont = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: fontWeight.toNSFontWeight())
     }
@@ -73,6 +75,8 @@ enum LabelStyleCache {
       lineHeight: cgLineHeight,
       paragraphStyle: paragraph
     )
+    // The system font stands in for a font that is still downloading, so this style isn't the final one.
+    if fontName != nil && loadedFont == nil { return built }
     if entries.count >= maxEntries {
       entries.removeAll(keepingCapacity: true)
     }
@@ -338,6 +342,18 @@ final class HybridLabel: HybridLabelSpec {
     }
   }
 
+  /// Shows the downloaded font and lays the text out again, or reports why the font never arrived.
+  func fontSettled() {
+    needsStyleUpdate = true
+    needsTextUpdate = true
+    do {
+      try afterUpdate()
+    } catch {
+      UIErrorHandler.reportAssetFailure(error)
+    }
+    invalidateLayout()
+  }
+
   var lineCount: Double { Double(view.countLines()) }
 
   func afterUpdate() throws {
@@ -380,7 +396,8 @@ final class HybridLabel: HybridLabelSpec {
         lineHeight: lineHeight,
         alignment: alignment,
         isSingleLine: validatedLines == 1,
-        containerBreakMode: breakMode
+        containerBreakMode: breakMode,
+        label: self
       )
       cachedStyle = style
       cachedStyleAlignment = alignment

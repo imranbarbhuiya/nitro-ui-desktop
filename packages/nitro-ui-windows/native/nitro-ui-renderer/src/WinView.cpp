@@ -1,7 +1,7 @@
 #include "Gestures.hpp"
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
@@ -255,7 +255,56 @@ WinView::~WinView() {
 }
 
 void WinView::onFrame(void* context, float x, float y, float width, float height) {
-  static_cast<WinView*>(context)->applyLayoutFrame(x, y, width, height);
+  auto* view = static_cast<WinView*>(context);
+  view->applyLayoutFrame(x, y, width, height);
+  if (view->_sizeListeners != nullptr) {
+    view->reportSize();
+  }
+}
+
+ListenerSubscription WinView::addSizeListener(const Callback<void(const Size&)>& listener) {
+  if (_sizeListeners == nullptr) {
+    _sizeListeners = std::make_shared<std::map<int, Callback<void(const Size&)>>>();
+  }
+  if (_sizeListeners->empty()) {
+    _reportedWidth = _frame.width;
+    _reportedHeight = _frame.height;
+  }
+  const int id = _nextSizeListener++;
+  _sizeListeners->emplace(id, listener);
+  std::weak_ptr<std::map<int, Callback<void(const Size&)>>> weak = _sizeListeners;
+  return ListenerSubscription(Callback<void()>::make([weak, id] {
+    if (auto listeners = weak.lock()) {
+      listeners->erase(id);
+    }
+  }));
+}
+
+void WinView::reportSize() {
+  if (_sizeListeners->empty() || (_frame.width == _reportedWidth && _frame.height == _reportedHeight)) {
+    return;
+  }
+  if (LayoutRequests::isRunning()) {
+    // A pass native code asked for, which can run inside XAML's layout: a listener that updates React state would change
+    // the tree XAML is measuring. The rest of the frames are applied by the time this runs.
+    std::weak_ptr<WinView> weak = sharedView();
+    nitro::windows::enqueueOnUIThread([weak] {
+      if (auto self = weak.lock()) {
+        self->reportSize();
+      }
+    });
+    return;
+  }
+  _reportedWidth = _frame.width;
+  _reportedHeight = _frame.height;
+  const auto listeners = *_sizeListeners;
+  for (const auto& [id, listener] : listeners) {
+    try {
+      listener.callSync(Size(_frame.width, _frame.height));
+    } catch (...) {
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
+    }
+  }
 }
 
 void WinView::applyLayoutFrame(double x, double y, double width, double height) {
@@ -743,13 +792,18 @@ void WinView::setGestureRecognizers(const std::optional<std::vector<std::shared_
       }
     }
   }
-  std::vector<std::shared_ptr<WinGestureRecognizer>> previous;
-  previous.insert(previous.end(), _taps.begin(), _taps.end());
-  previous.insert(previous.end(), _longPresses.begin(), _longPresses.end());
-  previous.insert(previous.end(), _pans.begin(), _pans.end());
+  const auto previous = this->recognizers();
   _taps = std::move(taps);
   _longPresses = std::move(longPresses);
   _pans = std::move(pans);
+  for (const auto& recognizer : previous) {
+    if (recognizer->_view.lock().get() == this) {
+      recognizer->_view.reset();
+    }
+  }
+  for (const auto& recognizer : this->recognizers()) {
+    recognizer->_view = sharedView();
+  }
   GestureTracker::recognizersReplaced(*this, previous);
   updateHitTesting();
   if (hasGestures()) {
@@ -788,7 +842,7 @@ void WinView::fireTap() {
       tap->fire(self);
     } catch (...) {
       // A throwing JS handler must not unwind into XAML's event dispatch.
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
 }

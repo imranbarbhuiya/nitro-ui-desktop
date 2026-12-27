@@ -50,6 +50,33 @@ bool watch(const std::shared_ptr<net::AbortableHandle>& handle) {
   return true;
 }
 
+bool isUnreachable(DWORD error) {
+  switch (error) {
+    case ERROR_WINHTTP_TIMEOUT:
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED:
+    case ERROR_WINHTTP_CANNOT_CONNECT:
+    case ERROR_WINHTTP_CONNECTION_ERROR:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** A response header, or empty when it is missing. */
+std::wstring header(HINTERNET request, DWORD query) {
+  DWORD size = 0;
+  WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+    return {};
+  }
+  std::wstring value(size / sizeof(wchar_t), L'\0');
+  if (!WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, value.data(), &size, WINHTTP_NO_HEADER_INDEX)) {
+    return {};
+  }
+  value.resize(size / sizeof(wchar_t));
+  return value;
+}
+
 struct ParsedURL {
   std::wstring host;
   INTERNET_PORT port = 0;
@@ -163,13 +190,20 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
                               body == nullptr ? 0 : static_cast<DWORD>(body->size()), body == nullptr ? 0 : static_cast<DWORD>(body->size()), 0);
   }) && request->run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); });
   if (!sent) {
-    result.error = request->aborted() ? abortedMessage() : net::errorMessage(GetLastError());
+    const DWORD error = GetLastError();
+    result.unreachable = !request->aborted() && isUnreachable(error);
+    result.error = request->aborted() ? abortedMessage() : net::errorMessage(error);
     return result;
   }
   DWORD status = 0;
   DWORD statusSize = sizeof(status);
   WinHttpQueryHeaders(request->get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                       WINHTTP_NO_HEADER_INDEX);
+  result.etag = winrt::to_string(header(request->get(), WINHTTP_QUERY_ETAG));
+  if (result.etag.starts_with("W/")) {
+    result.etag.erase(0, 2);
+  }
+  std::erase(result.etag, '"');
   std::vector<char> buffer(256 * 1024);
   uint64_t total = 0;
   for (;;) {
@@ -411,6 +445,15 @@ HttpResult download(const std::string& url, const std::filesystem::path& file, u
     result.error = "Could not write " + file.filename().string() + ".";
   }
   return result;
+}
+
+HttpResult get(const std::string& url, const std::string& headers, std::string& response, uint32_t timeoutMs, uint64_t maxBytes,
+               Cancellation* cancellation) {
+  response.clear();
+  return send(url, L"GET", nullptr, net::widen(headers), timeoutMs, maxBytes, [&](const char* data, size_t size) {
+    response.append(data, size);
+    return true;
+  }, cancellation);
 }
 
 HttpResult post(const std::string& url, const std::string& contentType, const std::string& body, std::string& response, uint32_t timeoutMs,

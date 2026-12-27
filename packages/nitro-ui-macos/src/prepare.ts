@@ -22,10 +22,24 @@ interface PrepareResult {
 export const MAC_CORE_OVERRIDES = new Set([
   'AnimationFrameDisplayLink.swift',
   'HybridAnimationFrameScheduler.swift',
+  'HybridApplicationLifecycle.swift',
 ])
 
-/** The only nitro-ui-runtime Swift files shared with macOS; the rest is replaced by NitroUIRuntimeMac. */
-export const SHARED_RUNTIME_SWIFT_FILES = ['JSRuntime.swift', 'PreparedJavaScript.swift']
+/** The nitro-ui-core targets linked whole, next to the NitroUICore target the Mac overrides are staged into. */
+export const SHARED_CORE_TARGETS = ['NitroUICallbacks', 'NitroUIErrorReporting', 'NitroUIErrors', 'NitroUIURL']
+
+/** The nitro-ui-runtime targets that have no UIKit code, linked whole. */
+export const SHARED_RUNTIME_TARGETS = [
+  'NitroBundleStorage',
+  'NitroUIRuntimeCore',
+  'NitroUIRuntimeCoreCxx',
+  'NitroUIRuntimeCxx',
+  'NitroUIRuntimeNetworking',
+  'NitroUIRuntimeNetworkingCxx',
+]
+
+/** The files of the NitroUIRuntime target shared with macOS; the rest is replaced by NitroUIRuntimeMac. */
+export const SHARED_RUNTIME_SWIFT_FILES = ['BundleStore.swift', 'RuntimeModule+app.swift']
 
 async function pruneUnexpectedEntries(stageRoot: string, directory: string, expected: Set<string>): Promise<void> {
   await assertInsideStage(directory, stageRoot)
@@ -101,7 +115,9 @@ async function stageNitroUICore(stageRoot: string, destinationDir: string, sourc
 
   const sourcesDir = join(destinationDir, 'Sources')
   await mkdir(sourcesDir, { recursive: true })
-  await linkPath(join(sourcesDir, 'NitroUIURL'), join(sourceDir, 'Sources/NitroUIURL'), stageRoot)
+  for (const target of SHARED_CORE_TARGETS) {
+    await linkPath(join(sourcesDir, target), join(sourceDir, 'Sources', target), stageRoot)
+  }
 
   const coreSwiftDir = join(sourcesDir, 'NitroUICore')
   await mkdir(coreSwiftDir, { recursive: true })
@@ -131,7 +147,7 @@ async function stageNitroUICore(stageRoot: string, destinationDir: string, sourc
     }
   }
   await pruneUnexpectedEntries(stageRoot, coreSwiftDir, expectedSwift)
-  await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUICore', 'NitroUIURL']))
+  await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUICore', ...SHARED_CORE_TARGETS]))
   await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'Sources', 'nitrogen', 'third-party']))
 }
 
@@ -155,7 +171,9 @@ async function stageNitroUIRuntime(stageRoot: string, destinationDir: string, so
   await copyManifest(join(overlayRoot, 'nitro-ui-runtime/Package.swift'), destinationDir)
   const sourcesDir = join(destinationDir, 'Sources')
   await mkdir(sourcesDir, { recursive: true })
-  await linkPath(join(sourcesDir, 'NitroUIRuntimeCxx'), join(sourceDir, 'Sources/NitroUIRuntimeCxx'), stageRoot)
+  for (const target of SHARED_RUNTIME_TARGETS) {
+    await linkPath(join(sourcesDir, target), join(sourceDir, 'Sources', target), stageRoot)
+  }
   await linkPath(join(sourcesDir, 'NitroUIRuntimeMac'), join(overlayRoot, 'nitro-ui-runtime/Sources/NitroUIRuntimeMac'), stageRoot)
 
   const sharedSwiftDir = join(sourcesDir, 'NitroUIRuntime')
@@ -164,7 +182,7 @@ async function stageNitroUIRuntime(stageRoot: string, destinationDir: string, so
     await linkPath(join(sharedSwiftDir, file), join(sourceDir, 'Sources/NitroUIRuntime', file), stageRoot)
   }
   await pruneUnexpectedEntries(stageRoot, sharedSwiftDir, new Set(SHARED_RUNTIME_SWIFT_FILES))
-  await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUIRuntime', 'NitroUIRuntimeCxx', 'NitroUIRuntimeMac']))
+  await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUIRuntime', 'NitroUIRuntimeMac', ...SHARED_RUNTIME_TARGETS]))
   await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'Sources']))
 }
 

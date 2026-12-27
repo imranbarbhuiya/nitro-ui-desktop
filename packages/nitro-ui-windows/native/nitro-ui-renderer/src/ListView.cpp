@@ -3,7 +3,7 @@
 #include "ListModel.hpp"
 #include "NativeElement.hpp"
 #include "ScrollFollow.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridListView.hpp>
 #include <algorithm>
@@ -75,7 +75,7 @@ constexpr double kPreciseLength = 16'777'216;
 
 void reportError() {
   ++errorsReported;
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /** The list's XAML and handlers, released with the rest of the view's XAML on the UI thread. */
@@ -2660,7 +2660,7 @@ void HybridListView::updateContentSize() {
                   "This List's content is %.0f points long. Windows scrolls and places content precisely up to 16,777,216 points (WinUI keeps "
                   "positions in 32-bit floats); past that, scrolling moves in steps of 2 points or more. Keep a list shorter (sections, paging).",
                   length);
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::make_exception_ptr(std::length_error(message)));
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::make_exception_ptr(std::length_error(message)));
   }
   auto content = listNative(*_native).content;
   content.Width(width);

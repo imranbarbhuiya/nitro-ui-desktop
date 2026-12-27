@@ -1,6 +1,6 @@
 #include "NativeElement.hpp"
 #include "ScrollFollow.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridScrollView.hpp>
 #include <NitroUIRenderer/HybridScrollViewContent.hpp>
 
@@ -18,6 +18,8 @@ struct ScrollHandlers {
 
 /** What marks a list's content Canvas (markListContent). */
 constexpr wchar_t kListContentTag[] = L"NitroListContent";
+/** Marks a ScrollViewer the user may not scroll: its `panGestureRecognizer` is disabled. */
+constexpr wchar_t kScrollDisabledTag[] = L"NitroScrollDisabled";
 
 /**
  A scroll view's own ScrollViewer (its content is the view's panel) or a list's (its content is the marked Canvas), not
@@ -86,8 +88,9 @@ void followDescendants(const mux::DependencyObject& element) {
  the feed).
  */
 void followContent(const controls::ScrollViewer& viewer) {
-  const bool horizontal = viewer.ScrollableWidth() > 0.5;
-  const bool vertical = viewer.ScrollableHeight() > 0.5;
+  const bool enabled = winrt::unbox_value_or<winrt::hstring>(viewer.Tag(), L"") != kScrollDisabledTag;
+  const bool horizontal = enabled && viewer.ScrollableWidth() > 0.5;
+  const bool vertical = enabled && viewer.ScrollableHeight() > 0.5;
   const auto mode = [](bool scrolls) { return scrolls ? controls::ScrollMode::Enabled : controls::ScrollMode::Disabled; };
   const bool changed = viewer.HorizontalScrollMode() != mode(horizontal) || viewer.VerticalScrollMode() != mode(vertical);
   viewer.HorizontalScrollMode(mode(horizontal));
@@ -129,6 +132,20 @@ HybridScrollView::HybridScrollView() : WinView(Kind::Scroll) {
   // Hit-testable everywhere, so the wheel and touch pan it over empty space between children too.
   scroller.Background(mux::Media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
   updateScrollBars();
+}
+
+std::shared_ptr<HybridGestureRecognizerSpec> HybridScrollView::getPanGestureRecognizer() {
+  if (_scrollPan == nullptr) {
+    std::weak_ptr<WinView> weak = sharedView();
+    _scrollPan = std::make_shared<HybridScrollPanGestureRecognizer>([weak](bool enabled) {
+      if (auto self = weak.lock()) {
+        const auto scroller = self->native().scroller;
+        scroller.Tag(enabled ? nullptr : winrt::box_value(winrt::hstring(kScrollDisabledTag)));
+        followContent(scroller);
+      }
+    });
+  }
+  return _scrollPan;
 }
 
 void HybridScrollView::updateScrollBars() {
@@ -195,7 +212,7 @@ void HybridScrollView::viewChanged() {
     callback.callSync(ScrollEvent(Point(x, y)));
   } catch (...) {
     // A throwing JS handler must not unwind into XAML's event dispatch.
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
   }
 }
 

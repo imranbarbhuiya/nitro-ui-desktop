@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <functional>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
@@ -13,7 +14,7 @@ namespace margelo::nitro::runtime {
 class NitroUIDispatcher;
 
 /**
- Windows counterpart of `nitro-ui-runtime/Sources/NitroUIRuntimeCxx/JSRuntime.cpp`.
+ Windows counterpart of `nitro-ui-runtime/Sources/NitroUIRuntimeCoreCxx/JSRuntime.cpp`.
  Plain C++ (no Swift Result wrapping): errors propagate as exceptions.
  Create, use and destroy it on the UI thread registered with `nitro::windows::registerUIThread`.
  */
@@ -47,6 +48,7 @@ private:
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::shared_ptr<NitroUIDispatcher> _dispatcher;
   SHUnit* (*_pendingStaticFramework)() = nullptr;
+  std::exception_ptr _staticFrameworkError;
 };
 
 } // namespace margelo::nitro::runtime

@@ -21,7 +21,7 @@ function key(name: string, modifiers: { ctrl?: boolean; meta?: boolean; shift?: 
   return { sequence: name, name: name.toLowerCase(), ctrl: false, meta: false, shift: false, ...modifiers }
 }
 
-// The dev server's key list at NitroUI 0.6.1, without the logo above it.
+// The dev server's key list at NitroUI 0.8.0, without the logo above it.
 const help = `
   › NitroUI waiting on http://localhost:8081
 

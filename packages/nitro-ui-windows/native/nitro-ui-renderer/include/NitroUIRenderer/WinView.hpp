@@ -2,7 +2,10 @@
 
 #include <NitroLayout/Layout.h>
 #include <NitroUIRenderer/HybridViewStub.hpp>
+#include <NitroUIRenderer/ListenerSubscription.hpp>
+#include <NitroUIRenderer/Size.hpp>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,6 +18,7 @@ struct GestureTracker;
 class HybridLongPressGestureRecognizer;
 class HybridPanGestureRecognizer;
 class HybridTapGestureRecognizer;
+class WinGestureRecognizer;
 enum class AnimatedProperty;
 struct AnimatedValue;
 
@@ -101,6 +105,9 @@ public:
   bool isTappable() const;
   /** Whether any recognizer is attached: the view then takes pointer input (Gestures.cpp). */
   bool hasGestures() const;
+  std::vector<std::shared_ptr<WinGestureRecognizer>> recognizers() const;
+  /** Calls `listener` with the view's size in points each time layout changes it, until the subscription is removed. */
+  ListenerSubscription addSizeListener(const Callback<void(const Size&)>& listener);
   /** Keep unpainted space hit-testable while a drag region or a view attachment needs pointer input. */
   void retainHitTestSurface();
   void releaseHitTestSurface();
@@ -195,6 +202,7 @@ protected:
 
 private:
   static void onFrame(void* context, float x, float y, float width, float height);
+  void reportSize();
   void invalidateParentLayout();
   void updateCenterPoint();
   /** The corner radius on the surface, and on a scroll view's border overlay. */
@@ -217,6 +225,11 @@ private:
   std::vector<std::shared_ptr<HybridPanGestureRecognizer>> _pans;
   size_t _hitTestSurfaceCount = 0;
   Frame _frame{0, 0, 0, 0};
+  std::shared_ptr<std::map<int, Callback<void(const Size&)>>> _sizeListeners;
+  int _nextSizeListener = 1;
+  /** The size the listeners know. */
+  double _reportedWidth = 0;
+  double _reportedHeight = 0;
   std::optional<double> _backgroundColor;
   std::optional<double> _borderWidth;
   std::optional<double> _borderColor;

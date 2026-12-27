@@ -8,16 +8,19 @@
  * The suite goes to apps/macos-example/upstream/ (gitignored). Tests listed in upstream-harness-skip.jsonc are
  * skipped; an entry that skipped nothing fails the run.
  */
-import { readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, rm, symlink } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { forwardSignals } from '../../packages/desktop-tooling/src/run'
 import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/versions'
-import { checkSkipEntries, fetchedSuiteStamp, fetchUpstreamSuite, parseSkipList, skipTestNamePattern, suiteStamp, upstreamSuiteCommit } from '../upstreamHarness'
+import { checkSkipEntries, fetchedSuiteStamp, fetchUpstreamSuite, parseSkipList, skipTestNamePattern, SUITE_APP, suiteFilePattern, suiteStamp, upstreamSuiteCommit } from '../upstreamHarness'
 
 const repoRoot = resolve(import.meta.dir, '../..')
 const app = join(repoRoot, 'apps/macos-example')
 /** Inside the app, where the harness looks for test files, and named in the app's app.json for the test servers. */
 const suiteFolder = 'upstream'
+/** Upstream packages the tests import by relative path (`../../../packages/<name>/...`). */
+const importedPackages = ['nitro-ui-renderer']
 const skipListPath = join(import.meta.dir, 'upstream-harness-skip.jsonc')
 
 async function fetchSuite(force: boolean): Promise<void> {
@@ -29,11 +32,29 @@ async function fetchSuite(force: boolean): Promise<void> {
   await fetchUpstreamSuite({ version: SUPPORTED_NITRO_UI_VERSION, destination: destination })
 }
 
+/** Puts the app's installed packages where the suite's relative imports look for them. */
+async function linkImportedPackages(): Promise<void> {
+  const packages = join(app, suiteFolder, 'packages')
+  await rm(packages, { recursive: true, force: true })
+  await mkdir(packages)
+  for (const name of importedPackages) await symlink(join('../../node_modules', name), join(packages, name))
+}
+
 async function runSuite(skipBuild: boolean): Promise<number> {
   await fetchSuite(false)
+  await linkImportedPackages()
   const skipList = relative(repoRoot, skipListPath)
-  const skipped = parseSkipList(await readFile(skipListPath, 'utf8'), skipList)
-  const command = [process.execPath, join(repoRoot, 'packages/nitro-ui-macos/src/bin.js'), 'test', '--root', app, `^${suiteFolder}/`]
+  const { files, skip: skipped } = parseSkipList(await readFile(skipListPath, 'utf8'), skipList)
+  const missing = files.filter((entry) => existsSync(join(app, suiteFolder, entry.file)) === false)
+  if (missing.length > 0) {
+    console.error(`These files of ${skipList} aren't in the suite. Remove or rename them:`)
+    for (const entry of missing) console.error(`  ${entry.file}`)
+    return 1
+  }
+  const command = [
+    process.execPath, join(repoRoot, 'packages/nitro-ui-macos/src/bin.js'), 'test', '--root', app,
+    '--env-file', join(app, suiteFolder, SUITE_APP, '.env'), suiteFilePattern(suiteFolder, files),
+  ]
   if (skipBuild) command.push('--skip-build')
   const pattern = skipTestNamePattern(skipped)
   if (pattern !== undefined) command.push('--test-name-pattern', pattern)

@@ -2,7 +2,7 @@
 #include "BackInput.hpp"
 #include "EscapeScope.hpp"
 #include "SheetHost.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
@@ -28,7 +28,7 @@ constexpr double kMinimumDetailWidth = 320;
 constexpr double kDefaultInspectorWidth = 300;
 
 void report() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"

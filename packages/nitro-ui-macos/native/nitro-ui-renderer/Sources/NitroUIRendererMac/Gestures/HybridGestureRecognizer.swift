@@ -1,5 +1,11 @@
 public import AppKit
 
+/// A recognizer that knows where the pointer of its gesture is. It keeps the last point after the gesture ends, for a
+/// callback that AppKit delays until another gesture failed.
+protocol NitroPointerTrackingRecognizer: NSGestureRecognizer {
+  var pointerWindowPoint: NSPoint? { get }
+}
+
 public protocol HybridGestureRecognizer: AnyObject {
   associatedtype Recognizer: NSGestureRecognizer
   var gestureRecognizer: Recognizer { get }
@@ -8,6 +14,7 @@ public protocol HybridGestureRecognizer: AnyObject {
   var numberOfTouches: Double { get }
   var isEnabled: Bool { get set }
   var state: GestureRecognizerState { get }
+  func location(inView: any HybridViewSpec) throws -> Point
 }
 
 extension HybridGestureRecognizer {
@@ -27,6 +34,15 @@ extension HybridGestureRecognizer {
 
   var state: GestureRecognizerState {
     GestureRecognizerState(gestureRecognizer.state)
+  }
+
+  func location(inView: any HybridViewSpec) throws -> Point {
+    guard let tracking = gestureRecognizer as? any NitroPointerTrackingRecognizer,
+          let windowPoint = tracking.pointerWindowPoint,
+          let location = NitroViewGeometry.convertWindowPoint(windowPoint, to: inView.view) else {
+      return Point(x: 0, y: 0)
+    }
+    return Point(x: Double(location.x), y: Double(location.y))
   }
 
   func disposeGestureRecognizer() {

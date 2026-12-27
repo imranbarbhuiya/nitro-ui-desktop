@@ -2,11 +2,11 @@
   "harness": {
     "servers": [
       {
-        "command": ["bun", "upstream/test-server/server.ts"],
+        "command": ["bun", "upstream/apps/example/test-server/server.ts"],
         "port": 9876
       },
       {
-        "command": ["bun", "upstream/test-server/rawHeaders.ts"],
+        "command": ["bun", "upstream/apps/example/test-server/rawHeaders.ts"],
         "port": 9877
       }
     ]

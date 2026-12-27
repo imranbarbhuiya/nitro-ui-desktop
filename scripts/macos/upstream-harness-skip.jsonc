@@ -8,7 +8,14 @@
 //
 //   { "path": ["WebSocket - Close", "close() fires the closed listener"], "reason": "..." }
 //
-// At NitroUI 0.6.1 all 189 tests pass on macOS, so nothing is skipped.
+// `files` leaves out whole test files that can't be bundled here, by their path in the upstream repository. One that is
+// no longer in the suite fails the run too.
 {
+  "files": [
+    {
+      "file": "apps/example/__tests__/otaCrypto.harness.ts",
+      "reason": "Tests nitro-ota with Quick Crypto, from that package's source. Neither is a dependency of this app or has a macOS target."
+    }
+  ],
   "skip": []
 }

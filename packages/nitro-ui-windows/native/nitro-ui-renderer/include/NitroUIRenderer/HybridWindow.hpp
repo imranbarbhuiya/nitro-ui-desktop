@@ -3,6 +3,7 @@
 #include <NitroUIRenderer/HybridWindowSceneSpec.hpp>
 #include <NitroUIRenderer/HybridWindowStub.hpp>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,12 @@ public:
   void makeKeyAndVisible() override;
   void showSplashScreen(const std::string&) override {}
   void hideSplashScreen() override {}
+  ListenerSubscription addOnClosedListener(const Callback<void()>& listener) override;
+  /**
+   Runs the closed listeners, once: after the native window closed, or right before the host closes it for a reload.
+   They unmount the window's React root, so the runtime must still exist. UI thread.
+   */
+  void notifyClosed();
 
   const std::shared_ptr<HybridViewController>& controller() const {
     return _controller;
@@ -80,6 +87,8 @@ private:
   std::shared_ptr<NativeWindow> _native;
   std::shared_ptr<HybridViewController> _controller;
   std::weak_ptr<HybridWindowSceneSpec> _scene;
+  std::shared_ptr<std::map<int, Callback<void()>>> _closedListeners = std::make_shared<std::map<int, Callback<void()>>>();
+  int _nextClosedListener = 1;
 };
 
 } // namespace margelo::nitro::renderer

@@ -59,6 +59,7 @@ function evaluateBundleInFakeMobileRuntime(
     addOnColorSchemeChangeListener() { return { remove: () => {} } }
     setColorSchemeOverride() {}
   }
+  class FakeApplication {}
   const fakeMobileCoreClasses: Record<string, unknown> = {
     HybridObject: FakeHybridObject,
     NitroModulesProxy: FakeNitroModulesProxy,
@@ -68,6 +69,7 @@ function evaluateBundleInFakeMobileRuntime(
     'core.Timers': FakeTimers,
     'core.AnimationFrameScheduler': FakeAnimationFrameScheduler,
     'renderer.Appearance': FakeAppearance,
+    'renderer.Application': FakeApplication,
   }
 
   const fakeProxy = {

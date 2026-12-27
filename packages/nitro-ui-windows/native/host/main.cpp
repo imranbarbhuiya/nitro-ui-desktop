@@ -25,7 +25,7 @@
 #include <DispatcherQueue.h>
 #include <appmodel.h>
 #include <MddBootstrap.h>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
@@ -54,6 +54,7 @@
 #include <memory>
 #include <optional>
 #include <psapi.h>
+#include <shlwapi.h>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -272,7 +273,7 @@ bool enqueueGuarded(const Queue& queue, std::function<void()>&& task) {
     try {
       (*owned)();
     } catch (...) {
-      margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
     }
   });
   if (!queued) {
@@ -357,6 +358,16 @@ struct Host {
       if (!closing && !shutDown) startRuntime();
     });
 #else
+    // With the desktop APIs, nitro-desktop reads the launch's activation. Windows also passes a URL it launches the app
+    // for as an argument.
+    for (int index = 1; index < __argc; ++index) {
+      const std::wstring argument = __wargv[index];
+      if (_wcsicmp(argument.c_str(), L"-NitroUIDevServerURL") == 0) {
+        ++index;
+      } else if (PathIsURLW(argument.c_str()) && !UrlIsW(argument.c_str(), URLIS_FILEURL)) {
+        renderer::HybridApplication::openURL(utf8(argument));
+      }
+    }
     startRuntime();
 #endif
   }
@@ -528,6 +539,10 @@ struct Host {
         flag = false;
       }
     } reloadingUntilReturn{reloading};
+    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
     renderer::HybridAnimator::finishAll(true);
     margelo::nitro::windows::runRuntimeTeardownHooks();
     if (window != nullptr) {
@@ -628,6 +643,10 @@ struct Host {
           flag = false;
         }
       } reloadingUntilReturn{reloading};
+      // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+      if (window != nullptr) {
+        window->notifyClosed();
+      }
       // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
       renderer::HybridAnimator::finishAll(true);
       // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
@@ -704,7 +723,7 @@ struct Host {
       try {
         task();
       } catch (...) {
-        margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
       }
     });
     timer.Start();
@@ -817,6 +836,10 @@ struct Host {
       margelo::nitro::dev::DevSession::shutdown();
     }
 #endif
+    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
     // Running, paused and delayed animations complete now, while the views and the runtime are still there.
     renderer::HybridAnimator::finishAll();
     margelo::nitro::windows::runRuntimeTeardownHooks();

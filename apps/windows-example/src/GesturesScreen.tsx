@@ -46,7 +46,9 @@ export function GesturesScreen() {
   const [dismissShown, setDismissShown] = useState(true)
   const [holdShown, setHoldShown] = useState(true)
 
-  const cardGestures = useMemo(() => {
+  // For the self-test: the order the card's taps are listed in.
+  const [doubleTapFirst, setDoubleTapFirst] = useState(false)
+  const cardRecognizers = useMemo(() => {
     const press = new LongPressGestureRecognizer()
     press.onLongPress = (recognizer) => {
       record('press', recognizer.state)
@@ -67,8 +69,17 @@ export function GesturesScreen() {
       probeState.gestures.cardDoubleTaps++
       setPressLabel(`Double-tapped ${probeState.gestures.cardDoubleTaps} times`)
     }
-    return [press, tap, doubleTap]
+    // For the self-test: the tap waits until the double tap can no longer come. 2 lists the double tap first.
+    probeActions.gesturesTapWaits = (on) => {
+      tap.shouldRequireFailureOf = on === 0 ? undefined : (_, other) => other === doubleTap
+      setDoubleTapFirst(on === 2)
+    }
+    return { press: press, tap: tap, doubleTap: doubleTap }
   }, [])
+  const cardGestures = useMemo(() => {
+    const { press, tap, doubleTap } = cardRecognizers
+    return doubleTapFirst ? [press, doubleTap, tap] : [press, tap, doubleTap]
+  }, [cardRecognizers, doubleTapFirst])
 
   const puckGestures = useMemo(() => {
     const pan = new PanGestureRecognizer()
@@ -122,7 +133,12 @@ export function GesturesScreen() {
         setAreaVersion((version) => version + 1)
       }
     }
-    return [pan]
+    const doubleTap = new TapGestureRecognizer()
+    doubleTap.numberOfTapsRequired = 2
+    doubleTap.onTap = () => {
+      probeState.gestures.areaDoubleTaps++
+    }
+    return [pan, doubleTap]
   }, [areaVersion])
   useEffect(() => {
     probeActions.gesturesReplaceArea = () => {
@@ -130,6 +146,7 @@ export function GesturesScreen() {
     }
     return () => {
       delete probeActions.gesturesReplaceArea
+      delete probeActions.gesturesTapWaits
     }
   }, [])
 

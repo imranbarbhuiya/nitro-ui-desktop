@@ -1,4 +1,5 @@
 #pragma once
+#include <NitroUIRenderer/HybridScrollPanGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridScrollViewStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <memory>
@@ -40,6 +41,7 @@ public:
     _nestedScrolling = enabled;
   }
   void setOnScroll(const std::optional<OnScroll>& callback) override;
+  std::shared_ptr<HybridGestureRecognizerSpec> getPanGestureRecognizer() override;
 
   const char* typeName() const override {
     return "ScrollView";
@@ -60,6 +62,7 @@ private:
   ContentInsetAdjustmentBehavior _insetBehavior = ContentInsetAdjustmentBehavior::AUTOMATIC;
   std::optional<bool> _nestedScrolling;
   std::optional<OnScroll> _onScroll;
+  std::shared_ptr<HybridScrollPanGestureRecognizer> _scrollPan;
   double _lastX = 0;
   double _lastY = 0;
 };

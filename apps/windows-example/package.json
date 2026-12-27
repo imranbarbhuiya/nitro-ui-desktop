@@ -17,14 +17,14 @@
     "dev-loop-test": "bun scripts/devLoopTest.ts"
   },
   "dependencies": {
-    "nitro-links": "0.6.1",
-    "nitro-networking": "0.6.1",
-    "nitro-ui-core": "0.6.1",
+    "nitro-links": "0.8.0",
+    "nitro-networking": "0.8.0",
+    "nitro-ui-core": "0.8.0",
     "nitro-ui-desktop": "workspace:*",
-    "nitro-ui-glass": "0.6.1",
-    "nitro-ui-navigation": "0.6.1",
-    "nitro-ui-renderer": "0.6.1",
-    "nitro-ui-runtime": "0.6.1",
+    "nitro-ui-glass": "0.8.0",
+    "nitro-ui-navigation": "0.8.0",
+    "nitro-ui-renderer": "0.8.0",
+    "nitro-ui-runtime": "0.8.0",
     "nitro-ui-windows": "workspace:*",
     "react": "19.3.0"
   },

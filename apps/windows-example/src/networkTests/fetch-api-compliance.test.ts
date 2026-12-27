@@ -1,4 +1,4 @@
-// Copied from nitro-ui v0.6.1 (unchanged since v0.5.0), apps/example/__tests__/fetch-api-compliance.harness.ts (MIT,
+// Copied from nitro-ui v0.8.0 (unchanged since v0.5.0), apps/example/__tests__/fetch-api-compliance.harness.ts (MIT,
 // Copyright (c) 2026 Margelo), and run by the Windows self-test through ./harness. Changes for Windows are marked
 // "Windows:". See THIRD_PARTY_LICENSES.md.
 
