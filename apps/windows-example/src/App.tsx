@@ -47,6 +47,7 @@ export function App() {
       <Tab.Navigator>
         <Tab.Screen name="Counter" component={CounterScreen} options={{ tabBarIcon: counterIcon }} />
         <Tab.Screen name="Gallery" component={GalleryScreen} />
+        <Tab.Screen name="Desktop" component={DesktopScreen} />
         <Tab.Screen name="Scroll" component={ScrollScreen} />
         <Tab.Screen name="Input" component={InputScreen} />
         <Tab.Screen name="Gestures" component={GesturesScreen} />
@@ -58,7 +59,6 @@ export function App() {
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />
         <Tab.Screen name="Dev" component={DevLoopProbe} />
-        <Tab.Screen name="Desktop" component={DesktopScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )

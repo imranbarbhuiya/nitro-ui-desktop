@@ -271,7 +271,7 @@ function SystemTools() {
   function activate(from: string) {
     try {
       DesktopApp.activate()
-      setStatus(`Activated from the ${from}.`)
+      setStatus(`Requested activation from the ${from}.`)
     } catch (error) {
       setStatus(errorText(error))
     }
@@ -289,7 +289,7 @@ function SystemTools() {
       icon.setMenu([{ label: 'Show NitroUI', onClick: () => activate('tray menu') }])
       tray.current = icon
       setHasTray(true)
-      setStatus('Click the NitroUI icon in the notification area and choose Show NitroUI.')
+      setStatus('Find “NitroUI desktop tools” in the notification area, then choose Show NitroUI from its menu.')
     } catch (error) {
       icon?.remove()
       setStatus(errorText(error))
