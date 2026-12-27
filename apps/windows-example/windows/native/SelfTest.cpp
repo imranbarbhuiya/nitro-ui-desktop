@@ -1183,6 +1183,7 @@ public:
         {"desktopDialog", [this](Done done) { checkDesktopDialog(std::move(done)); }},
         {"desktopNotifications", [this](Done done) { checkDesktopNotifications(std::move(done)); }},
         {"desktopInteraction", [this](Done done) { checkDesktopInteraction(std::move(done)); }},
+        {"desktopExample", [this](Done done) { checkDesktopExample(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -3653,7 +3654,7 @@ private:
   static WinView* motionBox() {
     return visibleView([](WinView& view) { return view.children().size() == 1 && view.children().front()->ownText() == "Motion box"; });
   }
-  /** Presses the Motion screen's button named `label` through UI Automation, then `then(pressed)`. */
+  /** Presses the main window's button named `label` through UI Automation, then `then(pressed)`. */
   void press(const wchar_t* label, std::function<void(bool)> then) {
     actThroughUia(AppHost::rootWindow()->native().hwnd, label, true, UiaAction::Invoke,
                   [then = std::move(then)](UiaResult result) { then(result.found && result.hasInvoke && SUCCEEDED(result.invoked)); });
@@ -17199,6 +17200,68 @@ private:
       return TRUE;
     }, reinterpret_cast<LPARAM>(&target));
     return target.found;
+  }
+
+  static bool desktopLabel(const std::string& label) {
+    return visibleView([&](WinView& view) { return view.ownText() == label && view.frame().width > 0; }) != nullptr;
+  }
+
+  // Only invoke demo buttons that stay inside this app. In particular, leave the clipboard,
+  // tray, global shortcuts, notification settings and file pickers alone.
+  void checkDesktopExample(Done done) {
+    const auto finish = [this, done] {
+      const auto child = desktopTestWindow(L"NitroUI companion");
+      selectTab(L"Counter", [child] {
+        return desktopLabel("Reload Runtime") && !IsWindow(child) && !desktopTestWindow(L"NitroUI companion");
+      }, [this, done](bool closed) {
+        record("desktop example: leaving the tab closes its companion window", closed, waited(closed));
+        done();
+      });
+    };
+    selectTab(L"Desktop", [] { return desktopLabel("Desktop tools") && desktopLabel("Open window"); },
+              [this, finish](bool ready) {
+      record("desktop example: the Windows panel starts without a companion", ready && !desktopTestWindow(L"NitroUI companion"), waited(ready));
+      if (!ready) return finish();
+      screenshot(L"desktop-windows.png", [this, finish] {
+        press(L"System", [this, finish](bool pressed) {
+          waitUntil([] { return desktopLabel("Files & clipboard") && desktopLabel("Choose a file"); },
+                    [this, finish, pressed](bool shown) {
+            record("desktop example: System shows the file and clipboard actions", pressed && shown, waited(shown));
+            if (!shown) return finish();
+            screenshot(L"desktop-system.png", [this, finish] { checkDesktopCompanion(finish); });
+          });
+        });
+      });
+    });
+  }
+
+  void checkDesktopCompanion(Done finish) {
+    press(L"Windows & input", [this, finish](bool pressed) {
+      waitUntil([] { return desktopLabel("Open window"); }, [this, finish, pressed](bool shown) {
+        record("desktop example: switch back to Windows and input", pressed && shown, waited(shown));
+        if (!shown) return finish();
+        press(L"Open window", [this, finish](bool opened) {
+          waitUntil([] {
+            const auto child = desktopTestWindow(L"NitroUI companion");
+            if (!child || !IsWindowVisible(child)) return false;
+            const auto host = margelo::nitro::renderer::windowHost(child);
+            using Text = winrt::Microsoft::UI::Xaml::Controls::TextBlock;
+            return host && findXaml<Text>(host, [](const Text& text) { return text.Text() == L"Send a ping" && text.ActualWidth() > 0; });
+          }, [this, finish, opened](bool ready) {
+            const auto child = desktopTestWindow(L"NitroUI companion");
+            record("desktop example: open a companion window", opened && ready && child, waited(ready));
+            if (!child || !ready) return finish();
+            actThroughUia(child, L"Send a ping", true, UiaAction::Invoke, [this, finish](UiaResult result) {
+              waitUntil([] { return desktopLabel("Pings received: 1"); }, [this, finish, result](bool received) {
+                record("desktop example: an action in the companion updates the main window",
+                       result.found && result.hasInvoke && SUCCEEDED(result.invoked) && received, result.error + waited(received));
+                finish();
+              });
+            });
+          });
+        });
+      });
+    });
   }
 
   void checkDesktopWindow(Done done) {

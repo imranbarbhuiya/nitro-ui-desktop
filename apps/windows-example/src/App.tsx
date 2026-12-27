@@ -7,6 +7,7 @@ import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import counterIcon from './assets/tab-counter.svg'
 import templateIcon from './assets/tab-template.svg'
+import { DesktopScreen } from './DesktopScreen'
 import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
 import { ImagesScreen } from './ImagesScreen'
@@ -23,7 +24,7 @@ import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting, Images and Shadows screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
+/** The example screens, navigation demos, dev loop probe and desktop tools. */
 export function App() {
   // The Stack tab's icon, a decoded image the self-test sets (1: the logo, 2: a one-color icon) and takes away (the Counter
   // tab's is a bundled image's loader).
@@ -57,6 +58,7 @@ export function App() {
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />
         <Tab.Screen name="Dev" component={DevLoopProbe} />
+        <Tab.Screen name="Desktop" component={DesktopScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )
