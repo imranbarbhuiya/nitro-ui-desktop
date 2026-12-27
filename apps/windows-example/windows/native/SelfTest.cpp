@@ -17205,6 +17205,26 @@ private:
       done();
       return;
     }
+    {
+      const auto mainScale = AppHost::rootView()->displayScale();
+      const auto controller = std::make_shared<margelo::nitro::renderer::HybridViewController>();
+      const auto auxiliary = std::make_shared<HybridWindow>(controller);
+      auxiliary->resizeClient(320, 200);
+      auxiliary->setTestScale(1.5);
+      const auto child = std::make_shared<HybridContainerView>();
+      controller->rootView()->appendChild(child);
+      const auto expected = auxiliary->systemScale() * 1.5;
+      record("desktop windows: a secondary display scale reaches new children without changing the main window",
+             std::abs(child->displayScale() - expected) < 0.001 && mainScale == AppHost::rootView()->displayScale() &&
+                 WinContext::scale() == mainScale && WinContext::testScale() == 1.0,
+             format("main %.2f, secondary %.2f, expected %.2f", mainScale, child->displayScale(), expected));
+      auxiliary->close();
+    }
+    if (env(L"GITHUB_ACTIONS") == L"true") {
+      // Autosave persists per user. Only exercise the registry on disposable runners.
+      const auto saved = actInJs("desktopWindowAutosave", {});
+      record("desktop windows: a named window restores its saved origin and content size", saved.empty(), saved);
+    }
     const auto original = root->placement();
     const HWND main = root->native().hwnd;
     const auto reloads = AppHost::reloadCount();

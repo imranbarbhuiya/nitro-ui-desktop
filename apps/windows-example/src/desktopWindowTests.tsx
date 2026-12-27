@@ -82,6 +82,22 @@ function checkEmpty(): void {
 }
 
 export const desktopWindowActions = {
+  desktopWindowAutosave() {
+    const options = { show: false, frameAutosaveName: `nitro-window-test-${Date.now()}`, width: 300, height: 180 }
+    const original = createDesktopWindow(options, () => <View />)
+    const target = { x: 48, y: 56, width: 350, height: 240 }
+    try {
+      original.setFrame(target)
+    } finally {
+      original.destroy()
+    }
+    const reopened = createDesktopWindow(options, () => <View />)
+    try {
+      checkFrame(reopened, target)
+    } finally {
+      reopened.destroy()
+    }
+  },
   desktopWindowOpen() {
     checkEmpty()
     mustThrow(() => createDesktopWindow({ show: false, vibrancy: 'sidebar' }, () => <View />), 'only on macOS')
