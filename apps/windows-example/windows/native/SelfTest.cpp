@@ -17697,12 +17697,27 @@ private:
 
   void checkInteractionMove(HWND child, InteractionElement original, Done finish) {
     const auto moved = actInJs("desktopInteractionMove", {});
-    waitUntil([moved] { return !moved.empty() || probeString("desktopInteraction.phase") == "moved"; },
+    waitUntil([moved, child] {
+      return !moved.empty() || (probeString("desktopInteraction.phase") == "moved" && interactionElement(child, L"moved"));
+    },
               [this, child, original, moved, finish](bool ready) {
       const auto sibling = interactionElement(child, L"moved");
+      std::string detail = moved + waited(ready);
+      if (!sibling) {
+        detail += " phase=" + probeString("desktopInteraction.phase");
+        if (const auto host = margelo::nitro::renderer::windowHost(child)) {
+          findXaml<InteractionElement>(host, [&detail](const auto& element) {
+            if (element.IsTabStop() || !interactionTip(element).empty()) {
+              detail += " tip=" + winrt::to_string(interactionTip(element)) +
+                        format(" loaded=%d size=%.1fx%.1f", element.IsLoaded(), element.ActualWidth(), element.ActualHeight());
+            }
+            return false;
+          });
+        }
+      }
       record("desktop interaction: moving the ref detaches the original view and attaches to the sibling",
              ready && moved.empty() && sibling && sibling != original && interactionTip(original).empty() && !original.IsTabStop() &&
-                 interactionCursor(sibling, CursorShape::Cross), moved + waited(ready));
+                 interactionCursor(sibling, CursorShape::Cross), detail);
       if (!sibling) return finish();
       const auto replace = [this, sibling, finish] {
         const auto error = actInJs("desktopInteractionReplace", {});
