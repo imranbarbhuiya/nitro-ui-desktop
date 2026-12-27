@@ -17302,7 +17302,7 @@ private:
         waitUntil([sibling, main] {
           return !IsWindow(sibling) && probeNumber("desktopWindow.unmounts") == 2 &&
                  probeNumber("desktopWindow.quitRequests") == 1 && IsWindowVisible(main);
-        }, [this, done, destroy](bool gone) {
+        }, [this, done, destroy, main](bool gone) {
           const auto finished = actInJs("desktopWindowFinished", {});
           record("desktop windows: ordered listeners run once through reentrant destroy, forced close bypasses veto and releases both roots",
                  gone && destroy.empty() && finished.empty(), "listeners " + probeString("desktopWindow.closed") +
