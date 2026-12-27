@@ -129,7 +129,10 @@ export const desktopWindowActions = {
     sibling.titleBarStyle = 'default'
     check(first.title === 'Nitro test child' && sibling.titleBarStyle === 'default' && sibling.vibrancy === 'none', 'title or chrome mismatch')
     check(!first.isVisible && !first.isMinimized && !first.isFocused && !first.isFullscreen && !sibling.isVisible, 'unexpected initial visibility')
-    first.onClose(() => { state.closed += 'a' })
+    first.onClose(() => {
+      const frame = first.getFrame()
+      state.closed += first.title === 'Nitro test child' && near(frame.width, 420) && near(frame.height, 260) ? 'a' : 'lost frame or title'
+    })
     const removed = first.onClose(() => { state.closed += 'removed' })
     removed.remove()
     removed.remove()

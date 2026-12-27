@@ -121,6 +121,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
   bool fullscreen = false;
   bool transitioning = false;
   bool asking = false;
+  bool finishing = false;
   bool closed = false;
   bool pendingFrame = false;
   WindowFrame lastFrame{0, 0, 0, 0};
@@ -276,7 +277,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
   }
 
   void requestClose() {
-    if (closed || asking) return;
+    if (finishing || asking) return;
     if (shouldClose) {
       auto handler = *shouldClose;
       asking = true;
@@ -293,11 +294,15 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
   }
 
   void finish(bool notify, bool nativeDestroyed = false) {
-    if (std::exchange(closed, true)) return;
+    if (std::exchange(finishing, true)) return;
     geometry.save();
     RemoveWindowSubclass(hwnd, windowProc, 1);
     open.erase(hwnd);
+    // Close listeners can still read the title and save the last frame. A nested close or destroy
+    // is already guarded, even before the native handle is released.
+    closed = nativeDestroyed;
     if (notify) closing.emit();
+    closed = true;
     regions.clear();
     shouldClose.reset();
     if (!nativeDestroyed) window->close();
