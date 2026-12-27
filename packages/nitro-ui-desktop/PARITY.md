@@ -1,6 +1,6 @@
 # Desktop API parity
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts and multiple windows, with the exceptions below. Use `isMacOS()` for macOS-only calls, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus and tray icons, with the exceptions below. Use `isMacOS()` for macOS-only calls, dialogs, notifications, view interactions and AppKit controls.
 
 The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. `Windows equivalent` uses the corresponding Windows feature, and `partial` has the limits described below. An `unsupported` member or a generated `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
 
@@ -71,17 +71,21 @@ On Windows the last window closes the app by default. The supported materials ar
 
 ## Menus and tray
 
-`DesktopMenu` handles the application, context and Dock menus. `DesktopTray.setOnClick()` receives left and right clicks on the menu bar item. `setIconFromSymbol()` takes an SF Symbol name.
+Windows shows the [application menu](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/menus.md) in each window. Context menus open asynchronously. The Dock menu and the `about`, `hideOthers` and `unhide` roles require macOS.
+
+Windows [tray icons](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/tray.md) use the notification area. Use a tooltip of up to 127 UTF-16 code units. Nonempty titles, SF Symbols and template tinting require macOS. Windows loads icon files only from the app's folder or its temporary image folder.
 
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopMenu` | `static setApplicationMenu()`, `static resetApplicationMenu()`, `static updateMenuItem()` | works | stub |
-| `NativeDesktopMenu` | `static showContextMenu()` | works | stub |
-| `NativeDesktopMenu` | `static setDockMenu()`, `static clearDockMenu()` | works | stub |
-| `NativeDesktopTray` | `constructor`, `isRemoved`, `remove()` | works | stub |
-| `NativeDesktopTray` | `title`, `tooltip` | works | stub |
-| `NativeDesktopTray` | `setIconFromFile()`, `setIconFromImage()`, `setIconFromSymbol()` | works | stub |
-| `NativeDesktopTray` | `setMenu()`, `clearMenu()`, `setOnClickListener()` | works | stub |
+| `NativeDesktopMenu` | `static setApplicationMenu()`, `static resetApplicationMenu()`, `static updateMenuItem()` | works | Windows equivalent |
+| `NativeDesktopMenu` | `static showContextMenu()` | works | Windows equivalent |
+| `NativeDesktopMenu` | `static setDockMenu()`, `static clearDockMenu()` | works | unsupported |
+| `NativeDesktopTray` | `constructor` | works | partial |
+| `NativeDesktopTray` | `isRemoved`, `remove()` | works | works |
+| `NativeDesktopTray` | `title`, `tooltip` | works | partial |
+| `NativeDesktopTray` | `setIconFromFile()`, `setIconFromImage()` | works | partial |
+| `NativeDesktopTray` | `setIconFromSymbol()` | works | unsupported |
+| `NativeDesktopTray` | `setMenu()`, `clearMenu()`, `setOnClickListener()` | works | Windows equivalent |
 
 ## Dialogs and notifications
 

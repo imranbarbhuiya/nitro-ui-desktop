@@ -1,10 +1,12 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
-import { DesktopMenu, DesktopTray, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
+import { isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { checkClipboard, checkDesktop, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
+import { desktopMenuActions } from './desktopMenuTests'
+import { desktopPopupActions } from './desktopPopupTests'
 import { desktopWindowActions } from './desktopWindowTests'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
@@ -15,18 +17,6 @@ export interface ProbeCheck {
   name: string
   passed: boolean
   detail: string
-}
-
-/** Only the generated stub error proves that the class was linked and the call reached native code. */
-function desktopStub(member: string, call: () => unknown): ProbeCheck {
-  const name = `desktop: ${member} reaches its Windows stub`
-  try {
-    call()
-    return { name: name, passed: false, detail: 'did not throw' }
-  } catch (error) {
-    const message = String(error)
-    return { name: name, passed: message.includes(`${member} is not implemented on Windows yet`), detail: message }
-  }
 }
 
 export interface ProbeReport {
@@ -121,8 +111,6 @@ export function installSelfTestProbe(controller: ViewController): void {
       checks: [
         { name: 'Platform.OS is windows', passed: os === 'windows', detail: os },
         { name: 'Windows is a desktop platform', passed: isDesktopSupported() && !isMacOS(), detail: os },
-        desktopStub('NativeDesktopMenu.resetApplicationMenu', () => DesktopMenu.resetApplicationMenu()),
-        desktopStub('NativeDesktopTray.constructor', () => new DesktopTray()),
         { name: 'requestAnimationFrame ticks', passed: animationFrames >= 3, detail: `${animationFrames} frames` },
         { name: 'setTimeout fires', passed: timerFired, detail: String(timerFired) },
         { name: 'Appearance.getColorScheme is light or dark', passed: colorScheme === 'light' || colorScheme === 'dark', detail: colorScheme },
@@ -138,7 +126,7 @@ export function installSelfTestProbe(controller: ViewController): void {
     }
   }
   probeActions.desktop = checkDesktop
-  Object.assign(probeActions, desktopWindowActions)
+  Object.assign(probeActions, desktopWindowActions, desktopMenuActions, desktopPopupActions)
   probeActions.desktopClipboard = checkClipboard
   probeActions.desktopShortcuts = checkShortcuts
   probeActions.desktopInstance = listenForSecondInstance

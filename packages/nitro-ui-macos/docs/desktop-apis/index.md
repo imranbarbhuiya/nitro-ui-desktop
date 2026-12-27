@@ -1,10 +1,10 @@
 # Desktop APIs
 
-`nitro-ui-desktop` gives a NitroUI app what a desktop app needs beyond its views: windows, menus, a menu bar icon, dialogs, the clipboard, notifications, and more.
+`nitro-ui-desktop` adds native windows, menus, tray icons and system integrations to NitroUI apps.
 
-macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md) and [multiple windows](windows.md). The Dock badge and bounce methods use the taskbar on Windows. Activation policy and named pasteboards require macOS.
+macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md) and [tray icons](tray.md). The Dock badge and bounce methods use the taskbar on Windows.
 
-Use `isMacOS()` for all other APIs on this page, including menus, tray icons, dialogs, notifications, view interactions and AppKit controls. Calling those APIs on Windows throws.
+Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, dialogs, notifications, view interactions and AppKit controls. Calling those APIs on Windows throws.
 
 On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 
@@ -24,38 +24,29 @@ bunx nitro-ui-windows prepare    # Windows
 
 ## A first example
 
-On macOS this screen sets the app menu when it mounts and opens a second window from a menu item.
+On macOS and Windows this screen sets the app menu when it mounts and opens a second window from a menu item.
 
 ```tsx
 import { useEffect } from 'react'
-import {
-  Button,
-  createDesktopWindow,
-  DesktopMenu,
-  isMacOS,
-  type DesktopWindow,
-} from 'nitro-ui-desktop'
+import { createDesktopWindow, DesktopMenu, isDesktopSupported } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
 
-function AboutWindow({ win }: { win: DesktopWindow }) {
+function AboutWindow() {
   return (
     <View layout={{ flex: 1, padding: 20, gap: 12, justifyContent: 'center' }}>
       <Text fontSize={18} fontWeight="bold">Field Notes</Text>
       <Text>Notes for your next walk.</Text>
-      <Button title="Close" onPress={() => win.close()} />
     </View>
   )
 }
 
 function openAbout() {
-  createDesktopWindow({ title: 'About', width: 320, height: 180, resizable: false }, (win) => (
-    <AboutWindow win={win} />
-  ))
+  createDesktopWindow({ title: 'About', width: 320, height: 180, resizable: false }, () => <AboutWindow />)
 }
 
 export function App() {
   useEffect(() => {
-    if (!isMacOS()) return
+    if (!isDesktopSupported()) return
     DesktopMenu.setApplicationMenu([
       {
         label: 'Field Notes',
@@ -66,6 +57,7 @@ export function App() {
         ],
       },
     ])
+    return () => DesktopMenu.resetApplicationMenu()
   }, [])
 
   return (
@@ -102,8 +94,8 @@ Each page lists which calls need `isMacOS()`. See [Guard `nitro-ui-desktop`](../
 | Page | Exports | Use it to |
 | --- | --- | --- |
 | [Windows](windows.md) | `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`, `addWindowDragRegion` | Open more windows, each with its own React tree. |
-| [Menus](menus.md) | `DesktopMenu` | Set the menu bar, show context menus, and set the Dock menu. |
-| [Menu bar icon](tray.md) | `DesktopTray` | Put an icon or title in the menu bar with its own menu. |
+| [Menus](menus.md) | `DesktopMenu` | Set the menu bar, show context menus and customize the macOS Dock menu. |
+| [Tray and menu bar icons](tray.md) | `DesktopTray` | Put an icon with its own menu in the Windows notification area or the macOS menu bar. |
 | [Dialogs](dialogs.md) | `DesktopDialog` | Show open, save, and alert panels, as sheets or on their own. |
 | [Clipboard](clipboard.md) | `DesktopClipboard`, `getDesktopClipboard` | Read and write text, HTML, images, and files. |
 | [Notifications](notifications.md) | `DesktopNotifications` | Ask for permission, show local notifications, and handle clicks. |
@@ -137,7 +129,7 @@ Native code calls your listeners and handlers synchronously. When one throws, th
 
 ## Reloading JavaScript
 
-A JavaScript reload (`Cmd+R` on macOS or `Ctrl+R` on Windows in Debug) unregisters global shortcuts, clears listeners and releases the single-instance lock. On both platforms it closes windows from `createDesktopWindow` and resets the last-window close policy to its default. On macOS it also removes menu bar icons and resets the app and Dock menus. Run your setup in an effect in your root component to restore it after each reload.
+A JavaScript reload (`Cmd+R` on macOS or `Ctrl+R` on Windows in Debug) unregisters global shortcuts, clears listeners and releases the single-instance lock. It closes windows from `createDesktopWindow`, removes tray icons and resets the application menu and last-window close policy. On macOS it also resets the Dock menu. Run your setup in an effect in your root component to restore it after each reload.
 
 ## The app delegate
 

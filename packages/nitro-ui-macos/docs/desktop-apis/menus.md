@@ -1,28 +1,20 @@
 # Menus
 
-Set the app's menu bar, update menu items as state changes, show context menus, and add items to the Dock menu.
+Set the app's menu bar, update menu items as state changes, show context menus and customize the macOS Dock menu.
 
-`DesktopMenu` builds `NSMenu` objects from plain JavaScript arrays. Each item can run a callback, use a standard role such as Copy or Quit, show a keyboard shortcut, and be disabled or checked.
+`DesktopMenu` builds native menus from JavaScript arrays. Windows shows a WinUI menu bar in each window, including windows you open later. macOS shows one menu bar for the app.
 
 ## Set the menu bar
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopMenu, isMacOS, type MenuItem } from 'nitro-ui-desktop'
+import { DesktopMenu, isDesktopSupported, type MenuItem } from 'nitro-ui-desktop'
 
 function buildMenu(actions: { newNote: () => void; save: () => void; toggleSidebar: () => void }): MenuItem[] {
   return [
     {
       label: 'Field Notes',
-      submenu: [
-        { role: 'about' },
-        { type: 'separator' },
-        { role: 'hide' },
-        { role: 'hideOthers' },
-        { role: 'unhide' },
-        { type: 'separator' },
-        { role: 'quit' },
-      ],
+      submenu: [{ role: 'quit' }],
     },
     {
       label: 'File',
@@ -50,23 +42,24 @@ function buildMenu(actions: { newNote: () => void; save: () => void; toggleSideb
 
 export function useAppMenu(actions: { newNote: () => void; save: () => void; toggleSidebar: () => void }) {
   useEffect(() => {
-    if (!isMacOS()) return
+    if (!isDesktopSupported()) return
     DesktopMenu.setApplicationMenu(buildMenu(actions))
+    return () => DesktopMenu.resetApplicationMenu()
   }, [actions])
 }
 ```
 
-The first top-level item is the app menu. macOS shows it in bold with the app's name, whatever its `label` is.
+On Windows, a top-level item with a submenu opens it. A top-level command runs directly when clicked.
 
-A top-level menu labeled `Window` (with that capitalization) becomes the app's Window menu, so macOS adds the list of open windows to it.
+On macOS the first top-level item is the app menu. macOS shows it in bold with the app's name, whatever its `label` is. macOS adds the list of open windows to a top-level menu labeled `Window` (with that capitalization).
 
 `setApplicationMenu` replaces the whole menu bar each time you call it. To change a few items, use [`updateMenuItem`](#update-items).
 
 ### The Edit menu
 
-When your menu bar has no top-level item labeled `Edit` (in any letter case) and no item with an editing role (`'undo'`, `'redo'`, `'cut'`, `'copy'`, `'paste'`, `'delete'`, or `'selectAll'`), `setApplicationMenu` adds a standard Edit menu after the app menu, with Undo, Redo, Cut, Copy, Paste, Delete, and Select All. Text fields need those items for their keyboard shortcuts to work.
+By default, `setApplicationMenu` inserts Edit after the first item. It includes Undo, Redo, Cut, Copy, Paste, Delete and Select All. A top-level item labeled `Edit` (in any letter case) or any item with one of those editing roles suppresses the default menu.
 
-To build your own Edit menu, add one with that label. To have no Edit menu, pass `{ mergeDefaultEditMenu: false }`:
+Pass `{ mergeDefaultEditMenu: false }` to omit the default menu. On macOS, text fields need the editing roles for keyboard shortcuts to work.
 
 ```ts
 DesktopMenu.setApplicationMenu(items, { mergeDefaultEditMenu: false })
@@ -74,11 +67,11 @@ DesktopMenu.setApplicationMenu(items, { mergeDefaultEditMenu: false })
 
 ### Restore the default menu bar
 
-`resetApplicationMenu()` puts back the menu bar the app had before your first `setApplicationMenu` call.
+`resetApplicationMenu()` removes the bar from every Windows window or restores the original macOS menu bar.
 
 ## Items
 
-An item's `type` comes from its fields when you don't set it: an item with a `submenu` is a submenu, and any other item is a normal item. Set `type: 'separator'` for a separator line.
+If you omit `type`, an item with a `submenu` is a submenu, and any other item is a normal item. Set `type: 'separator'` for a separator line.
 
 ```ts
 const items: MenuItem[] = [
@@ -89,59 +82,54 @@ const items: MenuItem[] = [
 ]
 ```
 
-- `enabled: false` disables an item. Items you don't disable are enabled. A menu that holds a disabled item with no role stops enabling items from the focused view, so items with a role in that same menu stay enabled.
-- `checked: true` shows a checkmark. It doesn't toggle on click; update it yourself.
-- `id` is how you refer to an item later. Items without an `id` get a generated one, so set `id` on every item you plan to update.
+- `enabled: false` disables an item. On Windows, disabling a submenu also disables shortcuts for its children.
+- `checked: true` shows a checkmark. Update it yourself when the state changes.
+- Set `id` on each item you plan to update. Other items get generated IDs. Windows requires IDs to be unique across the whole menu, including submenus.
 
 ### Roles
 
-A role gives an item standard macOS behavior, title, and shortcut. Set `label` or `shortcut` to override the default.
+A role runs a standard action instead of `onClick`. Set `label` or `shortcut` to override the defaults. The Windows menu call throws if it includes `'about'`, `'hideOthers'` or `'unhide'`.
 
-| Role | Action | Default title | Default shortcut |
-| --- | --- | --- | --- |
-| `'about'` | Show the standard About panel | About *App* | |
-| `'hide'` | Hide the app | Hide *App* | Cmd+H |
-| `'hideOthers'` | Hide other apps | Hide Others | Option+Cmd+H |
-| `'unhide'` | Show all apps | Show All | |
-| `'quit'` | Quit the app | Quit *App* | Cmd+Q |
-| `'undo'` | Undo | Undo | Cmd+Z |
-| `'redo'` | Redo | Redo | Shift+Cmd+Z |
-| `'cut'` | Cut | Cut | Cmd+X |
-| `'copy'` | Copy | Copy | Cmd+C |
-| `'paste'` | Paste | Paste | Cmd+V |
-| `'delete'` | Delete | Delete | |
-| `'selectAll'` | Select all | Select All | Cmd+A |
-| `'close'` | Close the front window | Close | Cmd+W |
-| `'minimize'` | Minimize the front window | Minimize | Cmd+M |
-| `'zoom'` | Zoom the front window | Zoom | |
-| `'toggleFullscreen'` | Toggle full screen | Enter Full Screen | Ctrl+Cmd+F |
-| `'front'` | Bring all windows to front | Bring All to Front | |
-| `'none'` | No role (same as leaving `role` out) | | |
+| Role | macOS title and shortcut | Windows title and shortcut |
+| --- | --- | --- |
+| `'about'` | About *App* | Unsupported |
+| `'hide'` | Hide *App* (Cmd+H) | Hide |
+| `'hideOthers'` | Hide Others (Option+Cmd+H) | Unsupported |
+| `'unhide'` | Show All | Unsupported |
+| `'quit'` | Quit *App* (Cmd+Q) | Exit (Ctrl+Q) |
+| `'undo'` | Undo (Cmd+Z) | Undo (Ctrl+Z) |
+| `'redo'` | Redo (Shift+Cmd+Z) | Redo (Ctrl+Y) |
+| `'cut'` | Cut (Cmd+X) | Cut (Ctrl+X) |
+| `'copy'` | Copy (Cmd+C) | Copy (Ctrl+C) |
+| `'paste'` | Paste (Cmd+V) | Paste (Ctrl+V) |
+| `'delete'` | Delete | Delete |
+| `'selectAll'` | Select All (Cmd+A) | Select All (Ctrl+A) |
+| `'close'` | Close (Cmd+W) | Close (Ctrl+W) |
+| `'minimize'` | Minimize (Cmd+M) | Minimize |
+| `'zoom'` | Zoom | Maximize or Restore |
+| `'toggleFullscreen'` | Enter Full Screen (Ctrl+Cmd+F) | Toggle Full Screen (F11) |
+| `'front'` | Bring All to Front | Bring All to Front |
+| `'none'` | No role | No role |
 
-*App* is the window title set in `main.swift`. Editing roles such as `'copy'` act on whatever has keyboard focus, and macOS enables or disables them to match. An item with a role doesn't call `onClick`.
+On Windows, editing roles act on the focused text field in the menu's window. `'hide'` hides the main window. `'front'` raises visible windows without restoring minimized ones.
+
+On macOS, *App* is the window title set in `main.swift`. AppKit enables editing roles according to keyboard focus. Disabling an item with no role turns off this automatic behavior for its menu.
 
 ### Shortcuts
 
 `shortcut` is a string of modifiers and one key joined with `+`, such as `'CmdOrCtrl+Shift+S'`.
 
-| Modifier | Names |
-| --- | --- |
-| Command | `Cmd`, `Command`, `Meta`, `Super`, `CmdOrCtrl`, `CommandOrControl` |
-| Control | `Ctrl`, `Control` |
-| Option | `Alt`, `Option`, `Opt` |
-| Shift | `Shift` |
+Menu shortcuts use the [global shortcut names](shortcuts.md#accelerators) and also accept `+` (written `'CmdOrCtrl++'` or `'CmdOrCtrl+Plus'`). `CmdOrCtrl` maps to Command on macOS and Ctrl on Windows. `Cmd` alone maps to the Windows key on Windows.
 
-Names are not case-sensitive. Menu shortcuts take the same keys as [global shortcuts](shortcuts.md#accelerators), such as `S`, `1`, `,`, `Return`, `Escape`, `Backspace`, `Up`, `Home`, `PageDown`, or `F5`, plus `+` (written `'Cmd++'` or `'Cmd+Plus'`). `CmdOrCtrl` means Command on macOS, so the same string can work on other desktop platforms.
-
-An empty `shortcut` means no shortcut. On an item with a role, it also removes the role's default shortcut:
+An empty `shortcut` removes the role's default shortcut.
 
 ```ts
-{ role: 'quit', shortcut: '' } // Quit without Cmd+Q
+{ role: 'quit', shortcut: '' } // Quit without a shortcut
 ```
 
 An unknown key makes `setApplicationMenu`, `showContextMenu`, `setDockMenu`, and `DesktopTray.setMenu` throw, for example `Unknown key 'foo' in accelerator 'Cmd+Foo'.`
 
-Menu shortcuts work while your app is active. For shortcuts that work while another app is in front, use [Global shortcuts](shortcuts.md).
+Menu shortcuts work while your app is active. On Windows only the application menu handles shortcuts. Opening a modal sheet disables the menu bar and its shortcuts in that window. Context and tray menus display shortcuts as hints. For shortcuts that work while another app is in front, use [Global shortcuts](shortcuts.md).
 
 ## Update items
 
@@ -152,13 +140,15 @@ DesktopMenu.updateMenuItem('file-save', { enabled: hasUnsavedChanges })
 DesktopMenu.updateMenuItem('view-sidebar', { checked: sidebarVisible, label: sidebarVisible ? 'Hide Sidebar' : 'Show Sidebar' })
 ```
 
-It only finds items set with `setApplicationMenu`, not items in context menus, the Dock menu, or menu bar icons. `enabled` has no effect on items with a role, which AppKit enables from the focused view. Setting `enabled` on an item stops its menu from enabling items from the focused view, as `enabled: false` does in `setApplicationMenu`, so items with a role in that menu stay enabled.
+Updates apply only to the application menu. Windows applies each change in all windows and returns `false` for separators. On macOS, AppKit controls whether role items are enabled. Setting `enabled` on a custom item turns off automatic enabling for that menu.
 
 ## Context menus
 
-`showContextMenu` opens a menu at a point and returns when it closes. JavaScript doesn't run while the menu is open. Pass a `view` to measure `x` and `y` in points from that view's top-left corner, or leave it out to use screen points from the top-left of the primary display.
+Pass a `view` to measure `x` and `y` in logical points from that view's top-left corner. Omit it to use screen points from the top-left of the primary display.
 
-Pair it with `onSecondaryClick` from [interactions](interactions.md) to show a menu when someone right-clicks a view:
+On Windows, `showContextMenu` needs an open window. It returns immediately and queues a native menu for the next turn of the UI thread. On macOS it returns when the menu closes. Put the action in `onClick` on both platforms.
+
+On macOS, pair it with `onSecondaryClick` from [interactions](interactions.md) to show a menu when someone right-clicks a view.
 
 ```tsx
 import { useMemo, useRef } from 'react'
@@ -208,8 +198,8 @@ if (isMacOS()) {
   ])
 }
 
-// Later:
-DesktopMenu.clearDockMenu()
+// Later, when removing the menu
+if (isMacOS()) DesktopMenu.clearDockMenu()
 ```
 
 ## On iOS and Android

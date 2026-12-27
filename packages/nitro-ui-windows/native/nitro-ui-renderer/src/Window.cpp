@@ -8,6 +8,7 @@
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridScreenStub.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
+#include <algorithm>
 #include <cmath>
 #include <dwmapi.h>
 #include <stdexcept>
@@ -56,6 +57,15 @@ std::vector<std::weak_ptr<NativeWindow>>& openWindows() {
 
 void removeWindow(const std::shared_ptr<NativeWindow>& native) {
   std::erase_if(openWindows(), [&](const auto& weak) { return weak.expired() || weak.lock() == native; });
+}
+
+std::shared_ptr<NativeWindow> findWindow(HWND hwnd) {
+  for (const auto& weak : openWindows()) {
+    if (auto native = weak.lock(); native && !native->closed && native->hwnd == hwnd) {
+      return native;
+    }
+  }
+  return nullptr;
 }
 
 void applyTheme(NativeWindow& native) {
@@ -145,6 +155,84 @@ HWND windowForRoot(const mux::XamlRoot& root) {
     }
   }
   return nullptr;
+}
+
+mux::Controls::Grid windowHost(HWND hwnd) {
+  const auto native = findWindow(hwnd);
+  return native ? native->host : nullptr;
+}
+
+mux::Controls::ContentControl windowMenuSlot(const mux::Controls::Grid& host) {
+  for (const auto& weak : openWindows()) {
+    if (auto native = weak.lock(); native && native->host == host) {
+      return native->menuSlot;
+    }
+  }
+  return nullptr;
+}
+
+bool isMenuNavigationKey(const mux::DependencyObject& source, const mux::Controls::Grid& host, winrt::Windows::System::VirtualKey key) {
+  using winrt::Windows::System::VirtualKey;
+  switch (key) {
+    case VirtualKey::Left:
+    case VirtualKey::Right:
+    case VirtualKey::Up:
+    case VirtualKey::Down:
+    case VirtualKey::Home:
+    case VirtualKey::End:
+    case VirtualKey::PageUp:
+    case VirtualKey::PageDown:
+    case VirtualKey::Enter:
+    case VirtualKey::Space:
+    case VirtualKey::Escape:
+    case VirtualKey::Tab:
+      break;
+    default:
+      return false;
+  }
+  // Shift+Tab still navigates. Ctrl, Alt and the Windows keys can turn a navigation key into a shortcut.
+  if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0 || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) return false;
+  const auto slot = windowMenuSlot(host);
+  if (!slot) return false;
+  for (auto node = source; node != nullptr && node != host; node = media::VisualTreeHelper::GetParent(node)) {
+    if (node == slot) return true;
+  }
+  return false;
+}
+
+void updateWindowMenuInsets(HWND hwnd) {
+  const auto native = findWindow(hwnd);
+  if (!native || !native->menuSlot) return;
+  mux::Thickness margin{};
+  if (native->window.ExtendsContentIntoTitleBar()) {
+    const auto app = native->window.AppWindow();
+    const auto dpi = GetDpiForWindow(hwnd);
+    if (dpi && app.Presenter().Kind() != winrt::Microsoft::UI::Windowing::AppWindowPresenterKind::FullScreen) {
+      const auto title = app.TitleBar();
+      margin.Left = title.LeftInset() * 96.0 / dpi;
+      margin.Right = title.RightInset() * 96.0 / dpi;
+    }
+  }
+  native->menuSlot.Margin(margin);
+}
+
+void setWindowMenu(HWND hwnd, const mux::FrameworkElement& bar) {
+  const auto native = findWindow(hwnd);
+  if (!native) return;
+  if (!native->menuSlot) {
+    if (!bar) return;
+    // Keep the root mounted and the full host available to sheets, including one already open.
+    mux::Controls::ContentControl slot;
+    slot.IsTabStop(false);
+    slot.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
+    slot.VerticalAlignment(mux::VerticalAlignment::Top);
+    slot.IsEnabled(SheetHost::topLayer(native->host) == 0);
+    native->menuSizeChanged = slot.SizeChanged(winrt::auto_revoke, native->resizeContent);
+    native->host.Children().InsertAt(1, slot);
+    native->menuSlot = slot;
+  }
+  if (bar) updateWindowMenuInsets(hwnd);
+  native->menuSlot.Content(bar);
 }
 
 double windowTestScale(const mux::Controls::Grid& host) {
@@ -277,13 +365,14 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   // An event can close the window and release its last owner while XAML is still delivering callbacks.
   _native->owner.set(this);
   std::weak_ptr<NativeWindow> weak = _native;
-  _native->sizeChanged = host.SizeChanged(winrt::auto_revoke, [weak](auto&&, auto&&) {
+  _native->resizeContent = [weak](auto&&, auto&&) {
     if (auto native = weak.lock(); native && !native->closed) {
       if (auto self = native->owner.lock()) {
         self->hostSizeChanged();
       }
     }
-  });
+  };
+  _native->sizeChanged = host.SizeChanged(winrt::auto_revoke, _native->resizeContent);
   _native->loaded = host.Loaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
     auto native = weak.lock();
     if (!native || native->closed || native->host.XamlRoot() == nullptr) {
@@ -326,9 +415,11 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
     }
     try {
       // The focus is in a layer over the app (the dev tools): its keys are not the app's.
-      if (const auto source = args.OriginalSource().try_as<mux::DependencyObject>(); source != nullptr && inOverlayLayer(source)) {
+      const auto source = args.OriginalSource().try_as<mux::DependencyObject>();
+      if (source != nullptr && inOverlayLayer(source)) {
         return;
       }
+      if (native->menuSlot && isMenuNavigationKey(source, native->host, args.Key())) return;
       const auto name = keyName(args.Key());
       const uint8_t modifiers = keyModifiers();
       if (name.empty()) {
@@ -393,8 +484,11 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
 void HybridWindow::hostSizeChanged() {
   const double scale = _native->testScale;
   const double width = _native->host.ActualWidth() / scale;
-  const double height = _native->host.ActualHeight() / scale;
+  // The bar occupies XAML points. Only the app content below it takes the extra test scale.
+  const double top = _native->menuSlot ? _native->menuSlot.ActualHeight() : 0;
+  const double height = std::max(0.0, _native->host.ActualHeight() - top) / scale;
   auto root = _controller->rootView()->native().element;
+  if (_native->menuSlot) root.Margin({0, top, 0, 0});
   root.Width(width);
   root.Height(height);
   _controller->setSize(width, height);
@@ -409,6 +503,7 @@ HybridWindow::~HybridWindow() {
     }
     native->closedRevoker.revoke();
     native->sizeChanged.revoke();
+    native->menuSizeChanged.revoke();
     native->loaded.revoke();
     native->actualThemeChanged.revoke();
     native->previewKeyDown.revoke();

@@ -1,5 +1,6 @@
 #include "AppEvents.hpp"
 #include "DesktopWindows.hpp"
+#include "Menu.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <commctrl.h>
@@ -242,6 +243,7 @@ void sessionChanged(WPARAM event) {
 LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR) noexcept {
   try {
     if (message == WM_NCDESTROY) {
+      menu::detach(hwnd);
       RemoveWindowSubclass(hwnd, windowProcedure, id);
       detach();
     } else if (message == WM_TIMER && wParam == sessionTimerId) {
@@ -277,6 +279,7 @@ void app::observeLifecycle() {
   taskbarCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (!taskbarCreated) std::fprintf(stderr, "DesktopApp: taskbar notifications unavailable (Windows error %lu).\n", GetLastError());
   windows::addRuntimeTeardownHook([] {
+    menu::teardown();
     app::closeDesktopWindows();
     if (root) {
       RemoveWindowSubclass(root, windowProcedure, 1);
@@ -308,6 +311,7 @@ void app::quitIfLastWindowClosed() {
 void app::windowShown(HWND hwnd) {
   winrt::check_bool(SetWindowSubclass(hwnd, windowProcedure, 1, 0));
   root = hwnd;
+  menu::attach(hwnd, true);
   observePower();
   if (!badge.empty()) applyBadge();
   if (flashRequest) flash();
