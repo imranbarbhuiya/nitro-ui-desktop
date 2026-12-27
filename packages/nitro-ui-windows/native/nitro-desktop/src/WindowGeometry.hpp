@@ -21,11 +21,25 @@ public:
   void setMaxSize(double width, double height);
   void constrain(MINMAXINFO& limits) const noexcept;
 
+  /** Apply pending changes after the presenter or Win32 has finished restoring the window. */
+  void setFullscreen(bool fullscreen) noexcept;
+  void applyRestoredFrame();
+
   /** Cache normal placement as the window moves. Only write to disk when it closes. */
   void remember() noexcept;
   void save() noexcept;
 
 private:
+  struct NormalFrame {
+    WindowFrame frame{0, 0, 0, 0};
+    double scale = 1;
+    wchar_t device[CCHDEVICENAME]{};
+  };
+
+  bool normal() const noexcept;
+  double normalScale() const noexcept;
+  WindowFrame normalFrame() const;
+  void rememberMonitor(HMONITOR monitor) noexcept;
   void place(const WindowFrame& frame, double scale, bool move);
   void applyLimits();
 
@@ -36,7 +50,9 @@ private:
   double _maxHeight = std::numeric_limits<double>::infinity();
   std::wstring _autosaveKey;
   std::wstring _autosaveName;
-  std::optional<WindowFrame> _normal;
+  NormalFrame _normal;
+  bool _fullscreen = false;
+  bool _pending = false;
 };
 
 } // namespace margelo::nitro::desktop

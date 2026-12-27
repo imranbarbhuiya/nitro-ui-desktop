@@ -30,6 +30,7 @@
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
+#include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -17185,6 +17186,19 @@ private:
   }
 
   void checkDesktopWindow(Done done) {
+    using margelo::nitro::desktop::HybridDesktopWindow;
+    {
+      auto view = std::make_shared<HybridContainerView>();
+      auto drag = HybridDesktopWindow::addWindowDragRegion(view);
+      auto other = HybridDesktopWindow::addWindowDragRegion(view);
+      drag.remove.callSync();
+      view->setBackgroundColor(0xffffffff);
+      view->setBackgroundColor(std::nullopt);
+      const bool hittable = view->native().surface.Background() != nullptr;
+      other.remove.callSync();
+      record("desktop windows: an unpainted drag region stays hit-testable until its last registration goes",
+             hittable && view->native().surface.Background() == nullptr, "");
+    }
     const auto root = AppHost::rootWindow();
     if (!root) {
       record("desktop windows: main window exists", false, "no root window");

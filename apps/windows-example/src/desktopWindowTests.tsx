@@ -136,10 +136,29 @@ export const desktopWindowActions = {
     first.setShouldCloseHandler(undefined)
   },
   desktopWindowShow() {
+    sibling.titleBarStyle = 'hiddenInset'
+    sibling.vibrancy = 'window'
     sibling.show()
-    check(sibling.isVisible, 'show kept the sibling hidden')
+    check(sibling.isVisible && sibling.vibrancy === 'window', 'show or window backdrop')
+    const frame = sibling.getFrame()
+    sibling.minimize()
+    check(sibling.isMinimized, 'sibling did not minimize')
+    sibling.setSize(410, 285)
+    sibling.show()
+    check(!sibling.isMinimized, 'show did not restore a minimized window')
+    checkFrame(sibling, { ...frame, width: 410, height: 285 })
     sibling.hide()
     check(!sibling.isVisible, 'hide left the sibling visible')
+    sibling.vibrancy = 'none'
+    sibling.titleBarStyle = 'default'
+    let events = ''
+    sibling.onFullscreenChange((full) => { events += full ? 'enter' : 'exit' })
+    sibling.setFullscreen(true)
+    check(sibling.isFullscreen, 'did not enter fullscreen')
+    sibling.setSize(420, 300)
+    sibling.setFullscreen(false)
+    check(!sibling.isFullscreen && events === 'enterexit', 'fullscreen state or listener order')
+    checkFrame(sibling, { ...sibling.getFrame(), width: 420, height: 300 })
     DesktopApp.setShouldQuitHandler(() => {
       state.quitRequests++
       return false

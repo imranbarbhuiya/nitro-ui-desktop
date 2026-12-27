@@ -20,6 +20,7 @@ namespace {
 
 namespace mux = renderer::mux;
 namespace windowing = winrt::Microsoft::UI::Windowing;
+namespace input = winrt::Microsoft::UI::Input;
 using renderer::HybridWindow;
 
 // UI-thread ownership. In particular a GC finalizer can release the wrapper on any thread without touching XAML.
@@ -61,7 +62,24 @@ struct Event {
   }
 };
 
-using DragRegions = std::map<uint64_t, mux::UIElement::PointerPressed_revoker>;
+struct DragRegion {
+  std::weak_ptr<renderer::WinView> view;
+  mux::UIElement::PointerPressed_revoker pressed;
+
+  explicit DragRegion(const std::shared_ptr<renderer::WinView>& target) : view(target) {
+    target->addDragRegion();
+  }
+  ~DragRegion() {
+    try {
+      if (const auto target = view.lock()) target->removeDragRegion();
+    } catch (...) {
+      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    }
+  }
+};
+
+bool canDrag(HWND hwnd);
+using DragRegions = std::map<uint64_t, DragRegion>;
 DragRegions sharedRegions;
 
 uint64_t attachRegion(DragRegions& regions, const std::shared_ptr<renderer::HybridViewSpec>& view) {
@@ -71,10 +89,11 @@ uint64_t attachRegion(DragRegions& regions, const std::shared_ptr<renderer::Hybr
   auto handler = target->native().element.PointerPressed(winrt::auto_revoke,
       [](const winrt::Windows::Foundation::IInspectable& sender, const mux::Input::PointerRoutedEventArgs& args) {
         try {
-          if (args.Handled() || !args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) return;
+          if (args.Handled() || args.Pointer().PointerDeviceType() != input::PointerDeviceType::Mouse ||
+              !args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) return;
           // Resolve the containing window at press time, since React can move a view between roots.
           auto hwnd = renderer::windowForRoot(sender.as<mux::UIElement>().XamlRoot());
-          if (!hwnd) return;
+          if (!hwnd || !canDrag(hwnd)) return;
           args.Handled(true);
           ReleaseCapture();
           // Leave the XAML input callback before Windows enters the modal move loop.
@@ -83,7 +102,7 @@ uint64_t attachRegion(DragRegions& regions, const std::shared_ptr<renderer::Hybr
           GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
         }
       });
-  regions.emplace(id, std::move(handler));
+  regions.try_emplace(id, target).first->second.pressed = std::move(handler);
   return id;
 }
 
@@ -134,17 +153,37 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     presenter.IsResizable(value);
   }
 
+  void updateTitleBarInput() {
+    if (style != TitleBarStyle::HIDDENINSET || fullscreen || transitioning) return;
+    // WinUI makes the whole caption a drag surface by default. Leave the system buttons alone, but
+    // let the app receive pointer presses on its controls and explicitly registered drag regions.
+    const auto appWindow = window->native().window.AppWindow();
+    const auto bar = appWindow.TitleBar();
+    const auto source = input::InputNonClientPointerSource::GetForWindowId(appWindow.Id());
+    const auto width = appWindow.ClientSize().Width - bar.LeftInset() - bar.RightInset();
+    if (width > 0 && bar.Height() > 0) {
+      const winrt::Windows::Graphics::RectInt32 rect{bar.LeftInset(), 0, width, bar.Height()};
+      source.SetRegionRects(input::NonClientRegionKind::Passthrough, {rect});
+    } else {
+      source.ClearRegionRects(input::NonClientRegionKind::Passthrough);
+    }
+  }
+
   void setStyle(TitleBarStyle value) {
     if (style == value) return;
     if (value == TitleBarStyle::TRANSPARENT) {
       throw std::invalid_argument("A transparent title bar with a system title is available only on macOS. Use hiddenInset on Windows.");
     }
     auto& native = window->native();
-    if (style == TitleBarStyle::HIDDENINSET) native.window.ExtendsContentIntoTitleBar(false);
+    if (style == TitleBarStyle::HIDDENINSET) {
+      input::InputNonClientPointerSource::GetForWindowId(native.window.AppWindow().Id()).ClearRegionRects(input::NonClientRegionKind::Passthrough);
+      native.window.ExtendsContentIntoTitleBar(false);
+    }
     presenter.SetBorderAndTitleBar(true, value != TitleBarStyle::HIDDEN);
     if (value == TitleBarStyle::HIDDENINSET) native.window.ExtendsContentIntoTitleBar(true);
     style = value;
     setClosable(closable);
+    updateTitleBarInput();
   }
 
   void setMaterial(WindowVibrancy value) {
@@ -165,21 +204,42 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     vibrancy = value;
   }
 
-  void setFullscreen(bool value) {
+  void setFullscreen(bool value, bool initial = false) {
     if (fullscreen == value || transitioning) return;
     const auto appWindow = window->native().window.AppWindow();
     transitioning = true;
+    if (value) geometry.setFullscreen(true);
     try {
       if (value) appWindow.SetPresenter(windowing::AppWindowPresenterKind::FullScreen);
       else appWindow.SetPresenter(presenter);
     } catch (...) {
+      if (value) geometry.setFullscreen(false);
       transitioning = false;
       throw;
     }
     fullscreen = value;
     transitioning = false;
-    if (!fullscreen) setClosable(closable);
-    fullscreenChanged.emit(value);
+    if (!fullscreen) {
+      geometry.setFullscreen(false);
+      geometry.applyRestoredFrame();
+      setClosable(closable);
+      updateTitleBarInput();
+    }
+    if (initial) {
+      windows::enqueueOnUIThread([weak = weak_from_this()] {
+        if (const auto state = weak.lock(); state && !state->closed && state->fullscreen) state->fullscreenChanged.emit(true);
+      });
+    } else {
+      fullscreenChanged.emit(value);
+    }
+  }
+
+  void show() {
+    if (IsIconic(hwnd) && !fullscreen) presenter.Restore(false);
+    window->native().window.AppWindow().Show(false);
+    geometry.applyRestoredFrame();
+    winrt::check_bool(SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+    updateTitleBarInput();
   }
 
   void initialize(const DesktopWindowOptions& options) {
@@ -191,8 +251,8 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     if (options.alwaysOnTop) presenter.IsAlwaysOnTop(*options.alwaysOnTop);
     setClosable(options.closable.value_or(true));
     geometry.initialize(hwnd, options);
-    if (options.fullscreen.value_or(false)) setFullscreen(true);
-    if (options.show.value_or(true)) window->native().window.AppWindow().Show(false);
+    if (options.fullscreen.value_or(false)) setFullscreen(true, true);
+    if (options.show.value_or(true)) show();
     lastFrame = geometry.frame();
   }
 
@@ -204,6 +264,8 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
       if (!state || state->closed) return;
       state->pendingFrame = false;
       if (IsIconic(state->hwnd)) return;
+      state->geometry.applyRestoredFrame();
+      state->updateTitleBarInput();
       const auto frame = state->geometry.frame();
       const auto old = std::exchange(state->lastFrame, frame);
       if (frame.x != old.x || frame.y != old.y) state->moved.emit(WindowPosition(frame.x, frame.y));
@@ -244,6 +306,11 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
 };
 
 namespace {
+bool canDrag(HWND hwnd) {
+  const auto found = open.find(hwnd);
+  return found == open.end() || (!found->second->fullscreen && !found->second->transitioning);
+}
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR) noexcept {
   const auto found = open.find(hwnd);
   if (found == open.end()) return DefSubclassProc(hwnd, message, wParam, lParam);
@@ -262,6 +329,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
       state->finish(true, true);
     } else if (message == WM_WINDOWPOSCHANGED) {
       if (!state->fullscreen && !state->transitioning) state->geometry.remember();
+      state->frameChanged();
+    } else if ((message == WM_SIZE && wParam == SIZE_RESTORED) || message == WM_DPICHANGED) {
       state->frameChanged();
     } else if (message == WM_ACTIVATE) {
       const bool active = LOWORD(wParam) != WA_INACTIVE;
@@ -398,7 +467,7 @@ void HybridDesktopWindow::setMaxSize(double width, double height) {
 }
 
 void HybridDesktopWindow::show() {
-  if (auto state = active()) state->window->native().window.AppWindow().Show(false);
+  if (auto state = active()) state->show();
 }
 void HybridDesktopWindow::hide() {
   if (auto state = active()) state->window->native().window.AppWindow().Hide();
@@ -411,7 +480,10 @@ void HybridDesktopWindow::focus() {
   }
 }
 void HybridDesktopWindow::minimize() {
-  if (auto state = active(); state && state->presenter.IsMinimizable()) ShowWindow(state->hwnd, SW_MINIMIZE);
+  if (auto state = active(); state && state->presenter.IsMinimizable()) {
+    if (state->fullscreen) ShowWindow(state->hwnd, SW_MINIMIZE);
+    else state->presenter.Minimize(false);
+  }
 }
 void HybridDesktopWindow::setFullscreen(bool value) {
   if (auto state = active()) state->setFullscreen(value);

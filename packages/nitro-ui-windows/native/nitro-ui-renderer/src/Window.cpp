@@ -488,10 +488,13 @@ void HybridWindow::updateScale() {
     return;
   }
   rootView->setDisplayScale(scale);
-  // A sheet or a list cell can be in this XAML tree without being a child of the root WinView.
+  // Sheets have their own layout roots. The host controller's size notification won't lay them out.
   WinContext::forEachView([&](WinView& view) {
     if (view.displayScale() != scale && view.native().element.XamlRoot() == xamlRoot) {
       view.setDisplayScale(scale);
+      if (view.fillsAvailableSize() && !view.parentView()) {
+        view.invalidateLayout();
+      }
     }
   });
   // Starlight snaps frames to the new pixel grid on the next layout pass.

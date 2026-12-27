@@ -346,7 +346,7 @@ std::optional<double> WinView::getBackgroundColor() {
 }
 void WinView::setBackgroundColor(const std::optional<double>& color) {
   _backgroundColor = color;
-  updateBackground();
+  updateBackground(/*replaceGradient=*/true);
 }
 
 void WinView::setUsesSystemBackground(bool uses) {
@@ -360,16 +360,39 @@ void WinView::themeChanged() {
   }
 }
 
-void WinView::updateBackground() {
+void WinView::addDragRegion() {
+  if (++_dragRegionCount == 1) {
+    try {
+      updateBackground();
+    } catch (...) {
+      --_dragRegionCount;
+      throw;
+    }
+  }
+}
+
+void WinView::removeDragRegion() {
+  if (_dragRegionCount > 0 && --_dragRegionCount == 0) {
+    updateBackground();
+  }
+}
+
+void WinView::updateBackground(bool replaceGradient) {
   if (_native->surface == nullptr) {
     return;
   }
-  // A null background is not hit-testable in XAML, so views with gesture recognizers get a transparent one.
+  // A container applies its gradient directly. Changing input handlers must leave that brush in place.
+  if (!replaceGradient) {
+    if (auto fill = _native->surface.Background(); fill && fill.try_as<media::LinearGradientBrush>()) {
+      return;
+    }
+  }
+  // XAML skips empty space in a panel with a null background. A transparent brush still receives input.
   if (_backgroundColor.has_value()) {
     _native->surface.Background(toBrush(*_backgroundColor));
   } else if (_usesSystemBackground) {
     _native->surface.Background(toBrush(systemBackgroundColor(WinContext::isDark())));
-  } else if (hasGestures()) {
+  } else if (_dragRegionCount > 0 || hasGestures()) {
     _native->surface.Background(media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
   } else {
     _native->surface.Background(nullptr);

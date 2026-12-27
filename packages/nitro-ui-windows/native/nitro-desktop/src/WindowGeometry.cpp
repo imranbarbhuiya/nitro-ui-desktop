@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 const wchar_t* nitroWindowsAppId();
@@ -90,16 +91,22 @@ void WindowGeometry::initialize(HWND hwnd, const DesktopWindowOptions& options) 
     if (_autosaveName.find(L'\0') != std::wstring::npos || _autosaveName.size() > 16383) {
       throw std::invalid_argument("Invalid window frame autosave name.");
     }
-    WindowFrame saved(0, 0, 0, 0);
+    NormalFrame saved;
     DWORD size = sizeof(saved);
     if (RegGetValueW(HKEY_CURRENT_USER, _autosaveKey.c_str(), _autosaveName.c_str(), RRF_RT_REG_BINARY,
                      nullptr, &saved, &size) == ERROR_SUCCESS &&
-        size == sizeof(saved) && positive(saved.width) && positive(saved.height)) {
-      // Ignore stale placement after a monitor disappears. Keep the top of the window reachable.
+        size == sizeof(saved) && saved.device[CCHDEVICENAME - 1] == L'\0' && positive(saved.scale) &&
+        positive(saved.frame.width) && positive(saved.frame.height)) {
+      // Two screens can cover the same range of points. Use the saved device and physical origin,
+      // retaining the logical content size even if the monitor's scale has changed.
       for (const auto& screen : screens) {
-        if (contains(screen.visibleFrame, saved.x + saved.width / 2, saved.y) &&
-            saved.width * screen.scaleFactor <= pixelLimit && saved.height * screen.scaleFactor <= pixelLimit) {
-          place(saved, screen.scaleFactor, true);
+        if (std::wstring_view(saved.device) != winrt::to_hstring(screen.id).c_str()) continue;
+        auto restored = saved.frame;
+        restored.x *= saved.scale / screen.scaleFactor;
+        restored.y *= saved.scale / screen.scaleFactor;
+        if (contains(screen.visibleFrame, restored.x + restored.width / 2, restored.y) &&
+            restored.width * screen.scaleFactor <= pixelLimit && restored.height * screen.scaleFactor <= pixelLimit) {
+          place(restored, screen.scaleFactor, true);
           remember();
           return;
         }
@@ -120,8 +127,40 @@ void WindowGeometry::initialize(HWND hwnd, const DesktopWindowOptions& options) 
 }
 
 WindowFrame WindowGeometry::frame() const {
-  if (IsIconic(_hwnd) && _normal) return *_normal;
+  if (IsIconic(_hwnd)) return _normal.frame;
   return measure(_hwnd).frame;
+}
+
+bool WindowGeometry::normal() const noexcept {
+  return !_fullscreen && !IsIconic(_hwnd) && !IsZoomed(_hwnd);
+}
+
+double WindowGeometry::normalScale() const noexcept {
+  return _pending || !normal() ? _normal.scale : GetDpiForWindow(_hwnd) / 96.0;
+}
+
+WindowFrame WindowGeometry::normalFrame() const {
+  return _pending || !normal() ? _normal.frame : frame();
+}
+
+void WindowGeometry::setFullscreen(bool fullscreen) noexcept {
+  if (fullscreen) remember();
+  _fullscreen = fullscreen;
+}
+
+void WindowGeometry::applyRestoredFrame() {
+  if (!_pending || !normal()) return;
+  // SetWindowPos itself sends sizing messages. Consume this request before dispatching them.
+  const auto requested = _normal;
+  _pending = false;
+  try {
+    place(requested.frame, requested.scale, true);
+  } catch (...) {
+    _normal = requested;
+    _pending = true;
+    throw;
+  }
+  remember();
 }
 
 void WindowGeometry::place(const WindowFrame& target, double scale, bool move) {
@@ -129,6 +168,23 @@ void WindowGeometry::place(const WindowFrame& target, double scale, bool move) {
   const auto height = std::max(_minHeight, std::min(target.height, _maxHeight));
   const auto left = pixels(target.x, scale);
   const auto top = pixels(target.y, scale);
+  if (_pending || !normal()) {
+    // An iconic window's client size and a fullscreen or maximized window's bounds are not its
+    // restored geometry. Compose all setters against the same pending normal frame.
+    const auto w = contentPixels(width, scale);
+    const auto h = contentPixels(height, scale);
+    if (move) {
+      _normal.frame.x = target.x;
+      _normal.frame.y = target.y;
+      _normal.scale = scale;
+      RECT bounds{left, top, left + w, top + h};
+      rememberMonitor(MonitorFromRect(&bounds, MONITOR_DEFAULTTONULL));
+    }
+    _normal.frame.width = width;
+    _normal.frame.height = height;
+    _pending = true;
+    return;
+  }
   const auto flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | (move ? 0 : SWP_NOMOVE);
   const auto current = measure(_hwnd);
   const auto resize = [&](const Metrics& metrics) {
@@ -145,19 +201,19 @@ void WindowGeometry::setFrame(const WindowFrame& frame) {
   if (!std::isfinite(frame.x) || !std::isfinite(frame.y) || !positive(frame.width) || !positive(frame.height)) {
     throw std::invalid_argument("Window frame must have finite coordinates and positive dimensions.");
   }
-  double scale = GetDpiForWindow(_hwnd) / 96.0;
+  double scale = normalScale();
   if (GetSystemMetrics(SM_CMONITORS) > 1) scale = targetScale(HybridDesktopApp::getScreens(), frame.x, frame.y, scale);
   place(frame, scale, true);
 }
 
 void WindowGeometry::setSize(double width, double height) {
   if (!positive(width) || !positive(height)) throw std::invalid_argument("Window size must have positive finite dimensions.");
-  place(WindowFrame(0, 0, width, height), GetDpiForWindow(_hwnd) / 96.0, false);
+  place(WindowFrame(0, 0, width, height), normalScale(), false);
 }
 
 void WindowGeometry::setPosition(double x, double y) {
   if (!std::isfinite(x) || !std::isfinite(y)) throw std::invalid_argument("Window position must have finite coordinates.");
-  const auto current = frame();
+  const auto current = normalFrame();
   setFrame(WindowFrame(x, y, current.width, current.height));
 }
 
@@ -165,7 +221,7 @@ void WindowGeometry::setMinSize(double width, double height) {
   if (!std::isfinite(width) || !std::isfinite(height) || width < 0 || height < 0) {
     throw std::invalid_argument("Window minSize must have nonnegative finite dimensions.");
   }
-  const double scale = GetDpiForWindow(_hwnd) / 96.0;
+  const double scale = normalScale();
   if (width * scale > pixelLimit || height * scale > pixelLimit) throw std::invalid_argument("Window minSize is out of range.");
   _minWidth = width;
   _minHeight = height;
@@ -182,15 +238,14 @@ void WindowGeometry::setMaxSize(double width, double height) {
 }
 
 void WindowGeometry::applyLimits() {
-  if (IsIconic(_hwnd) || IsZoomed(_hwnd)) return;
-  const auto current = frame();
-  if (current.width < _minWidth || current.width > _maxWidth || current.height < _minHeight || current.height > _maxHeight) {
+  const auto current = normalFrame();
+  if (!normal() || current.width < _minWidth || current.width > _maxWidth || current.height < _minHeight || current.height > _maxHeight) {
     setSize(current.width, current.height);
   }
 }
 
 void WindowGeometry::constrain(MINMAXINFO& limits) const noexcept {
-  if (!_hwnd || IsIconic(_hwnd)) return;
+  if (!_hwnd || !normal()) return;
   const auto current = tryMeasure(_hwnd);
   if (!current) return;
   const auto constrainAxis = [&](LONG& minimum, LONG& maximum, double min, double max, LONG extra) {
@@ -203,15 +258,28 @@ void WindowGeometry::constrain(MINMAXINFO& limits) const noexcept {
 }
 
 void WindowGeometry::remember() noexcept {
-  if (!_hwnd || IsIconic(_hwnd) || IsZoomed(_hwnd)) return;
+  if (!_hwnd || _pending || !normal()) return;
   const auto current = tryMeasure(_hwnd);
-  if (current && positive(current->frame.width) && positive(current->frame.height)) _normal = current->frame;
+  if (!current || !positive(current->frame.width) || !positive(current->frame.height)) return;
+  _normal.frame = current->frame;
+  _normal.scale = current->scale;
+  if (!_autosaveName.empty()) rememberMonitor(MonitorFromWindow(_hwnd, MONITOR_DEFAULTTONULL));
+}
+
+void WindowGeometry::rememberMonitor(HMONITOR monitor) noexcept {
+  MONITORINFOEXW info{};
+  info.cbSize = sizeof(info);
+  if (monitor && GetMonitorInfoW(monitor, &info)) {
+    std::copy_n(info.szDevice, CCHDEVICENAME, _normal.device);
+  } else {
+    _normal.device[0] = L'\0';
+  }
 }
 
 void WindowGeometry::save() noexcept {
-  if (_autosaveName.empty() || !_normal) return;
+  if (_autosaveName.empty() || !_normal.device[0]) return;
   const auto result = RegSetKeyValueW(HKEY_CURRENT_USER, _autosaveKey.c_str(), _autosaveName.c_str(), REG_BINARY,
-                                      &*_normal, sizeof(WindowFrame));
+                                      &_normal, sizeof(_normal));
   if (result != ERROR_SUCCESS) std::fprintf(stderr, "Could not save the window frame (Windows error %ld).\n", result);
 }
 

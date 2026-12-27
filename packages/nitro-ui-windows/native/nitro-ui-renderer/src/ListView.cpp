@@ -695,6 +695,28 @@ void HybridListView::frameChanged() {
   }
 }
 
+void HybridListView::scaleChanged() {
+  // Cell portals have independent layout trees and may have no XamlRoot while the list is being reattached.
+  // Schedule layout for visible cells without asking React to bind a row during a commit.
+  const auto update = [scale = displayScale()](const std::shared_ptr<Cell>& cell) {
+    cell->view->setDisplayScale(scale);
+    if (cell->shown) {
+      LayoutRequests::add(*cell->view);
+    }
+  };
+  for (const auto& [index, cell] : _active) {
+    update(cell);
+  }
+  for (const auto& cell : _outgoing) {
+    update(cell);
+  }
+  for (const auto& [type, pool] : _pools) {
+    for (const auto& cell : pool) {
+      update(cell);
+    }
+  }
+}
+
 // ------------------------------------------------------------------------------------------- Refresh
 void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool refreshing, double offset, const std::optional<double>& tint) {
   if (_horizontal) {
@@ -2284,6 +2306,7 @@ std::shared_ptr<HybridListView::Cell> HybridListView::dequeue(const std::string&
     auto cell = std::move(pool.back());
     pool.pop_back();
     cell->pooled = false;
+    cell->view->setDisplayScale(displayScale());
     // Shown before the render, as a new cell is.
     cell->element().Visibility(mux::Visibility::Visible);
     cell->shown = true;
