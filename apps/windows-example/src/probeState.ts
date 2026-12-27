@@ -110,6 +110,8 @@ export const probeState = {
     cardTaps: 0,
     puckTaps: 0,
     cardDoubleTaps: 0,
+    /** Double taps on the area around the puck. */
+    areaDoubleTaps: 0,
     puckPairTaps: 0,
     /** The pan's latest translation in the pan area, its top speed in the latest drag (points per second) and most contacts. */
     panX: 0,

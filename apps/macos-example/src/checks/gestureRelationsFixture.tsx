@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import {
   GestureRecognizerState,
+  LongPressGestureRecognizer,
   PanGestureRecognizer,
   ScrollView,
   ScrollViewContent,
@@ -79,6 +80,12 @@ export function GestureRelationsFixture() {
     const requiredSingle = countingTap('requiredSingle')
     requiredDouble.shouldBeRequiredToFailBy = (_, other) => other === requiredSingle
 
+    // A click waits for a long press that starts with a click of its own.
+    const tapThenPress = new LongPressGestureRecognizer()
+    tapThenPress.numberOfTapsRequired = 1
+    const pressWaitingTap = countingTap('pressWaitingTap')
+    pressWaitingTap.shouldRequireFailureOf = (_, other) => other === tapThenPress
+
     const innerTap = countingTap('innerTap')
     innerTap.onTap = (recognizer, view) => {
       const location = recognizer.location(view)
@@ -92,7 +99,11 @@ export function GestureRelationsFixture() {
     return {
       both: both,
       waiting: [waitingSingle, waitingDouble],
-      required: [requiredSingle, requiredDouble],
+      // The other order: AppKit asks the double click first.
+      required: [requiredDouble, requiredSingle],
+      doubleOuter: [countingTap('outerDouble', 2)],
+      singleInner: [countingTap('innerSingle')],
+      press: [pressWaitingTap, tapThenPress],
       outer: [countingTap('outerTap'), countingPan('outerPan')],
       inner: [innerTap, countingPan('innerPan')],
       togetherOuter: [countingTap('togetherOuterTap'), countingPan('togetherOuterPan')],
@@ -112,6 +123,8 @@ export function GestureRelationsFixture() {
       <Nested label="GR Both" outer={[]} inner={gestures.both} />
       <Nested label="GR Waiting" outer={[]} inner={gestures.waiting} />
       <Nested label="GR Required" outer={[]} inner={gestures.required} />
+      <Nested label="GR Around" outer={gestures.doubleOuter} inner={gestures.singleInner} />
+      <Nested label="GR Press" outer={[]} inner={gestures.press} />
       <Nested label="GR Exclusive" outer={gestures.outer} inner={gestures.inner} />
       <Nested label="GR Together" outer={gestures.togetherOuter} inner={gestures.togetherInner} />
       <ScrollView ref={scrollRef} layout={{ height: 60 }}>

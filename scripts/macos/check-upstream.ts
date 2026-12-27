@@ -41,6 +41,7 @@ const OVERRIDDEN_BUNDLER_FILES = [
   'src/inlinePlatform.ts',
   'src/dev.ts',
   'src/release.ts',
+  'src/resolveOptions.ts',
 ] as const
 
 const PackageJsonSchema = z.object({

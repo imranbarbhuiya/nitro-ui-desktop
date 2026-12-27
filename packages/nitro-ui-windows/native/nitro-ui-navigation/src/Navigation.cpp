@@ -202,7 +202,9 @@ struct TabsNative {
   std::vector<winrt::Windows::UI::Color> iconColor;
   /** Each item's title color under the pointer, when the app sets tint colors: WinUI has one for both selection states. */
   std::vector<mux::Media::SolidColorBrush> hover;
-  /** The item that was selected when the pointer pressed it. */
+  /** Whether the items have colors of the app's: high contrast shows the system's. */
+  bool colored = false;
+  /** The item that was selected when the pointer or a key pressed it. */
   winrt::weak_ref<controls::SelectorBarItem> pressedWhileSelected;
   /** Cleared by `~HybridNavigationTabs` (any thread), so handlers stop reaching the view. */
   renderer::HandlerOwner<HybridNavigationTabs> owner;
@@ -341,6 +343,10 @@ controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon
 
 /** What each tab item needs of XAML, out of the header (which generated code includes without WinRT). */
 struct TabItems {
+  static bool colored(const HybridNavigationTabs& tabs) {
+    return !highContrast() && (tabs._activeTintColor.has_value() || tabs._inactiveTintColor.has_value() || tabs._activeIndicatorColor.has_value());
+  }
+
   /** Gives the item the app's colors. Returns the brush of its title under the pointer, or null without tint colors. */
   static mux::Media::SolidColorBrush style(const HybridNavigationTabs& tabs, const TabsNative& state, const controls::SelectorBarItem& item) {
     if (highContrast()) {
@@ -384,14 +390,22 @@ struct TabItems {
                       }
                     })),
                     true);
+    // The bar selects an item before the item's KeyDown gets here, so a key's press is noted on its way down.
+    item.AddHandler(mux::UIElement::PreviewKeyDownEvent(),
+                    winrt::box_value(mux::Input::KeyEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender, mux::Input::KeyRoutedEventArgs const& args) {
+                      if (pressesItem(args)) {
+                        const auto pressed = sender.try_as<controls::SelectorBarItem>();
+                        raw->pressedWhileSelected = raw->bar.SelectedItem() == pressed ? winrt::make_weak(pressed) : nullptr;
+                      }
+                    })),
+                    true);
     item.AddHandler(mux::UIElement::KeyDownEvent(),
                     winrt::box_value(mux::Input::KeyEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender, mux::Input::KeyRoutedEventArgs const& args) {
-                      using winrt::Windows::System::VirtualKey;
-                      if (args.KeyStatus().WasKeyDown || (args.Key() != VirtualKey::Enter && args.Key() != VirtualKey::Space)) {
+                      if (!pressesItem(args)) {
                         return;
                       }
-                      const auto item = sender.try_as<controls::SelectorBarItem>();
-                      if (auto self = raw->owner.lock(); self != nullptr && item != nullptr && raw->bar.SelectedItem() == item) {
+                      const auto pressed = std::exchange(raw->pressedWhileSelected, nullptr).get();
+                      if (auto self = raw->owner.lock(); self != nullptr && pressed != nullptr && pressed == sender) {
                         pressAgain(*self, *raw, sender);
                       }
                     })),
@@ -399,6 +413,11 @@ struct TabItems {
   }
 
 private:
+  static bool pressesItem(const mux::Input::KeyRoutedEventArgs& args) {
+    using winrt::Windows::System::VirtualKey;
+    return !args.KeyStatus().WasKeyDown && (args.Key() == VirtualKey::Enter || args.Key() == VirtualKey::Space);
+  }
+
   static void pressAgain(HybridNavigationTabs& tabs, const TabsNative& state, const winrt::Windows::Foundation::IInspectable& item) {
     uint32_t index = 0;
     if (state.bar.Items().IndexOf(item.as<controls::SelectorBarItem>(), index)) {
@@ -605,11 +624,11 @@ void HybridNavigationTabs::themeChanged() {
   WinView::themeChanged();
   auto& state = tabsNative(*_native);
   setTabBarBackgroundColor(_barBackgroundColor);
-  if (state.hover.empty() || state.hover.front() == nullptr) {
+  if (state.colored || TabItems::colored(*this)) {
+    recreateItems();
+  } else {
     // The icons in the title's color follow the theme.
     rebuildItems();
-  } else {
-    recreateItems();
   }
 }
 
@@ -637,6 +656,7 @@ void HybridNavigationTabs::rebuildItems() {
       controls::SelectorBarItem item;
       item.Text(label);
       state.hover.push_back(TabItems::style(*this, state, item));
+      state.colored = TabItems::colored(*this);
       TabItems::watchPresses(&state, item);
       items.Append(item);
       state.iconShown.push_back(nullptr);

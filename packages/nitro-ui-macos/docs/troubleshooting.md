@@ -175,7 +175,7 @@ The macOS bundler transform rejects both patterns. Pass plain values for each pl
 
 ### A `.macos.tsx` file is ignored
 
-Platform file extensions aren't supported. Put the macOS branch in the shared file behind `Platform.OS` or `isMacOS()`. See [macOS-only code](macos-only-code.md#no-platform-file-extensions).
+Import the file without the suffix: `./Header`, not `./Header.macos`. `nitro-ui start` and `nitro-ui build` make iOS and Android bundles, which ignore `.macos` and `.desktop` files. Use the `nitro-ui-macos` commands. See [macOS-only code](macos-only-code.md#platform-files).
 
 ## Native build
 

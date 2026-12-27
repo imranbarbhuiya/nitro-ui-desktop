@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -329,6 +330,19 @@ bool GestureTracker::mayRecognizeTogether(const std::shared_ptr<WinGestureRecogn
     return true;
   }
   return a->relates(GestureRelationKind::RecognizeSimultaneously, b) || b->relates(GestureRelationKind::RecognizeSimultaneously, a);
+}
+
+bool GestureTracker::prevents(const std::shared_ptr<WinGestureRecognizer>& winner, const std::shared_ptr<WinGestureRecognizer>& other) {
+  if (requiresFailure(other, winner)) {
+    return true;
+  }
+  // As in UIKit, a tap leaves a recognizer that needs more taps waiting for them: a double tap on a view around it.
+  const auto tap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(winner);
+  const auto otherTap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(other);
+  if (tap != nullptr && otherTap != nullptr && otherTap->_tapsRequired > tap->_tapsRequired) {
+    return false;
+  }
+  return !mayRecognizeTogether(winner, other);
 }
 
 bool GestureTracker::mayBegin(WinGestureRecognizer& recognizer, const std::shared_ptr<WinView>& view) {
@@ -982,7 +996,7 @@ void GestureTracker::claim(WinView& view, const std::shared_ptr<WinGestureRecogn
   // All of them before any callback: a Cancelled callback may change anything.
   std::vector<std::shared_ptr<WinGestureRecognizer>> losers;
   for (const auto& rival : rivals()) {
-    if (rival != winner && rival->_state != State::FAILED && !mayRecognizeTogether(winner, rival)) {
+    if (rival != winner && rival->_state != State::FAILED && prevents(winner, rival)) {
       losers.push_back(rival);
     }
   }
@@ -1003,7 +1017,7 @@ bool GestureTracker::blocked(WinGestureRecognizer& recognizer) const {
     // A copy: the relation callbacks run JavaScript.
     const auto claims = session->second.claims;
     for (const auto& weak : claims) {
-      if (auto claimer = weak.lock(); claimer != nullptr && claimer != self && !mayRecognizeTogether(claimer, self)) {
+      if (auto claimer = weak.lock(); claimer != nullptr && claimer != self && prevents(claimer, self)) {
         return true;
       }
     }
@@ -1050,7 +1064,8 @@ void GestureTracker::addPendingTap(const std::shared_ptr<HybridTapGestureRecogni
 }
 
 void GestureTracker::resolvePendingTaps() {
-  static winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer retry{nullptr};
+  // Never released: a timer released at exit, after the UI thread's queue shut down, would call into it.
+  static auto& retry = *new std::optional<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>();
   std::vector<PendingTap> ready;
   bool betweenPresses = false;
   std::erase_if(pendingTaps(), [&](const PendingTap& pending) {
@@ -1070,14 +1085,14 @@ void GestureTracker::resolvePendingTaps() {
   });
   if (betweenPresses) {
     // The double-click time runs out without an event. While a press of the run is down, its release looks again.
-    if (retry == nullptr) {
+    if (!retry.has_value()) {
       retry = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
-      retry.IsRepeating(false);
-      retry.Tick([](auto&&, auto&&) { resolvePendingTaps(); });
+      retry->IsRepeating(false);
+      retry->Tick([](auto&&, auto&&) { resolvePendingTaps(); });
     }
-    retry.Stop();
-    retry.Interval(std::chrono::milliseconds(GetDoubleClickTime() + 10));
-    retry.Start();
+    retry->Stop();
+    retry->Interval(std::chrono::milliseconds(GetDoubleClickTime() + 10));
+    retry->Start();
   }
   for (const auto& pending : ready) {
     auto view = pending.view.lock();

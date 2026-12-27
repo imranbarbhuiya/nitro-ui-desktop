@@ -75,6 +75,7 @@ final class GestureRelationDelegate: NSObject, NSGestureRecognizerDelegate {
   /// for `recognizer` to fail.
   static func allows(_ recognizer: NSGestureRecognizer, afterClaimBy claimer: NSGestureRecognizer) -> Bool {
     if (recognizer as? NitroTapGestureRecognizer)?.isTapOnSameView(as: claimer) == true { return true }
+    if (claimer as? NitroTapGestureRecognizer)?.leavesWaiting(recognizer) == true { return true }
     let delegate = recognizer.delegate as? GestureRelationDelegate
     let claimerDelegate = claimer.delegate as? GestureRelationDelegate
     return delegate?.answer(.recognizeSimultaneously, with: claimer) == true
@@ -95,6 +96,11 @@ struct GestureEventClaim {
     return claimers.allObjects.allSatisfy { claimer in
       claimer === recognizer || GestureRelationDelegate.allows(recognizer, afterClaimBy: claimer)
     }
+  }
+
+  /// Whether `recognizer` took the last claimed event, so it already recognized when another one does.
+  func isClaimed(by recognizer: NSGestureRecognizer) -> Bool {
+    claimers.contains(recognizer)
   }
 
   mutating func add(_ recognizer: NSGestureRecognizer, for event: NSEvent) {

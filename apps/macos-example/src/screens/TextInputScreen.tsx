@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  AnimationCurve,
   List,
   ListDataSource,
   TapGestureRecognizer,
   Text,
   TextInput,
   useColorScheme,
+  useViewSize,
   View,
   type ListRenderers,
   type TextInputChange,
   type TextInputEdit,
   type TextInputRef,
+  type ViewRef,
 } from 'nitro-ui-renderer'
 
 type SelfSizingRowTypes = {
@@ -27,6 +30,10 @@ interface SelfSizingInputBridge {
   setText(text: string): void
   /** Anchors the list with the self-sizing row to that row's top, or removes the anchor. */
   setRowAnchored(isAnchored: boolean): void
+  /** Makes the text below the input fade in each time `useViewSize` reports a new size. */
+  setFadesOnResize(fades: boolean): void
+  /** The height `useViewSize` last reported for the view around the input. */
+  measuredHeight(): number | undefined
   /** Whether the update that anchors the list has been committed. */
   isRowAnchored(): boolean
 }
@@ -87,8 +94,25 @@ export function TextInputScreen() {
   useEffect(() => {
     committedRowAnchor.current = isSelfSizingRowAnchored
   }, [isSelfSizingRowAnchored])
+  const { ref: measuredRef, size: measuredSize } = useViewSize()
+  const fadingRef = useRef<ViewRef | null>(null)
+  const fadesOnResize = useRef(false)
+  const measuredHeight = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    measuredHeight.current = measuredSize?.height
+    const view = fadingRef.current
+    if (!fadesOnResize.current || view === null) return
+    view.opacity = 0.2
+    view.animate(0.4, AnimationCurve.Linear, () => {
+      view.opacity = 1
+    }).startAnimation()
+  }, [measuredSize])
   useEffect(() => {
     globalThis.__nitroSelfSizingInput = {
+      setFadesOnResize: (fades) => {
+        fadesOnResize.current = fades
+      },
+      measuredHeight: () => measuredHeight.current,
       setText: (text) => {
         selfSizingRef.current?.setText(text)
       },
@@ -201,16 +225,20 @@ export function TextInputScreen() {
       </View>
       <View layout={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
         <View layout={{ width: 260, gap: 4 }}>
-          <TextInput
-            ref={selfSizingRef}
-            multiline={true}
-            placeholder="Self-sizing"
-            style={{ background: fieldBg, borderColor: fieldBorder }}
-            layout={{ height: undefined, padding: 6, borderWidth: 1 }}
-          />
-          <Text fontSize={12} color={labelColor}>
-            Below the self-sizing input
-          </Text>
+          <View ref={measuredRef}>
+            <TextInput
+              ref={selfSizingRef}
+              multiline={true}
+              placeholder="Self-sizing"
+              style={{ background: fieldBg, borderColor: fieldBorder }}
+              layout={{ height: undefined, padding: 6, borderWidth: 1 }}
+            />
+          </View>
+          <View ref={fadingRef}>
+            <Text fontSize={12} color={labelColor}>
+              Below the self-sizing input
+            </Text>
+          </View>
         </View>
         <List
           dataSource={selfSizingRows}

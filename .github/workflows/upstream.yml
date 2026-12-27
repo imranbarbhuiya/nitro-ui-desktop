@@ -45,7 +45,7 @@ jobs:
             echo
             echo '```'
           } > body.md
-          number="$(gh issue list --state open --limit 200 --json number,title --jq '[.[] | select(.title | startswith("Port NitroUI "))][0].number // empty')"
+          number="$(gh issue list --app github-actions --state open --limit 200 --json number,title --jq '[.[] | select(.title | startswith("Port NitroUI "))][0].number // empty')"
           if [ -n "$number" ]; then
             gh issue edit "$number" --title "$title" --body-file body.md
           else

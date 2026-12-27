@@ -33,7 +33,7 @@ const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test'
 const acks = join(out, 'acks')
 const summaryFile = join(out, 'summary.txt')
 /** How many in-app checks each mode makes (see DevLoopTest.cpp): fewer means some were never reached. */
-const EXPECTED_CHECKS: Record<string, number> = { app: 24, cli: 4, launcher: 9 }
+const EXPECTED_CHECKS: Record<string, number> = { app: 25, cli: 4, launcher: 9 }
 /** How long each mode's app may run before it is stopped (the app gives up on itself after 7 minutes). */
 const RUN_LIMIT_MINUTES: Record<string, number> = { app: 8, cli: 3, launcher: 8 }
 
@@ -268,6 +268,7 @@ async function main(): Promise<void> {
 async function appMode(serverURL: string, port: number, current: () => Subprocess, replace: (next: Subprocess) => void): Promise<void> {
   const appRun = await runApp('app', direct('-NitroUIDevServerURL', serverURL), 'app', serverURL, async (action) => {
     if (action === 'edit-probe v2' || action === 'restore-probe v2') writeFileSync(probe, v2)
+    else if (action === 'edit-probe v1') writeFileSync(probe, original)
     else if (action === 'break-probe') writeFileSync(probe, broken)
     else if (action === 'stop-server') {
       await stop(current())

@@ -142,7 +142,14 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
   }
 
   override func canPrevent(_ preventedGestureRecognizer: NSGestureRecognizer) -> Bool {
-    return !isTapOnSameView(as: preventedGestureRecognizer) && super.canPrevent(preventedGestureRecognizer)
+    return !isTapOnSameView(as: preventedGestureRecognizer) && !leavesWaiting(preventedGestureRecognizer)
+      && !Self.mouseUpClaim.isClaimed(by: preventedGestureRecognizer) && super.canPrevent(preventedGestureRecognizer)
+  }
+
+  /// As in UIKit, a click leaves a recognizer that needs more clicks waiting for them: a double click on a view around it.
+  func leavesWaiting(_ other: NSGestureRecognizer) -> Bool {
+    guard let other = other as? NitroTapGestureRecognizer else { return false }
+    return other.numberOfTapsRequired > numberOfTapsRequired
   }
 
   /// Places the pointer in the middle of the view, for a press that assistive technology performs.

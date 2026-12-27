@@ -24,6 +24,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
   private(set) var pointerWindowPoint: NSPoint?
   private var startWindowPoint: NSPoint?
   private var trackingPress = false
+  private var waitsForNextClick = false
   private var timerWorkItem: DispatchWorkItem?
 
   deinit {
@@ -32,6 +33,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
 
   override func mouseDown(with event: NSEvent) {
     cancelTimer()
+    waitsForNextClick = false
     pointerWindowPoint = event.locationInWindow
     guard isEnabled, let view = self.view else {
       state = .failed
@@ -42,6 +44,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
       return
     }
     guard event.clickCount >= numberOfTapsRequired + 1 else {
+      waitsForNextClick = true
       state = .possible
       return
     }
@@ -99,6 +102,10 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
 
   override func mouseUp(with event: NSEvent) {
     cancelTimer()
+    if waitsForNextClick {
+      failWithoutNextClick()
+      return
+    }
     guard trackingPress else { return }
     trackingPress = false
     pointerWindowPoint = event.locationInWindow
@@ -114,6 +121,18 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
     super.reset()
     startWindowPoint = nil
     trackingPress = false
+    waitsForNextClick = false
+  }
+
+  /// Fails once the next click before the press is overdue, so a gesture that waits for this one to fail can fire.
+  private func failWithoutNextClick() {
+    let workItem = DispatchWorkItem { [weak self] in
+      guard let self, self.waitsForNextClick, self.state == .possible else { return }
+      self.timerWorkItem = nil
+      self.state = .failed
+    }
+    timerWorkItem = workItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: workItem)
   }
 
   private func cancelTimer() {

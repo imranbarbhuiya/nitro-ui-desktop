@@ -127,6 +127,8 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
       return nil
     }
     for subview in subviews.reversed() {
+      // Dragging a scroller is user scrolling too.
+      if subview is NSScroller, !scrollPan.isEnabled { continue }
       if let hit = subview.hitTest(localPoint) {
         return hit
       }

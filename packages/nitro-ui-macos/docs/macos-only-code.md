@@ -79,11 +79,18 @@ const deviceName = Platform.select({ ios: 'iPhone', android: 'Android', macos: '
 
 The transform only rewrites a `Platform.select` call whose argument is a single object literal with plain keys. Computed keys, spreads, getters, setters, and methods fall through to the runtime `Platform.select`, which returns the same values.
 
-## No platform file extensions
+## Platform files
 
-`nitro-ui-macos` does **not** resolve `.macos.ts` or `.macos.tsx` files, and the NitroUI bundler doesn't resolve `.ios.ts` or `.android.ts` either. A file named `Header.macos.tsx` is never picked up in place of `Header.tsx`.
+Import a file without its platform suffix, and each bundle picks the most specific one. For `import { Header } from './Header'`, a macOS bundle takes the first of these that exists:
 
-Keep platform branches in regular `.ts` and `.tsx` files with `Platform.OS`, `Platform.select`, or the guards below. A common layout is one module, such as `src/desktop.tsx`, that holds every desktop call behind a guard.
+1. `Header.macos.tsx`
+2. `Header.desktop.tsx`, which Windows bundles use too
+3. `Header.ios.tsx`, as `Platform.select` also falls back to its `ios` value
+4. `Header.tsx`
+
+The suffix counts before the extension, so `Header.macos.ts` wins over `Header.tsx`. Windows bundles look for `.windows` in place of `.macos`. iOS and Android bundles ignore the desktop files, so keep a plain `Header.tsx`, or both `Header.ios.tsx` and `Header.android.tsx`, for them. TypeScript also needs one of those: it checks the import against the plain file, or against the suffixes in `moduleSuffixes` in your `tsconfig.json`.
+
+For a small difference, `Platform.OS`, `Platform.select`, or the guards below are simpler than a second file.
 
 ## Guard `nitro-ui-desktop`
 

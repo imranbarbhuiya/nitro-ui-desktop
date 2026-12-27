@@ -71,12 +71,12 @@ See [`PARITY.md`](PARITY.md) for the member-by-member NitroUI spec matrix (check
 - **Core and networking**: `nitro-ui-core` (`Timers`, `AnimationFrameScheduler`, `Logger`, `Performance`, `URL`), `nitro-links` (`Linking`), `nitro-networking` (`fetch` with cookies, `WebSocket`), and `nitro-mmkv`
 - **Debug dev tools**: dev server connection, Fast Refresh, full reload (`Cmd+R`), AppKit Dev Menu (`Cmd+D` / terminal `m`), Change Dev Server (`Shift+Cmd+D`), symbolicated error overlay with Open in Editor, loading HUD, launcher window, and `-NitroUIDevServerURL` launch argument
 - **Release builds**: Static Hermes framework object, `main.hbc` bytecode with a source map, asset catalogs, app icon, ad-hoc or Developer ID signing, `.dmg` packaging, and notarization, with `NitroUIDev` omitted
+- **Platform files**: `.macos.tsx`, `.desktop.tsx` and `.ios.tsx` files replace the plain file (see [macOS-only code](docs/macos-only-code.md#platform-files))
 - **Mobile compatibility**: unmodified iOS and Android builds in the same app
 
 ## Limitations
 
 - Requires exact pinned NitroUI and `nitro-core` versions (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for upgrading to newer NitroUI releases).
-- No `.macos.ts(x)` file extension resolution; use `Platform.OS` and `Platform.select` imported from `nitro-ui-macos` (see [macOS-only code](docs/macos-only-code.md)).
 - Native modules lacking `.macOS(...)` or containing unconditional `UIKit`, `MessageUI`, or `CarPlay` imports are skipped unless overridden in `macos/config.json` (see [Native modules on macOS](docs/native-modules.md)).
 - Hardware or mobile-only spec members are intentional no-ops or return platform-appropriate values: `Screen.brightness` returns `NaN`, `ViewController.keyboardInset` returns `0` (and `addOnKeyboardInsetChangedListener` never emits), `NavigationSplit.preferredSplitBehavior` is stored without throwing, and Android-only members (`ScrollView.isNestedScrollingEnabled`, `NavigationScreen.onAndroidBackPress`, `NavigationScreen.androidBackTransition`) are no-ops. See [`PARITY.md`](PARITY.md).
 - `package --sign` and `--notarize` wrap Apple's `codesign`, `notarytool`, and `stapler` tools and require your own Apple Developer ID Application certificate and `notarytool` keychain profile.

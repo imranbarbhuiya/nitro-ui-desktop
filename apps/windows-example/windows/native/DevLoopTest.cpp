@@ -334,7 +334,8 @@ public:
           "errors: over an app sheet the error sheet takes and keeps the focus, Escape dismisses it only, and the focus goes back",
           "errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
           "dev loop: a toast says when the dev server stops",
-          "dev loop: the app reconnects to the restarted dev server and reloads from it",
+          "dev loop: the app reconnects to the restarted dev server and keeps running while its code is the same",
+          "dev loop: the app reloads from the restarted dev server when its code changed meanwhile",
           "dev loop: a test run saves no bundle and does not remember its server",
       };
     }
@@ -731,7 +732,7 @@ private:
         });
   }
 
-  /** Ctrl+R held down (a press and 4 repeats): one reload, one load, one download of each script. */
+  /** Ctrl+R held down (a press and 4 repeats): one reload, one load, one request each for the manifest and the two scripts. */
   void checkControlR(Done done) {
     const size_t reloads = AppHost::reloadCount();
     const uint64_t loads = dev::loadsStarted();
@@ -750,7 +751,7 @@ private:
                   const uint64_t loadsNow = dev::loadsStarted();
                   const uint64_t openedNow = dev::httpStats().opened;
                   record("dev loop: Ctrl+R held down reloads the app from the dev server once",
-                         reloaded && AppHost::reloadCount() == reloads + 1 && loadsNow == loads + 1 && openedNow == opened + 2 && fresh.ok,
+                         reloaded && AppHost::reloadCount() == reloads + 1 && loadsNow == loads + 1 && openedNow == opened + 3 && fresh.ok,
                          format("reloads %zu -> %zu, loads %llu -> %llu, requests %llu -> %llu, ", reloads, AppHost::reloadCount(),
                                 static_cast<unsigned long long>(loads), static_cast<unsigned long long>(loadsNow), static_cast<unsigned long long>(opened),
                                 static_cast<unsigned long long>(openedNow)) +
@@ -1134,25 +1135,45 @@ private:
           [this, done, reloads, acknowledged](Seen toast) {
             record("dev loop: a toast says when the dev server stops", acknowledged && toast.ok, toast.detail);
             request("start-server", [this, done, reloads](bool acknowledged) {
-              waitFor(
-                  [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
-                  [this, done, reloads, acknowledged](bool reloaded) {
-                    until(
-                        [](Uia& uia) -> Seen {
-                          auto loading = loadingHidden(uia);
-                          const bool toastGone = !uia.roots.empty() && uia.byId(L"DevToast") == nullptr;
-                          return {toastGone && loading.ok, std::string(toastGone ? "toast gone" : "toast still shown") + ", " + loading.detail};
-                        },
-                        [this, done, reloads, reloaded, acknowledged](Seen back) {
-                          record("dev loop: the app reconnects to the restarted dev server and reloads from it",
-                                 acknowledged && reloaded && back.ok && dev::currentSession().has_value() && dev::currentSession()->serverURL == _serverURL,
-                                 format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
-                          done();
-                        });
+              until(
+                  [](Uia& uia) { return reconnected(uia); },
+                  [this, done, reloads, acknowledged](Seen back) {
+                    record("dev loop: the app reconnects to the restarted dev server and keeps running while its code is the same",
+                           acknowledged && back.ok && AppHost::reloadCount() == reloads,
+                           format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
+                    checkEditWhileDisconnected(done);
                   },
                   60'000);
             });
           });
+    });
+  }
+
+  static Seen reconnected(Uia& uia) {
+    auto loading = loadingHidden(uia);
+    const bool toastGone = !uia.roots.empty() && uia.byId(L"DevToast") == nullptr;
+    return {toastGone && loading.ok, std::string(toastGone ? "toast gone" : "toast still shown") + ", " + loading.detail};
+  }
+
+  void checkEditWhileDisconnected(Done done) {
+    const size_t reloads = AppHost::reloadCount();
+    request("stop-server", [this, done, reloads](bool stopped) {
+      request("edit-probe v1", [this, done, reloads, stopped](bool edited) {
+        request("start-server", [this, done, reloads, stopped, edited](bool started) {
+          waitFor(
+              [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
+              [this, done, reloads, stopped, edited, started](bool reloaded) {
+                until([](Uia& uia) { return reconnected(uia); }, [this, done, reloads, stopped, edited, started, reloaded](Seen back) {
+                  record("dev loop: the app reloads from the restarted dev server when its code changed meanwhile",
+                         stopped && edited && started && reloaded && back.ok && dev::currentSession().has_value() &&
+                             dev::currentSession()->serverURL == _serverURL,
+                         format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
+                  done();
+                });
+              },
+              60'000);
+        });
+      });
     });
   }
 

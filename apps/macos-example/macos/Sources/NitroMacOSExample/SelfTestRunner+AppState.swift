@@ -44,6 +44,19 @@ extension SelfTestRunner {
     delegate.openURLsHandler = installed
     let urls = takeAppState()?.urls ?? []
     record("appState.sceneReceivesURL", passed: urls == [url.absoluteString], detail: "urls=\(urls)")
+
+    let link = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    link.webpageURL = URL(string: "https://example.com/universal?b=2")!
+    delegate.openURLsHandler = { _ in }
+    let continued = delegate.application(NSApp, continue: link) { _ in }
+    let ignored = delegate.application(NSApp, continue: NSUserActivity(activityType: "com.example.other")) { _ in }
+    delegate.openURLsHandler = installed
+    let links = takeAppState()?.urls ?? []
+    record(
+      "appState.sceneReceivesUniversalLink",
+      passed: continued && !ignored && links == ["https://example.com/universal?b=2"],
+      detail: "continued=\(continued) other=\(ignored) urls=\(links)"
+    )
   }
 
   private func runCanOpenURLCheck() async {

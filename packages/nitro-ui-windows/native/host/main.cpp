@@ -539,11 +539,14 @@ struct Host {
         flag = false;
       }
     } reloadingUntilReturn{reloading};
+    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
     renderer::HybridAnimator::finishAll(true);
     margelo::nitro::windows::runRuntimeTeardownHooks();
     if (window != nullptr) {
       devPlacement = window->placement();
-      window->notifyClosed();
       window->close();
     }
     window.reset();
@@ -640,6 +643,10 @@ struct Host {
           flag = false;
         }
       } reloadingUntilReturn{reloading};
+      // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+      if (window != nullptr) {
+        window->notifyClosed();
+      }
       // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
       renderer::HybridAnimator::finishAll(true);
       // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
@@ -647,7 +654,6 @@ struct Host {
       firstFrame.revoke();
       if (window != nullptr) {
         placement = window->placement();
-        window->notifyClosed();
         // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
         window->close();
         if (!window->native().closed) {
@@ -830,13 +836,14 @@ struct Host {
       margelo::nitro::dev::DevSession::shutdown();
     }
 #endif
+    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
     // Running, paused and delayed animations complete now, while the views and the runtime are still there.
     renderer::HybridAnimator::finishAll();
     margelo::nitro::windows::runRuntimeTeardownHooks();
     firstFrame.revoke();
-    if (window != nullptr) {
-      window->notifyClosed();
-    }
     margelo::nitro::core::setFrameSource(nullptr);
     window.reset();
     renderer::HybridApplication::reset();

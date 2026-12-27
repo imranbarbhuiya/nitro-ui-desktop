@@ -3156,8 +3156,10 @@ private:
       const double taps = probeNumber("gestures.cardTaps");
       const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
       const auto finish = [this, done] {
-        actInJs("gesturesTapWaits", {0});
-        checkTapTouch(done);
+        checkDoubleTapListedFirst([this, done] {
+          actInJs("gesturesTapWaits", {0});
+          checkDoubleTapAround([this, done] { checkTapTouch(done); });
+        });
       };
       auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
       auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
@@ -3177,6 +3179,46 @@ private:
             });
           });
         });
+      });
+    });
+  }
+
+  static PointerScript doubleTapAt(WinView& view) {
+    auto script = pointerScript(PT_TOUCH, {pointIn(view, 0.5, 0.5)}, {0, 0}, 2, 0);
+    auto second = pointerScript(PT_TOUCH, {pointIn(view, 0.5, 0.5)}, {0, 0}, 2, 0);
+    script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
+    return script;
+  }
+
+  void checkDoubleTapListedFirst(Done done) {
+    const auto error = actInJs("gesturesTapWaits", {2});
+    afterTapRun([this, done, error] {
+      const double taps = probeNumber("gestures.cardTaps");
+      const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
+      const std::string name = "gestures: a tap that requires the double tap to fail does not fire on a double tap listed before it";
+      gestureStep(name, doubleTapAt(*gestureCard()), done, [this, name, taps, doubleTaps, error](Done next) {
+        afterTapRun([this, name, taps, doubleTaps, error, next] {
+          record(name, error.empty() && probeNumber("gestures.cardTaps") == taps && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
+                 error + format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps,
+                                probeNumber("gestures.cardDoubleTaps")));
+          next();
+        });
+      });
+    });
+  }
+
+  void checkDoubleTapAround(Done done) {
+    // The puck has a one-tap recognizer, and the area around it a two-tap one.
+    const double taps = probeNumber("gestures.puckTaps");
+    const double around = probeNumber("gestures.areaDoubleTaps");
+    const std::string name = "gestures: a double tap on a view with a one-tap recognizer reaches the double tap of the view around it";
+    gestureStep(name, doubleTapAt(*gesturePuck()), done, [this, name, taps, around](Done next) {
+      waitUntil([around] { return probeNumber("gestures.areaDoubleTaps") == around + 1; }, [this, name, taps, around, next](bool met) {
+        record(name, met && probeNumber("gestures.puckTaps") == taps + 2,
+               format("puck taps %.0f -> %.0f, double taps around %.0f -> %.0f", taps, probeNumber("gestures.puckTaps"), around,
+                      probeNumber("gestures.areaDoubleTaps")) +
+                   waited(met));
+        next();
       });
     });
   }
@@ -4244,7 +4286,11 @@ private:
   void checkTabPresses(Done done) {
     clickTab(L"Counter", "Counter,", "tabs: a click on the tab that is already selected is a tabPress", [this, done] {
       clickTab(L"Motion", "Motion,", "tabs: a click on another tab is one tabPress", [this, done] {
-        clickTab(L"Counter", "Counter,", "tabs: a click back is one tabPress", [this, done] { checkTabColors(done); });
+        clickTab(L"Counter", "Counter,", "tabs: a click back is one tabPress", [this, done] {
+          pressTabKey(L"Motion", "Motion,", "tabs: Enter on a focused tab is one tabPress", [this, done] {
+            clickTab(L"Counter", "Counter,", "tabs: a click after the key press is one tabPress", [this, done] { checkTabColors(done); });
+          });
+        });
       });
     });
   }
@@ -4267,6 +4313,32 @@ private:
           const auto item = tabBarItem(title);
           const bool selected = item != nullptr && item.IsSelected();
           record(name, met && presses == expected && selected, "pressed \"" + presses + "\", " + (selected ? "selected" : "not selected") + waited(met));
+          next();
+        });
+      });
+    });
+  }
+
+  /** Focuses the tab, which may select it, then presses Enter: one report for the key, whether or not it selects. */
+  void pressTabKey(const wchar_t* title, const std::string& expected, const std::string& name, Done next) {
+    const auto item = tabBarItem(title);
+    if (item == nullptr || !item.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard)) {
+      record(name, false, item == nullptr ? "no such tab" : "the tab took no focus");
+      next();
+      return;
+    }
+    afterMs(150, [this, title, expected, name, next] {
+      const auto item = tabBarItem(title);
+      const bool selectedBefore = item != nullptr && item.IsSelected();
+      const std::string before = probeString("tabs.presses");
+      postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_RETURN);
+      waitUntil([before] { return probeString("tabs.presses") != before; }, [this, title, expected, name, next, before, selectedBefore](bool met) {
+        afterMs(150, [this, title, expected, name, next, before, selectedBefore, met] {
+          const auto presses = probeString("tabs.presses").substr(before.size());
+          const auto item = tabBarItem(title);
+          const bool selected = item != nullptr && item.IsSelected();
+          record(name, met && presses == expected && selected,
+                 "pressed \"" + presses + "\", " + (selectedBefore ? "selected by the focus" : "selected by the key") + (selected ? "" : ", not selected") + waited(met));
           next();
         });
       });

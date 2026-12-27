@@ -121,7 +121,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `DevBundles` | `static isOfflineBundle()` | `works` | Whether the saved bundle runs because the server did not answer |
 | `DevBundles` | `static hasAppBundle()` | `Mac equivalent` | Reports whether `app.js` evaluated in the current session |
 | `DevBundles` | `static showLauncher()` | `Mac equivalent` | Shows AppKit Dev Server launcher window with Bonjour discovery, cached bundles, Retry, and Cancel (or Quit when there is no app to return to) |
-| `DevBundles` | `static openAfterRestart()` | `Mac equivalent` | Stores pending server URL and triggers full runtime reload |
+| `DevBundles` | `static openAfterRestart()` | `Mac equivalent` | Stores the server that the next runtime reload loads from |
 | `DevBundles` | `static hideLauncher()` | `Mac equivalent` | Closes the AppKit Dev Server launcher window |
 | `DevErrors` | `static setOnReload()` | `Mac equivalent` | Registers reload callback invoked by `Cmd+R` and Error Overlay Reload button |
 | `DevErrors` | `static configure()` | `Mac equivalent` | Configures dev server base URL for source-map symbolication and open-in-editor |
@@ -231,7 +231,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ContainerView` | `constructor` | `works` | `NativeContainerView` supporting solid fills, gradients, shadows, corners, borders |
 | `ContainerView` | `setBackgroundGradient()` | `works` | `CAGradientLayer` with animated color, location, startPoint, endPoint, frame, and corner transitions |
 | `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for every shadow, with a `CAShapeLayer` mask clipping inset shadows and knocking outset shadows out of translucent fills; animates shadow color, radius, and path; accepts and ignores the Android-only `renderEffectOnAndroid` argument, as iOS does |
-| `Fonts` | `static registerFont()` | `works` | Registers bundled/file fonts via CoreText (`CTFontManagerRegisterFontsForURL`) |
+| `Fonts` | `static registerFont()` | `works` | Loads the font file with CoreText (`CTFontManagerCreateFontDescriptorFromData`) |
 | `Fonts` | `static hasFont()` | `works` | Whether `Text` can show the font now: the app packages it, or `registerFont` added it |
 | `Fonts` | `static expectFont()` | `works` | `Text` in this font shows the system font until `registerFont` adds it or `rejectFont` says why it cannot |
 | `Fonts` | `static rejectFont()` | `works` | `Text` that waits for this font, or uses it later, reports the reason as an error |
@@ -344,7 +344,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
-| `ScrollView` | `panGestureRecognizer` | `Mac equivalent` | The same object on every read, for gesture relations and `isEnabled`, which stops user scrolling. AppKit scrolls from scroll-wheel events, so it stays `Possible` and never competes with a mouse gesture; attaching it to a view throws |
+| `ScrollView` | `panGestureRecognizer` | `Mac equivalent` | The same object on every read, for gesture relations and `isEnabled`, which stops user scrolling with the wheel, the trackpad and the scroller. AppKit scrolls from scroll-wheel events, so it stays `Possible` and never competes with a mouse gesture; attaching it to a view throws |
 | `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously with the clip view's origin as `contentOffset` each time it moves, like `scrollViewDidScroll` on iOS, including trackpad overscroll and safe-area inset changes; a top inset reads as a negative offset at rest, as on iOS; `undefined` removes the callback |
 | `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView`; the scroll range runs from zero to the content's far edge, as on iOS, so content laid out with a margin keeps the space before it reachable and content pulled before zero by a negative margin is cut off |
 | `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles; multiline follows the system scroll bar setting |
@@ -407,9 +407,9 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `makeKeyAndOrderFront(nil)` |
 | `Window` | `showSplashScreen()` | `Mac equivalent` | Overlays a macOS `.storyboardc`, `.nib`, or bundled image resource over the window; throws if missing |
 | `Window` | `hideSplashScreen()` | `Mac equivalent` | Lays out committed views and removes the splash overlay |
-| `Window` | `addOnClosedListener()` | `works` | Calls back once when the window closes, before a reload replaces it too |
+| `Window` | `addOnClosedListener()` | `works` | Calls back once when the window is gone for good, such as when a reload replaces it. A main window the user closes stays, and the Dock icon opens it again |
 | `WindowScene` | `windows` | `works` | Returns the scene's open windows |
-| `WindowScene` | `initialURLs` | `works` | The URLs the app was opened with, before the scene existed |
-| `WindowScene` | `addOnOpenURLListener()` | `works` | Calls back for each URL the running app is asked to open |
+| `WindowScene` | `initialURLs` | `works` | The URLs and universal links the app was opened with, before the scene existed |
+| `WindowScene` | `addOnOpenURLListener()` | `works` | Calls back for each URL or universal link the running app is asked to open |
 | `WindowScene` | `activationState` | `Mac equivalent` | `foregroundActive` while the app is frontmost, `foregroundInactive` while another app is, `background` while the app is hidden or every window is minimized or closed, `unattached` once a reload replaced the scene |
 | `WindowScene` | `addOnActivationStateChangedListener()` | `works` | Calls back on each change; returning from `background` passes through `foregroundInactive`, as on iOS |

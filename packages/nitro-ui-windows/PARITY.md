@@ -11,7 +11,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 289 `works`, 46 `Windows equivalent`, 0 `missing`, 2 `partial`, 18 `no-op by design`.
+Totals: 288 `works`, 47 `Windows equivalent`, 0 `missing`, 2 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -119,12 +119,12 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `DevBundles` | `static getServerURL()` | `Windows equivalent` | The server this launch loads from: `-NitroUIDevServerURL <url>` or `NITRO_DEV_SERVER_URL`, else the last server an app ran from, else `http://127.0.0.1:8081`, or the one picked in the launcher. A server is remembered once the app it served ran: not one that answered with a build error or whose bundle failed to run, not when a saved bundle was picked (that leaves the remembered server as it was), and not in a test run (`-NitroUITestRun YES`). No network discovery (macOS browses Bonjour): the launcher takes an address. The address as the app stores and copies it, and `run` passes it: a lowercase scheme, no trailing slash, and an `@` in its path as `%40`. Messages, the status and the dev menu name it with what follows the host hidden when its path has a `%40` (`http://admin:1234/***`): the path may be a password, as in `http://admin:1234/secret@host:7000` |
+| `DevBundles` | `static getServerURL()` | `Windows equivalent` | The server this launch loads from: `-NitroUIDevServerURL <url>` or `NITRO_DEV_SERVER_URL`, else the last server an app ran from, else `http://127.0.0.1:8081`, or the one picked in the launcher. A server is remembered once the app it served ran: not one that answered with a build error or whose bundle failed to run, and not in a test run (`-NitroUITestRun YES`). No network discovery (macOS browses Bonjour): the launcher takes an address. The address as the app stores and copies it, and `run` passes it: a lowercase scheme, no trailing slash, and an `@` in its path as `%40`. Messages, the status and the dev menu name it with what follows the host hidden when its path has a `%40` (`http://admin:1234/***`): the path may be a password, as in `http://admin:1234/secret@host:7000` |
 | `DevBundles` | `static getBundleID()` | `works` | The version of the running app bundle, which the dev server compares with its own; `undefined` from a server that sends none |
 | `DevBundles` | `static isOfflineBundle()` | `works` | Whether the saved bundle runs because the server did not answer. A saved bundle runs only on the app build it last ran on |
 | `DevBundles` | `static hasAppBundle()` | `works` | Whether `app.js` ran in this session: false while the server reports a build error |
 | `DevBundles` | `static showLauncher()` | `Windows equivalent` | A WinUI window: an address box with Connect, the saved bundles with their server, date and size, and Close; closing it while no app is loaded quits |
-| `DevBundles` | `static openAfterRestart()` | `works` | The next reload loads from that server (or its saved bundle); throws for anything but an http or https URL |
+| `DevBundles` | `static openAfterRestart()` | `works` | The next reload loads from that server; throws for anything but an http or https URL |
 | `DevBundles` | `static hideLauncher()` | `works` | Closes the launcher window |
 | `DevErrors` | `static setOnReload()` | `works` | Called by Ctrl+R and the error sheet's Reload |
 | `DevErrors` | `static configure()` | `works` | The server `/symbolicate` and `/open-in-editor` go to; throws for anything but an http or https URL |
@@ -410,9 +410,9 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |
 | `Window` | `showSplashScreen()` | `no-op by design` | Accepted without showing a splash screen |
 | `Window` | `hideSplashScreen()` | `no-op by design` | Accepted |
-| `Window` | `addOnClosedListener()` | `works` | Calls back once when the window closes, or right before a reload closes it |
-| `WindowScene` | `windows` | `works` | The windows the scene created |
-| `WindowScene` | `initialURLs` | `works` | The links the app was started with, for the schemes it registers |
-| `WindowScene` | `addOnOpenURLListener()` | `works` | Calls back for each link the running app is asked to open |
-| `WindowScene` | `activationState` | `Windows equivalent` | The state of the scene's most active window: `foregroundActive` for the foreground window (or a dialog or menu of the app over it), `foregroundInactive` for another shown one, `background` while all are minimized, hidden or closed, `unattached` once a reload replaced the scene |
+| `Window` | `addOnClosedListener()` | `works` | Calls back once when the window closes. For the app's first window, also when the app exits, and before a reload closes it |
+| `WindowScene` | `windows` | `works` | The window that `registerRoot` returned. Another `Window` made with the scene isn't listed |
+| `WindowScene` | `initialURLs` | `works` | The URLs the app was started with, other than `file:` ones |
+| `WindowScene` | `addOnOpenURLListener()` | `Windows equivalent` | Calls back for each link the running app is asked to open. Windows starts a second process for a link, so links arrive only once `requestSingleInstanceLock()` from `nitro-ui-desktop` returned `true` |
+| `WindowScene` | `activationState` | `Windows equivalent` | The state of the window that `registerRoot` returned: `foregroundActive` for the foreground window (or a dialog or menu of the app over it), `foregroundInactive` for another shown one, `background` while it is minimized, hidden or closed, `unattached` once a reload replaced the scene |
 | `WindowScene` | `addOnActivationStateChangedListener()` | `works` | Calls back on each change; returning from `background` passes through `foregroundInactive`, as on iOS |

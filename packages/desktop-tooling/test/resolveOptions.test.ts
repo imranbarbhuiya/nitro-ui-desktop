@@ -36,6 +36,11 @@ describe('desktopResolveOptions', () => {
     expect(await pick('macos', 'ios', ['Panel.tsx', 'Panel.android.tsx', 'Panel.windows.tsx'])).toBe('Panel.tsx')
   })
 
+  test('looks at the suffix before the extension', async () => {
+    expect(await pick('macos', 'ios', ['Panel.tsx', 'Panel.ios.tsx', 'Panel.macos.ts'])).toBe('Panel.macos.ts')
+    expect(await pick('windows', 'ios', ['Panel.tsx', 'Panel.desktop.js'])).toBe('Panel.desktop.js')
+  })
+
   test('leaves the desktop files out of Android bundles', async () => {
     expect(await pick('macos', 'android', all)).toBe('Panel.android.tsx')
     expect(await pick('macos', 'android', ['Panel.tsx', 'Panel.desktop.tsx', 'Panel.macos.tsx'])).toBe('Panel.tsx')

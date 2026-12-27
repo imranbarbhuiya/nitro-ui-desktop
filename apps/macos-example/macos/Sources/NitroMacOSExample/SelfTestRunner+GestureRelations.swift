@@ -1,6 +1,15 @@
 import AppKit
 import Foundation
 
+/// An overlay scroller that takes the mouse whether or not it shows.
+private final class ShownScroller: NSScroller {
+  override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    frame.contains(point) ? self : nil
+  }
+}
+
 /// Which of two gestures recognize one click or drag. Fixtures live in `src/checks/gestureRelationsFixture.tsx`.
 extension SelfTestRunner {
   func runGestureRelationChecks(window: NSWindow, contentView: NSView) async {
@@ -13,6 +22,8 @@ extension SelfTestRunner {
     window.displayIfNeeded()
 
     await runSameViewTapChecks(window: window, contentView: contentView)
+    await runDoubleClickAroundCheck(window: window, contentView: contentView)
+    await runTapThenPressCheck(window: window, contentView: contentView)
     await runNestedGestureChecks(window: window, contentView: contentView)
     await runScrollPanChecks(window: window, contentView: contentView)
 
@@ -109,6 +120,36 @@ extension SelfTestRunner {
     }
   }
 
+  /// A click on a view leaves the double click of the view around it possible, as in UIKit.
+  private func runDoubleClickAroundCheck(window: NSWindow, contentView: NSView) async {
+    let name = "gestureRelations.doubleClickOnTheViewAround"
+    guard let point = target("GR Around", in: contentView) else {
+      record(name, passed: false, detail: "Missing fixture")
+      return
+    }
+    await click(at: point, count: 2, in: window)
+    await sleepMs(150)
+    let result = snapshot()
+    record(
+      name,
+      passed: result["innerSingle"] == 2 && result["outerDouble"] == 1,
+      detail: "innerSingle=\(result["innerSingle"]) outerDouble=\(result["outerDouble"])"
+    )
+  }
+
+  /// A long press that needs a click first fails when only the click comes, and lets the tap that waits for it fire.
+  private func runTapThenPressCheck(window: NSWindow, contentView: NSView) async {
+    let name = "gestureRelations.tapWaitsForTapThenPress"
+    guard let point = target("GR Press", in: contentView) else {
+      record(name, passed: false, detail: "Missing fixture")
+      return
+    }
+    await click(at: point, in: window)
+    let rightAfterClick = snapshot()["pressWaitingTap"]
+    let fired = await waitUntil { snapshot()["pressWaitingTap"] == 1 }
+    record(name, passed: rightAfterClick == 0 && fired, detail: "rightAfterClick=\(rightAfterClick) later=\(snapshot()["pressWaitingTap"])")
+  }
+
   private func runNestedGestureChecks(window: NSWindow, contentView: NSView) async {
     for (label, inner, outer, together) in [
       ("GR Exclusive", "inner", "outer", false),
@@ -139,7 +180,7 @@ extension SelfTestRunner {
     record("gestureRelations.location", passed: location == expected, detail: "location=\(location) expected=\(expected)")
   }
 
-  /// `scrollView.panGestureRecognizer.isEnabled = false` stops scroll-wheel events from scrolling.
+  /// `scrollView.panGestureRecognizer.isEnabled = false` stops scroll-wheel events and the scroller from scrolling.
   private func runScrollPanChecks(window: NSWindow, contentView: NSView) async {
     let name = "gestureRelations.disabledScrollPanStopsScrolling"
     guard let scrollView = findTextView(in: contentView, prefix: "GR Scroll")?.enclosingScrollView,
@@ -152,13 +193,32 @@ extension SelfTestRunner {
     scrollView.scrollWheel(with: event)
     await sleepMs(150)
     let whileDisabled = scrollView.contentView.bounds.minY
+    // AppKit's overlay scroller takes the mouse only while it shows.
+    let scroller = scrollView.verticalScroller
+    scrollView.verticalScroller = ShownScroller()
+    scrollView.tile()
+    let scrollerPoint = scrollView.verticalScroller.flatMap { scroller in
+      scrollView.superview?.convert(NSPoint(x: scroller.bounds.midX, y: scroller.bounds.midY), from: scroller)
+    }
+    let hitWhileDisabled = scrollerPoint.flatMap { scrollView.hitTest($0) }
     _ = evalJS("globalThis.__nitroGestureRelations.setScrolling(true); 'ok'")
+    let hitWhileEnabled = scrollerPoint.flatMap { scrollView.hitTest($0) }
+    scrollView.verticalScroller = scroller
+    scrollView.tile()
+    record(
+      "gestureRelations.disabledScrollPanStopsTheScroller",
+      passed: !(hitWhileDisabled is NSScroller) && hitWhileEnabled is NSScroller,
+      detail: "hitWhileDisabled=\(hitWhileDisabled.map { "\(type(of: $0))" } ?? "nil") "
+        + "enabled=\(hitWhileEnabled.map { "\(type(of: $0))" } ?? "nil")"
+    )
     scrollView.scrollWheel(with: event)
     let scrolled = await waitUntil { scrollView.contentView.bounds.minY > 0 }
-    record(
-      name,
-      passed: whileDisabled == 0 && scrolled,
-      detail: "whileDisabled=\(whileDisabled) enabled=\(scrollView.contentView.bounds.minY)"
-    )
+    let sleepState = DisplaySleepState.current()
+    let detail = "whileDisabled=\(whileDisabled) enabled=\(scrollView.contentView.bounds.minY)"
+    if whileDisabled == 0, !scrolled, sleepState.isDisplayAsleepOrLocked {
+      recordSkipped(name, detail: "\(sleepState.description); \(detail)")
+    } else {
+      record(name, passed: whileDisabled == 0 && scrolled, detail: detail)
+    }
   }
 }

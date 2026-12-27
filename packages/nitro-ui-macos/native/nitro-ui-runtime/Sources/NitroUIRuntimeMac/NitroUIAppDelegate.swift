@@ -141,6 +141,19 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     }
   }
 
+  /// Receives universal links, which AppKit delivers as a browsing activity, both at launch and while the app runs.
+  open func application(
+    _ application: NSApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void
+  ) -> Bool {
+    guard userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL else {
+      return false
+    }
+    self.application(application, open: [url])
+    return true
+  }
+
   private func deliverPendingOpenURLs() {
     guard let openURLsHandler, !pendingOpenURLs.isEmpty else { return }
     let urls = pendingOpenURLs

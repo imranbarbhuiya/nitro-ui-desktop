@@ -85,6 +85,8 @@ private:
   static bool requiresFailure(const std::shared_ptr<WinGestureRecognizer>& recognizer, const std::shared_ptr<WinGestureRecognizer>& other);
   /** Whether both may recognize in one press, as either of them says. */
   static bool mayRecognizeTogether(const std::shared_ptr<WinGestureRecognizer>& a, const std::shared_ptr<WinGestureRecognizer>& b);
+  /** Whether `winner` recognizing in a press ends `other`'s attempt in it. */
+  static bool prevents(const std::shared_ptr<WinGestureRecognizer>& winner, const std::shared_ptr<WinGestureRecognizer>& other);
   /** Average of the contacts, in window points. */
   winrt::Windows::Foundation::Point centroid() const;
   void startSequence(WinView& view, const winrt::Microsoft::UI::Input::PointerPoint& point, bool mouse);

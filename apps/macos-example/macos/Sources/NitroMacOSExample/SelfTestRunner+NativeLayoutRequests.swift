@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+@_spi(Testing) import NitroUIRenderer
 
 /// Inputs that take their height from their text, on the Inputs tab. No React update follows an edit to them, so
 /// the input has to ask for the layout pass itself, and the pass has to run before the next frame is drawn.
@@ -81,6 +82,34 @@ extension SelfTestRunner {
       passed: shrank,
       detail: "height=\(frameInWindow(input.host).height), expected \(heightBefore)"
     )
+
+    await runAnimationFromLayoutCheck(window: window, input: input, heightBefore: heightBefore)
+  }
+
+  /// A layout effect of `useViewSize` starts an animation while the layout pass that resized the view still runs.
+  private func runAnimationFromLayoutCheck(window: NSWindow, input: SelfSizingInput, heightBefore: CGFloat) async {
+    _ = await waitUntil { NitroAnimationDiagnostics.activeAnimationCount == 0 }
+    let animationsBefore = NitroAnimationDiagnostics.activeAnimationCount
+    _ = evalJS("globalThis.__nitroSelfSizingInput.setFadesOnResize(true); 'ok'")
+    input.editor.insertText(Self.fourLines, replacementRange: NSRange(location: NSNotFound, length: 0))
+    layOutLikeADisplayPass(window)
+    let animationsAfterPass = NitroAnimationDiagnostics.activeAnimationCount
+    let height = Double(frameInWindow(input.host).height)
+    let measured = evalJS("String(globalThis.__nitroSelfSizingInput.measuredHeight())").flatMap(Double.init)
+    record(
+      "viewSize.reportsTheSizeOfANativeLayoutPass",
+      passed: height > Double(heightBefore) + 30 && measured.map { abs($0 - height) < 0.5 } == true,
+      detail: "measured=\(measured.map { "\($0)" } ?? "nil") height=\(height)"
+    )
+    record(
+      "viewSize.animationStartedByALayoutPassRuns",
+      passed: animationsBefore == 0 && animationsAfterPass > 0,
+      detail: "running animations \(animationsBefore)->\(animationsAfterPass)"
+    )
+    _ = evalJS("globalThis.__nitroSelfSizingInput.setFadesOnResize(false); globalThis.__nitroSelfSizingInput.setText(''); 'ok'")
+    _ = await waitUntil {
+      abs(self.frameInWindow(input.host).height - heightBefore) < 0.5 && NitroAnimationDiagnostics.activeAnimationCount == 0
+    }
   }
 
   /// A row of a list is as tall as the input in it, and the row below follows in the same display pass.
