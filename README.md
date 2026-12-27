@@ -1,6 +1,6 @@
 # NitroUI Desktop
 
-Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with native AppKit views. Your iOS and Android builds stay unchanged.
+Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3 (beta). Your iOS and Android builds stay unchanged.
 
 [![NitroUI Desktop Lab, the demo app](docs/desktop-lab.jpg)](https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/download/v0.0.2/desktop-lab.mp4)
 
@@ -11,12 +11,14 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with native App
 | Package | What it is |
 | --- | --- |
 | [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools, bundler plugin, and CLI |
-| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Desktop APIs: windows, menus, tray, dialogs, clipboard, notifications, shell, shortcuts, drag and drop, and native AppKit controls (macOS) |
-| [`nitro-ui-windows`](packages/nitro-ui-windows) | Beta: the Windows renderer, dev tools, bundler plugin, and CLI (WinUI 3). The desktop APIs are macOS-only for now |
+| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell and shortcuts on both platforms. macOS also supports drag and drop and native AppKit controls |
+| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI (beta). See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
 
 ## Start
 
-You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+, which runs NitroUI's CLI and dev server. Your app's dependencies can still be installed with npm or pnpm.
+For Windows, follow the [Windows setup guide](packages/nitro-ui-windows/README.md#requirements).
+
+The macOS target requires Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+, which runs NitroUI's CLI and dev server. Your app's dependencies can still be installed with npm or pnpm.
 
 ```sh
 bunx nitro-ui-macos create MyApp

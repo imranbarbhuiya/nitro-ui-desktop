@@ -61,7 +61,7 @@ export class DesktopWindow {
     })
   }
 
-  /** @internal Exposed for sheet-attached dialogs within nitro-ui-desktop. */
+  /** @internal Exposed for dialogs with a parent window within nitro-ui-desktop. */
   getNativeWindow(): NativeDesktopWindow {
     return this.nativeWindow
   }

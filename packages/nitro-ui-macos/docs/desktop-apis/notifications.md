@@ -1,21 +1,19 @@
 # Notifications
 
-Ask for permission, show local notifications with action buttons, and respond when people click them.
-
-`DesktopNotifications` uses `UNUserNotificationCenter`. Notifications show as a banner and stay in Notification Center, even while your app is in front, and they play no sound.
+Check permission, show silent local notifications with action buttons and handle clicks on macOS and Windows.
 
 ## Requirements
 
-- The app must run from its built `.app` bundle with a bundle identifier. Every app the CLI builds qualifies. A bare executable outside an `.app`, such as a test binary, can't use notifications.
-- The person must allow notifications. macOS asks the first time you call `requestPermission()`. Ad hoc signed Debug builds need that permission too.
+- **Windows** uses the Windows App SDK's `AppNotificationManager`. [Run the app without administrator privileges](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/notifications/app-notifications/app-notifications-quickstart). Both permission methods read the current Windows setting without prompting.
+- **macOS** uses `UNUserNotificationCenter`. Launch the built `.app` with a bundle identifier. macOS asks for permission the first time you call `requestPermission()`, including in ad hoc signed Debug builds. The app requests banners even while in front.
 
 ## Show a notification
 
 ```ts
-import { DesktopNotifications, isMacOS } from 'nitro-ui-desktop'
+import { DesktopNotifications, isDesktopSupported } from 'nitro-ui-desktop'
 
 export async function notifyExportFinished(fileName: string): Promise<void> {
-  if (!isMacOS()) return
+  if (!isDesktopSupported()) return
 
   let permission = await DesktopNotifications.getPermissionStatus()
   if (permission === 'notDetermined') {
@@ -27,22 +25,12 @@ export async function notifyExportFinished(fileName: string): Promise<void> {
     title: 'Export finished',
     subtitle: fileName,
     body: 'Saved to your Downloads folder.',
-    actions: [{ id: 'reveal', title: 'Show in Finder' }],
+    actions: [{ id: 'reveal', title: 'Show in folder' }],
   })
 }
 ```
 
-`show` resolves with the notification's ID once macOS accepts it. It rejects when permission hasn't been granted:
-
-```text
-Notification delivery blocked: authorizationStatus=<n>. Grant notification permission first (ad-hoc signed .app bundles require explicit user authorization).
-```
-
-and when the app isn't running from a bundle:
-
-```text
-Local notifications require running from a macOS .app bundle with a valid CFBundleIdentifier.
-```
+`show()` returns the notification ID once the system accepts the request. It rejects if notifications are disabled or unavailable. Windows also rejects requests with more than five actions. System settings can suppress the banner even when the request succeeds.
 
 ## Handle clicks
 
@@ -50,12 +38,12 @@ Register one listener at startup. It runs when someone clicks a notification or 
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopNotifications, DesktopShell, isMacOS } from 'nitro-ui-desktop'
+import { DesktopNotifications, DesktopShell, isDesktopSupported } from 'nitro-ui-desktop'
 
 export function useNotificationClicks(exportPath: () => string | undefined) {
   useEffect(() => {
-    if (!isMacOS()) return
-    const sub = DesktopNotifications.onClick(({ id, actionId }) => {
+    if (!isDesktopSupported()) return
+    const sub = DesktopNotifications.onClick(({ actionId }) => {
       const path = exportPath()
       if (actionId === 'reveal' && path !== undefined) {
         DesktopShell.revealInFileManager(path)
@@ -66,23 +54,25 @@ export function useNotificationClicks(exportPath: () => string | undefined) {
 }
 ```
 
-Clicking an action button brings the app to the front.
-
-A click that arrives while no `onClick` listener is registered is queued and delivered to the next listener. To receive the click that launched the app, register `onClick` while the bundle first runs, at module scope, so the notification delegate is installed before the app finishes launching:
+Clicking an action asks the system to bring the app to the front. Clicks wait for a listener. Windows keeps the latest 64 pending clicks. To handle a click that launches the app, register `onClick` at module scope during startup. This also installs the macOS notification delegate before launch finishes.
 
 ```ts
-import { DesktopNotifications, isMacOS } from 'nitro-ui-desktop'
+import { DesktopNotifications, isDesktopSupported } from 'nitro-ui-desktop'
 
-if (isMacOS()) {
+if (isDesktopSupported()) {
   DesktopNotifications.onClick(({ id, actionId }) => {
     openNoteFromNotification(id, actionId)
   })
 }
 ```
 
+### Windows activation
+
+An unpackaged app registers with Windows through the SDK when it first uses notifications. With `nitro-ui-desktop` installed, `nitro-ui-windows package --format msix` adds the toast activator and its matching COM server to the package manifest. Keep both entries if you customize the manifest so Windows can launch the app when someone clicks a notification.
+
 ## Replace or remove a notification
 
-Pass your own `id` to replace an earlier notification with the same ID, such as a progress update. `cancel(id)` removes a notification, whether it's still pending or already showing.
+Reuse an `id` to replace an earlier notification, such as a progress update. `cancel(id)` requests removal. Windows processes removals and later `show()` calls in order, so canceling an ID won't remove a subsequent notification with the same ID.
 
 ```ts
 await DesktopNotifications.show({ id: 'sync', title: 'Syncing', body: '12 of 40 notes' })
@@ -96,13 +86,11 @@ DesktopNotifications.cancel('sync')
 | --- | --- |
 | `'notDetermined'` | macOS hasn't asked yet. Call `requestPermission()`. |
 | `'authorized'` | Notifications are allowed. |
-| `'provisional'` | Notifications are delivered quietly to Notification Center. You can show them. |
-| `'denied'` | The person turned notifications off. Only they can turn them back on, in System Settings > Notifications. |
-| `'unavailable'` | The app isn't running from an `.app` bundle with a bundle identifier. |
+| `'provisional'` | macOS delivers notifications quietly to Notification Center. |
+| `'denied'` | Notifications are off in system settings or blocked by Windows policy. |
+| `'unavailable'` | The macOS bundle lacks an identifier, or Windows can't register the app or read its notification settings. |
 
-`requestPermission()` asks for alerts, sounds, and badges, and resolves with the new state. When the person has already answered, it resolves with their answer without asking again.
-
-Granting notification permission also covers badges. If your app uses notifications, macOS may not show a [Dock badge](app.md#dock-and-activation-policy) until permission is granted.
+On Windows, check **Settings > System > Notifications** if permission is denied. On macOS, `requestPermission()` asks for alerts, sounds and badges. After the first answer, change permission in **System Settings > Notifications**. macOS may hide the [Dock badge](app.md#dock-and-activation-policy) until permission is granted.
 
 ## On iOS and Android
 
@@ -136,7 +124,7 @@ type NotificationOptions = {
 | `title` | `string` | Required | Bold first line. |
 | `subtitle` | `string` | None | Second line. |
 | `body` | `string` | None | Main text. |
-| `actions` | `NotificationAction[]` | None | Buttons shown on the notification. |
+| `actions` | `NotificationAction[]` | None | Buttons shown on the notification. Windows accepts up to five. |
 
 ```ts
 type NotificationAction = {
@@ -150,7 +138,7 @@ type NotificationAction = {
 | --- | --- | --- | --- |
 | `id` | `string` | Required | Reported as `actionId` when the button is clicked. |
 | `title` | `string` | Required | Button title. |
-| `destructive` | `boolean` | `false` | Draw the button as destructive. |
+| `destructive` | `boolean` | `false` | Use destructive styling where the system supports it. |
 
 ```ts
 type NotificationClickEvent = {

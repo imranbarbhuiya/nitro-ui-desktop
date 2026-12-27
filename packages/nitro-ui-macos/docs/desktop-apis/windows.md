@@ -216,7 +216,7 @@ async function confirmAndClose(target: DesktopWindow) {
 }
 ```
 
-The dialog in this example requires macOS. On Windows, show an in-app confirmation instead.
+Passing `parentWindow` shows the [dialog](dialogs.md#attach-to-a-window) as a sheet on macOS or a modal window on Windows.
 
 The handler runs synchronously and returns `true` to close or `false` to keep the window open. A handler that throws lets the window close. Pass `undefined` to remove it.
 

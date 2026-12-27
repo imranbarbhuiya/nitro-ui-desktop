@@ -2,9 +2,9 @@
 
 `nitro-ui-desktop` adds native windows, menus, tray icons and system integrations to NitroUI apps.
 
-macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md) and [tray icons](tray.md). The Dock badge and bounce methods use the taskbar on Windows.
+macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md), [tray icons](tray.md), [dialogs](dialogs.md) and [local notifications](notifications.md). The Dock badge and bounce methods use the taskbar on Windows.
 
-Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, dialogs, notifications, view interactions and AppKit controls. Calling those APIs on Windows throws.
+Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, view interactions and AppKit controls. Calling those APIs on Windows throws.
 
 On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 
@@ -96,9 +96,9 @@ Each page lists which calls need `isMacOS()`. See [Guard `nitro-ui-desktop`](../
 | [Windows](windows.md) | `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`, `addWindowDragRegion` | Open more windows, each with its own React tree. |
 | [Menus](menus.md) | `DesktopMenu` | Set the menu bar, show context menus and customize the macOS Dock menu. |
 | [Tray and menu bar icons](tray.md) | `DesktopTray` | Put an icon with its own menu in the Windows notification area or the macOS menu bar. |
-| [Dialogs](dialogs.md) | `DesktopDialog` | Show open, save, and alert panels, as sheets or on their own. |
+| [Dialogs](dialogs.md) | `DesktopDialog` | Choose files or folders, pick a save location and show message boxes. |
 | [Clipboard](clipboard.md) | `DesktopClipboard`, `getDesktopClipboard` | Read and write text, HTML, images, and files. |
-| [Notifications](notifications.md) | `DesktopNotifications` | Ask for permission, show local notifications, and handle clicks. |
+| [Notifications](notifications.md) | `DesktopNotifications` | Check permission, show local notifications and handle clicks. |
 | [Shell](shell.md) | `DesktopShell` | Open URLs and files, select items in Finder or File Explorer, and move files to the Trash or Recycle Bin. |
 | [App and system](app.md) | `DesktopApp` | Dock or taskbar badge, activation policy, launch at login, single instance, opened files, system paths, displays and power events. |
 | [Global shortcuts](shortcuts.md) | `DesktopShortcuts` | React to a key combination while another app is in front. |

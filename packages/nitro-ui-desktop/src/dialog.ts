@@ -11,11 +11,11 @@ import type {
 import { NativeDesktopDialog } from './specs/NativeDesktopDialog.nitro'
 import type { DesktopWindow } from './window'
 
-/** Where a dialog attaches as a sheet. Without either, it opens on its own. */
+/** A parent makes the dialog a sheet on macOS or an owned modal dialog on Windows. */
 export interface DialogParent {
-  /** Attaches the dialog as a sheet to this window. */
+  /** Use this window as the parent. Takes precedence over parentView. */
   parentWindow?: DesktopWindow
-  /** Attaches the dialog as a sheet to the window showing this view, such as the main window. */
+  /** Use the window showing this view, such as the main window, as the parent. */
   parentView?: ViewSpec
 }
 

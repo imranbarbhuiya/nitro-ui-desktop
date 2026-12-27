@@ -287,7 +287,9 @@ Local notifications require running from a macOS .app bundle with a valid CFBund
 Notification delivery blocked: authorizationStatus=<n>. Grant notification permission first (ad-hoc signed .app bundles require explicit user authorization).
 ```
 
-`DesktopNotifications` needs the built `.app` with a bundle identifier and the user's permission. Launch the app with `run`, not the bare executable, and call `requestPermission()` before `show()`. If the user denied permission, they can allow it again in System Settings > Notifications. See [Notifications](desktop-apis/notifications.md).
+On macOS, launch the built `.app` with `run` and check its bundle identifier. Call `requestPermission()` before `show()`. If permission was denied, the user can allow notifications in System Settings > Notifications.
+
+On Windows, launch the app without administrator privileges. `requestPermission()` reads the current setting without prompting. Check Settings > System > Notifications and any policy that disables notifications. If a click fails to launch an installed MSIX, check the [notification activation entries](desktop-apis/notifications.md#windows-activation).
 
 ### Global shortcut fails to register
 

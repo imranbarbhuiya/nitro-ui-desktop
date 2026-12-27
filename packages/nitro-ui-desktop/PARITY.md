@@ -1,6 +1,6 @@
 # Desktop API parity
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus and tray icons, with the exceptions below. Use `isMacOS()` for macOS-only calls, dialogs, notifications, view interactions and AppKit controls.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus, tray icons, dialogs and local notifications, with the exceptions below. Use `isMacOS()` for macOS-only calls, view interactions and AppKit controls.
 
 The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. `Windows equivalent` uses the corresponding Windows feature, and `partial` has the limits described below. An `unsupported` member or a generated `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
 
@@ -89,13 +89,15 @@ Windows [tray icons](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/mai
 
 ## Dialogs and notifications
 
-`DesktopDialog` can present a sheet on the window containing a supplied view. On macOS `DesktopNotifications.show()` requires an app bundle with an identifier and permission to send notifications. Use `onClick()` to handle responses.
+[Dialogs](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/dialogs.md) use sheets on macOS and owned modal windows on Windows when given a parent. Windows opens one dialog at a time. Choose either files or folders in each open dialog.
+
+[Local notifications](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/notifications.md) require a bundle identifier and permission on macOS. Windows reads the system setting without prompting, supports up to five actions and requires a non-elevated app.
 
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopDialog` | `static showOpenDialog()`, `static showSaveDialog()`, `static showMessageBox()` | works | stub |
-| `NativeDesktopNotifications` | `static getPermissionStatus()`, `static requestPermission()` | works | stub |
-| `NativeDesktopNotifications` | `static show()`, `static cancel()`, `static addOnClickListener()` | works | stub |
+| `NativeDesktopDialog` | `static showOpenDialog()`, `static showSaveDialog()`, `static showMessageBox()` | works | Windows equivalent |
+| `NativeDesktopNotifications` | `static getPermissionStatus()`, `static requestPermission()` | works | Windows equivalent |
+| `NativeDesktopNotifications` | `static show()`, `static cancel()`, `static addOnClickListener()` | works | Windows equivalent |
 
 ## View interactions
 
