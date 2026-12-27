@@ -46,12 +46,15 @@ struct NitroPanel : NitroPanelT<NitroPanel> {
   bool arrangesChild(size_t index) const {
     return arranges == Children::All || (arranges == Children::FirstOnly) == (index == 0);
   }
-  /** UIElement.ProtectedCursor is protected: only the element itself may set it. */
+  /** An explicit cursor takes precedence over the hand from a tap recognizer. */
   void setHandCursor(bool hand);
+  void setInteractionCursor(const winrt::Microsoft::UI::Input::InputCursor& cursor);
   /** Tells UIA clients that the view gained or lost its tap recognizers or its interaction. UI thread. */
   void tappabilityChanged(bool tappable);
 
 private:
+  bool _handCursor = false;
+  bool _hasInteractionCursor = false;
   bool _tappable = false;
 };
 

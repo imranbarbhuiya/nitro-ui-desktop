@@ -101,9 +101,9 @@ public:
   bool isTappable() const;
   /** Whether any recognizer is attached: the view then takes pointer input (Gestures.cpp). */
   bool hasGestures() const;
-  /** Keep the entire surface hit-testable until the last window drag registration is removed. */
-  void addDragRegion();
-  void removeDragRegion();
+  /** Keep unpainted space hit-testable while a drag region or a view attachment needs pointer input. */
+  void retainHitTestSurface();
+  void releaseHitTestSurface();
   /** Fires every enabled tap recognizer, as a pointer release inside the view or a UIA Invoke does. */
   void fireTap();
   /** Text of this view and its descendants, the UIA name of tappable views. */
@@ -215,7 +215,7 @@ private:
   std::vector<std::shared_ptr<HybridTapGestureRecognizer>> _taps;
   std::vector<std::shared_ptr<HybridLongPressGestureRecognizer>> _longPresses;
   std::vector<std::shared_ptr<HybridPanGestureRecognizer>> _pans;
-  size_t _dragRegionCount = 0;
+  size_t _hitTestSurfaceCount = 0;
   Frame _frame{0, 0, 0, 0};
   std::optional<double> _backgroundColor;
   std::optional<double> _borderWidth;

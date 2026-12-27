@@ -360,19 +360,19 @@ void WinView::themeChanged() {
   }
 }
 
-void WinView::addDragRegion() {
-  if (++_dragRegionCount == 1) {
+void WinView::retainHitTestSurface() {
+  if (++_hitTestSurfaceCount == 1) {
     try {
       updateBackground();
     } catch (...) {
-      --_dragRegionCount;
+      --_hitTestSurfaceCount;
       throw;
     }
   }
 }
 
-void WinView::removeDragRegion() {
-  if (_dragRegionCount > 0 && --_dragRegionCount == 0) {
+void WinView::releaseHitTestSurface() {
+  if (_hitTestSurfaceCount > 0 && --_hitTestSurfaceCount == 0) {
     updateBackground();
   }
 }
@@ -392,7 +392,7 @@ void WinView::updateBackground(bool replaceGradient) {
     _native->surface.Background(toBrush(*_backgroundColor));
   } else if (_usesSystemBackground) {
     _native->surface.Background(toBrush(systemBackgroundColor(WinContext::isDark())));
-  } else if (_dragRegionCount > 0 || hasGestures()) {
+  } else if (_hitTestSurfaceCount > 0 || hasGestures()) {
     _native->surface.Background(media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
   } else {
     _native->surface.Background(nullptr);

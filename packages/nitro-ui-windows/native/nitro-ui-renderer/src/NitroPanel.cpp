@@ -211,9 +211,17 @@ void NitroPanel::tappabilityChanged(bool tappable) {
 }
 
 void NitroPanel::setHandCursor(bool hand) {
+  _handCursor = hand;
+  if (_hasInteractionCursor) return;
   using winrt::Microsoft::UI::Input::InputSystemCursor;
   using winrt::Microsoft::UI::Input::InputSystemCursorShape;
   ProtectedCursor(hand ? InputSystemCursor::Create(InputSystemCursorShape::Hand) : nullptr);
+}
+
+void NitroPanel::setInteractionCursor(const winrt::Microsoft::UI::Input::InputCursor& cursor) {
+  _hasInteractionCursor = cursor != nullptr;
+  if (cursor) ProtectedCursor(cursor);
+  else setHandCursor(_handCursor);
 }
 
 } // namespace winrt::NitroWin::implementation
