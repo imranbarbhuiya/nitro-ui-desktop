@@ -233,7 +233,7 @@ Either way, `onClose` listeners run, then the window's React tree unmounts and i
 
 On Windows, closing the main window while another window is visible hides the main window and keeps the runtime alive. Closing the last visible window asks the app to quit unless the policy is `'keepRunning'`. Minimized windows count as visible. Hidden windows still count toward `getOpenWindowCount()` but don't prevent a quit request. If the quit handler vetoes the request, the main window returns.
 
-With `'keepRunning'`, give people a way to call `DesktopApp.show()` or `DesktopApp.quit()`, such as a global shortcut.
+Calling `hide()` alone never triggers a quit request. If your app hides all its windows or uses `'keepRunning'`, give people a way to call `DesktopApp.show()` or `DesktopApp.quit()`, such as a global shortcut.
 
 A runtime reload restores the platform default, so set the policy at startup.
 
