@@ -5,6 +5,9 @@
 export const probeState = {
   desktop: { id: '', triggers: 0, shell: '', second: '', files: '', urls: '', notifications: '' },
   desktopDialog: { result: '', error: '', started: 0 },
+  desktopInteraction: {
+    phase: '', focused: false, keys: '', hover: '', moves: 0, taps: 0, buttons: '', x: 0, y: 0, windowX: 0, windowY: 0,
+  },
   desktopMenu: { clicks: 0, quits: 0, refreshes: 0, selects: 0, last: '' },
   desktopPopup: { buttons: '', commands: 0 },
   desktopWindow: {

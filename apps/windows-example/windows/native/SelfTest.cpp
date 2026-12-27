@@ -32,6 +32,7 @@
 #include <NitroDesktop/HybridDesktopMenu.hpp>
 #include <NitroDesktop/HybridDesktopNotifications.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
+#include <NitroDesktop/HybridDesktopViewAttachment.hpp>
 #include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -1181,6 +1182,7 @@ public:
         {"desktopTray", [this](Done done) { checkPopup(true, std::move(done)); }},
         {"desktopDialog", [this](Done done) { checkDesktopDialog(std::move(done)); }},
         {"desktopNotifications", [this](Done done) { checkDesktopNotifications(std::move(done)); }},
+        {"desktopInteraction", [this](Done done) { checkDesktopInteraction(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -2839,8 +2841,8 @@ private:
    where a window of this process is under the pointer: anywhere else, a held button is released and the outcome is
    Covered. The cursor goes back where it was.
    */
-  void sendMouse(std::vector<MouseFrame> frames, std::function<void(Injection)> done) {
-    const HWND window = AppHost::rootWindow()->native().hwnd;
+  void sendMouse(std::vector<MouseFrame> frames, std::function<void(Injection)> done, HWND target = nullptr) {
+    const HWND window = target ? target : AppHost::rootWindow()->native().hwnd;
     if (GetForegroundWindow() != window) {
       SetForegroundWindow(window);
     }
@@ -2851,14 +2853,14 @@ private:
     }
     POINT cursor{};
     GetCursorPos(&cursor);
-    auto state = std::make_shared<MouseRun>(MouseRun{std::move(frames), cursor, false, {}});
+    auto state = std::make_shared<MouseRun>(MouseRun{std::move(frames), cursor, 0, {}});
     mouseFrame(state, 0, std::move(done));
   }
 
   struct MouseRun {
     std::vector<MouseFrame> frames;
     POINT restore;
-    bool down;
+    DWORD releaseButtons;
     std::vector<double> sent;
     /** The back (X1) button is down. */
     bool xDown = false;
@@ -2868,11 +2870,11 @@ private:
 
   void mouseFrame(std::shared_ptr<MouseRun> run, size_t index, std::function<void(Injection)> done) {
     const auto finish = [run, done](Injection::Outcome outcome, std::string detail) {
-      if (run->down || run->xDown) {
+      if (run->releaseButtons || run->xDown) {
         POINT at{};
         GetCursorPos(&at);
-        if (run->down) {
-          mouseInput(at, MOUSEEVENTF_LEFTUP);
+        if (run->releaseButtons) {
+          mouseInput(at, run->releaseButtons);
         }
         if (run->xDown) {
           mouseInput(at, MOUSEEVENTF_XUP, XBUTTON1);
@@ -2928,11 +2930,10 @@ private:
       return;
     }
     run->sent.push_back(clockMs());
-    if ((frame.buttons & MOUSEEVENTF_LEFTDOWN) != 0) {
-      run->down = true;
-    } else if ((frame.buttons & MOUSEEVENTF_LEFTUP) != 0) {
-      run->down = false;
-    }
+    if (frame.buttons & MOUSEEVENTF_LEFTDOWN) run->releaseButtons |= MOUSEEVENTF_LEFTUP;
+    if (frame.buttons & MOUSEEVENTF_RIGHTDOWN) run->releaseButtons |= MOUSEEVENTF_RIGHTUP;
+    if (frame.buttons & MOUSEEVENTF_MIDDLEDOWN) run->releaseButtons |= MOUSEEVENTF_MIDDLEUP;
+    run->releaseButtons &= ~frame.buttons;
     if ((frame.buttons & MOUSEEVENTF_XDOWN) != 0) {
       run->xDown = true;
     } else if ((frame.buttons & MOUSEEVENTF_XUP) != 0) {
@@ -17477,6 +17478,170 @@ private:
                ready && error.empty() && result == "passed", error + result);
         done();
       });
+    });
+  }
+
+  using InteractionElement = winrt::Microsoft::UI::Xaml::FrameworkElement;
+  using CursorShape = winrt::Microsoft::UI::Input::InputSystemCursorShape;
+
+  static winrt::hstring interactionTip(const InteractionElement& element) {
+    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
+    auto tip = controls::ToolTipService::GetToolTip(element);
+    if (!tip) return {};
+    if (const auto wrapped = tip.try_as<controls::ToolTip>()) tip = wrapped.Content();
+    return winrt::unbox_value_or<winrt::hstring>(tip, L"");
+  }
+
+  static InteractionElement interactionElement(HWND child, const wchar_t* tip) {
+    const auto host = margelo::nitro::renderer::windowHost(child);
+    if (!host) return nullptr;
+    return findXaml<InteractionElement>(host, [tip](const auto& element) {
+      return element.IsLoaded() && element.ActualWidth() > 0 && interactionTip(element) == tip;
+    });
+  }
+
+  static bool interactionCursor(const InteractionElement& element, CursorShape shape) {
+    const auto cursor = element.as<winrt::Microsoft::UI::Xaml::IUIElementProtected>().ProtectedCursor();
+    if (!cursor) return false;
+    const auto system = cursor.try_as<winrt::Microsoft::UI::Input::InputSystemCursor>();
+    return system && system.CursorShape() == shape;
+  }
+
+  void checkDesktopInteraction(Done done) {
+    using namespace margelo::nitro::desktop;
+    // Exercise the actual WinRT DataPackage in memory, without touching the clipboard or starting a desktop drag.
+    struct Transfers {
+      unsigned completed = 0;
+      bool emptyRejected = false;
+      std::optional<DropEvent> dropped;
+    };
+    const auto results = std::make_shared<Transfers>();
+    std::wstring path(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (!length || length == path.size()) {
+      record("desktop interaction: locate a file and folder to drag", false, format("Windows error %lu", GetLastError()));
+      return checkInteractionWindow(done);
+    }
+    path.resize(length);
+    const std::filesystem::path exe(path);
+    const std::vector<std::string> files{winrt::to_string(exe.native()), winrt::to_string(exe.parent_path().native())};
+    HybridDesktopViewAttachment::roundTripDragForTesting(DragDropPayload("", {}), [results](auto drop) {
+      results->emptyRejected = !drop;
+      ++results->completed;
+    });
+    HybridDesktopViewAttachment::roundTripDragForTesting(DragDropPayload("Read 東京", files), [results](auto drop) {
+      results->dropped = std::move(drop);
+      ++results->completed;
+    });
+    waitUntil([results] { return results->completed == 2; }, [this, done, results, files](bool finished) {
+      const auto& drop = results->dropped;
+      record("desktop interaction: empty drags are rejected and text, a file and a folder survive a Windows data transfer",
+             finished && results->emptyRejected && drop && drop->text == "Read 東京" && drop->files == files && drop->x == 10 && drop->y == 20,
+             format("%u transfers, empty rejected %d, %zu items", results->completed, results->emptyRejected, drop ? drop->files.size() : 0) + waited(finished));
+      checkInteractionWindow(done);
+    });
+  }
+
+  void checkInteractionWindow(Done done) {
+    const auto error = actInJs("desktopInteractionOpen", {});
+    const auto child = desktopTestWindow(L"Nitro interaction test");
+    const auto finish = [this, done] {
+      const auto cleanup = actInJs("desktopInteractionCleanup", {});
+      record("desktop interaction: close the child window", cleanup.empty() && !desktopTestWindow(L"Nitro interaction test"), cleanup);
+      done();
+    };
+    waitUntil([child] { return probeString("desktopInteraction.phase") == "initial" && interactionElement(child, L"initial"); },
+              [this, child, error, finish](bool mounted) {
+      const auto view = interactionElement(child, L"initial");
+      const bool ready = error.empty() && mounted && view && inputSite(child);
+      record("desktop interaction: the hook installs the cursor, tooltip, focus options and both drag directions",
+             ready && view.IsTabStop() && !view.UseSystemFocusVisuals() && view.CanDrag() && view.AllowDrop() &&
+                 interactionCursor(view, CursorShape::Cross), error + waited(mounted));
+      if (!ready) return finish();
+      const auto focus = actInJs("desktopInteractionFocus", {});
+      waitUntil([] { return probeBool("desktopInteraction.focused"); }, [this, child, view, finish, focus](bool focused) {
+        const auto edit = actInJs("desktopInteractionEdit", {});
+        record("desktop interaction: programmatic focus reaches the view and its listener",
+               focus.empty() && focused && edit.empty(), focus + edit + waited(focused));
+        if (!edit.empty()) return finish();
+        waitUntil([] { return probeString("desktopInteraction.phase") == "edited"; }, [this, child, view, finish](bool edited) {
+          record("desktop interaction: live options update the same element and remove both drag directions",
+                 edited && interactionTip(view) == L"edited" && view.UseSystemFocusVisuals() && !view.CanDrag() && !view.AllowDrop(), waited(edited));
+          if (!edited) return finish();
+          checkInteractionKeys(child, view, finish);
+        });
+      });
+    });
+  }
+
+  void checkInteractionKeys(HWND child, InteractionElement view, Done finish) {
+    const auto host = margelo::nitro::renderer::windowHost(child);
+    const auto bubbled = std::make_shared<int>(0);
+    const auto token = host.KeyDown([bubbled](auto&&, const auto& event) {
+      if (event.Key() == winrt::Windows::System::VirtualKey::A) ++*bubbled;
+    });
+    const auto site = inputSite(child);
+    postKeyDown(site, 'A', false);
+    postKeyDown(site, 'A', true);
+    postKeyUp(site, 'A');
+    waitUntil([] { return probeString("desktopInteraction.keys").ends_with(":up|"); },
+              [this, host, token, bubbled, child, view, finish](bool delivered) {
+      host.KeyDown(token);
+      const auto keys = probeString("desktopInteraction.keys");
+      record("desktop interaction: updated callbacks handle key-down and repeat before the parent, then see key-up",
+             delivered && keys == "edited:a:down|edited:a:repeat|edited:a:up|" && !*bubbled,
+             keys + format(" bubbled %d", *bubbled) + waited(delivered));
+      const auto error = actInJs("desktopInteractionBlur", {});
+      waitUntil([] { return !probeBool("desktopInteraction.focused"); }, [this, child, view, finish, error](bool blurred) {
+        record("desktop interaction: blur releases focus", blurred && error.empty(), error + waited(blurred));
+        if (!blurred || !error.empty()) return finish();
+        const auto next = [this, child, view, finish] { checkInteractionMove(child, view, finish); };
+        if (env(L"GITHUB_ACTIONS") == L"true") checkInteractionPointer(child, view, next);
+        else next();
+      });
+    });
+  }
+
+  void checkInteractionPointer(HWND child, InteractionElement view, Done next) {
+    const auto outside = screenPoint(view, child, {250, 80});
+    const auto inside = screenPoint(view, child, {150, 70});
+    const auto tap = screenPoint(view, child, {32, 24});
+    const auto window = view.TransformToVisual(nullptr).TransformPoint({150, 70});
+    const std::string name = "desktop interaction: hover, right and middle clicks in local and window coordinates, and a child tap";
+    sendMouse({{outside}, {inside}, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
+               {inside, MOUSEEVENTF_MIDDLEDOWN}, {inside, MOUSEEVENTF_MIDDLEUP}, {tap}, {tap, MOUSEEVENTF_LEFTDOWN},
+               {tap, MOUSEEVENTF_LEFTUP}, {outside}}, [this, window, name, next](Injection result) {
+      if (!injected(name, result)) return next();
+      waitUntil([] { return probeNumber("desktopInteraction.taps") == 1 && probeString("desktopInteraction.hover").find("+-") != std::string::npos; },
+                [this, window, name, next](bool met) {
+        const auto buttons = probeString("desktopInteraction.buttons");
+        const auto x = probeNumber("desktopInteraction.x"), y = probeNumber("desktopInteraction.y");
+        const auto wx = probeNumber("desktopInteraction.windowX"), wy = probeNumber("desktopInteraction.windowY");
+        record(name, met && buttons == "rightmiddle" && probeNumber("desktopInteraction.moves") > 0 &&
+                     std::abs(x - 150) < 2 && std::abs(y - 70) < 2 && std::abs(wx - window.X) < 2 && std::abs(wy - window.Y) < 2,
+               buttons + format(" local %.1f,%.1f window %.1f,%.1f taps %.0f hover ", x, y, wx, wy, probeNumber("desktopInteraction.taps")) +
+                   probeString("desktopInteraction.hover") + waited(met));
+        next();
+      });
+    }, child);
+  }
+
+  void checkInteractionMove(HWND child, InteractionElement original, Done finish) {
+    const auto moved = actInJs("desktopInteractionMove", {});
+    waitUntil([moved] { return !moved.empty() || probeString("desktopInteraction.phase") == "moved"; },
+              [this, child, original, moved, finish](bool ready) {
+      const auto sibling = interactionElement(child, L"moved");
+      record("desktop interaction: moving the ref detaches the original view and attaches to the sibling",
+             ready && moved.empty() && sibling && sibling != original && interactionTip(original).empty() && !original.IsTabStop() &&
+                 interactionCursor(sibling, CursorShape::Cross), moved + waited(ready));
+      if (!sibling) return finish();
+      const auto replace = actInJs("desktopInteractionReplace", {});
+      record("desktop interaction: stale detach leaves the replacement cursor and tooltip in place",
+             replace.empty() && interactionTip(sibling) == L"replacement" && interactionCursor(sibling, CursorShape::IBeam), replace);
+      const auto detach = actInJs("desktopInteractionDetach", {});
+      record("desktop interaction: repeated detach clears the tooltip and restores the tap gesture's cursor",
+             detach.empty() && interactionTip(sibling).empty() && interactionCursor(sibling, CursorShape::Hand), detach);
+      finish();
     });
   }
 

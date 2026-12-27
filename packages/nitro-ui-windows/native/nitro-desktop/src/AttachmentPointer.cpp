@@ -1,0 +1,202 @@
+#include "Attachment.hpp"
+#include <NitroModules/GlobalErrorHandler.hpp>
+#include <winrt/Windows.System.h>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace margelo::nitro::desktop {
+namespace mux = winrt::Microsoft::UI::Xaml;
+namespace input = winrt::Microsoft::UI::Input;
+namespace wf = winrt::Windows::Foundation;
+using PointerArgs = mux::Input::PointerRoutedEventArgs;
+using Tooltips = mux::Controls::ToolTipService;
+
+namespace {
+
+input::InputCursor cursorFor(CursorStyle style) {
+  using Shape = input::InputSystemCursorShape;
+  using Cursor = input::InputSystemCursor;
+  switch (style) {
+    case CursorStyle::DEFAULT: return nullptr;
+    case CursorStyle::POINTER:
+    case CursorStyle::GRAB: return Cursor::Create(Shape::Hand);
+    case CursorStyle::GRABBING: return Cursor::Create(Shape::SizeAll);
+    case CursorStyle::TEXT: return Cursor::Create(Shape::IBeam);
+    case CursorStyle::CROSSHAIR: return Cursor::Create(Shape::Cross);
+    case CursorStyle::NOTALLOWED: return Cursor::Create(Shape::UniversalNo);
+    case CursorStyle::RESIZELEFTRIGHT: return Cursor::Create(Shape::SizeWestEast);
+    case CursorStyle::RESIZEUPDOWN: return Cursor::Create(Shape::SizeNorthSouth);
+    case CursorStyle::COPY: throw std::invalid_argument("Windows only shows the copy cursor during a drag.");
+  }
+  throw std::invalid_argument("Unknown desktop cursor.");
+}
+
+void setCursor(renderer::NativeElement& native, const input::InputCursor& cursor) {
+  if (native.panel) {
+    winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(native.panel)->setInteractionCursor(cursor);
+  }
+  // Labels, images and text fields use a plain Grid, and a scroll view wraps its content panel.
+  if (native.element != native.panel) native.element.as<mux::IUIElementProtected>().ProtectedCursor(cursor);
+}
+
+} // namespace
+
+struct AttachmentPointer {
+  std::weak_ptr<renderer::WinView> view;
+  wf::IInspectable pressed{nullptr}, entered{nullptr}, exited{nullptr}, moved{nullptr};
+  wf::IInspectable previousTooltip{nullptr};
+  bool hasTooltip = false;
+  bool hasCursor = false;
+  bool hovering = false;
+  uint64_t lastTime = 0;
+  wf::Point lastPoint{};
+  PointerButton lastButton = PointerButton::LEFT;
+  unsigned clicks = 0;
+
+  explicit AttachmentPointer(const std::shared_ptr<renderer::WinView>& target) : view(target) {
+    target->retainHitTestSurface();
+  }
+
+  ~AttachmentPointer() {
+    const auto target = view.lock();
+    if (!target) return;
+    try {
+      auto& native = target->native();
+      const auto element = native.element;
+      if (pressed) element.RemoveHandler(mux::UIElement::PointerPressedEvent(), pressed);
+      if (entered) element.RemoveHandler(mux::UIElement::PointerEnteredEvent(), entered);
+      if (exited) element.RemoveHandler(mux::UIElement::PointerExitedEvent(), exited);
+      if (moved) element.RemoveHandler(mux::UIElement::PointerMovedEvent(), moved);
+      if (hasTooltip) Tooltips::SetToolTip(element, previousTooltip);
+      if (hasCursor) setCursor(native, nullptr);
+    } catch (...) {
+      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    }
+    try {
+      target->releaseHitTestSurface();
+    } catch (...) {
+      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    }
+  }
+
+  // PointerPressed has no click count. Compare consecutive presses in window DIPs using the
+  // system's double-click interval and rectangle (scaled from their 96 DPI values).
+  unsigned clickCount(const input::PointerPoint& point, PointerButton button) {
+    const auto position = point.Position();
+    const auto time = point.Timestamp();
+    const bool consecutive = lastButton == button && time - lastTime <= 1000ULL * GetDoubleClickTime() &&
+        std::abs(position.X - lastPoint.X) * 2 <= GetSystemMetricsForDpi(SM_CXDOUBLECLK, 96) &&
+        std::abs(position.Y - lastPoint.Y) * 2 <= GetSystemMetricsForDpi(SM_CYDOUBLECLK, 96);
+    clicks = consecutive ? clicks + 1 : 1;
+    lastTime = time;
+    lastPoint = position;
+    lastButton = button;
+    return clicks;
+  }
+};
+
+bool ViewAttachmentState::ownsPress(const mux::DependencyObject& source) const {
+  const auto target = view.lock();
+  if (!target || detached || !target->getIsUserInteractionEnabled()) return false;
+  const auto& native = target->native();
+  // Let interactive descendants and the controls inside scroll and text input views keep the press.
+  // A label's text and an image are content of the attached view itself.
+  return source && (source == native.element || source == native.surface || source == native.panel ||
+                    source == native.text || source == native.image);
+}
+
+namespace {
+
+void press(ViewAttachmentState& state, const mux::FrameworkElement& element, const PointerArgs& args) {
+  const auto point = args.GetCurrentPoint(nullptr);
+  const auto kind = point.Properties().PointerUpdateKind();
+  using Kind = input::PointerUpdateKind;
+  state.dragPress = kind == Kind::LeftButtonPressed && state.ownsPress(args.OriginalSource().try_as<mux::DependencyObject>());
+  if (state.dragPress) {
+    state.focus(true);
+    return;
+  }
+  if (kind != Kind::RightButtonPressed && kind != Kind::MiddleButtonPressed) return;
+  const bool right = kind == Kind::RightButtonPressed;
+  const auto listener = right ? state.onSecondaryClick : state.onMiddleClick;
+  if (!listener) return;
+  const auto local = args.GetCurrentPoint(element).Position();
+  const auto window = point.Position();
+  const auto button = right ? PointerButton::RIGHT : PointerButton::MIDDLE;
+  const auto count = state.pointerState->clickCount(point, button);
+  using Modifiers = winrt::Windows::System::VirtualKeyModifiers;
+  const auto has = [keys = args.KeyModifiers()](Modifiers mask) { return (keys & mask) != Modifiers::None; };
+  listener->callSync(DesktopPointerEvent(local.X, local.Y, window.X, window.Y, button, count, has(Modifiers::Shift),
+                                         has(Modifiers::Control), has(Modifiers::Menu), has(Modifiers::Windows)));
+}
+
+void move(ViewAttachmentState& state, const mux::FrameworkElement& element, const PointerArgs& args) {
+  if (auto listener = state.onPointerMove) {
+    const auto local = args.GetCurrentPoint(element).Position();
+    listener->callSync(local.X, local.Y);
+  }
+}
+
+void hover(ViewAttachmentState& state, const mux::FrameworkElement& element, const PointerArgs& args, bool entered) {
+  if (std::exchange(state.pointerState->hovering, entered) == entered) return;
+  if (auto listener = state.onHoverChange) {
+    const auto local = args.GetCurrentPoint(element).Position();
+    listener->callSync(entered, local.X, local.Y);
+  }
+}
+
+} // namespace
+
+void ViewAttachmentState::installPointer() {
+  const auto target = view.lock();
+  if (!target) return;
+  pointerState = std::make_shared<AttachmentPointer>(target);
+  const auto element = target->native().element;
+  const auto listen = [weak = weak_from_this(), element](const mux::RoutedEvent& event, auto action) {
+    auto handler = winrt::box_value(mux::Input::PointerEventHandler([weak, action](auto&&, const PointerArgs& args) {
+      try {
+        const auto state = weak.lock();
+        if (!state || state->detached || args.Pointer().PointerDeviceType() == input::PointerDeviceType::Touch) return;
+        if (const auto view = state->view.lock()) action(*state, view->native().element, args);
+      } catch (...) {
+        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      }
+    }));
+    // Observe events that a child handled, without consuming its input or taking pointer capture.
+    element.AddHandler(event, handler, true);
+    return handler;
+  };
+  pointerState->pressed = listen(mux::UIElement::PointerPressedEvent(), press);
+  pointerState->moved = listen(mux::UIElement::PointerMovedEvent(), move);
+  pointerState->entered = listen(mux::UIElement::PointerEnteredEvent(), [](auto& state, auto& element, auto& args) {
+    hover(state, element, args, true);
+  });
+  pointerState->exited = listen(mux::UIElement::PointerExitedEvent(), [](auto& state, auto& element, auto& args) {
+    hover(state, element, args, false);
+  });
+}
+
+void ViewAttachmentState::updateCursor(CursorStyle style) {
+  const auto target = view.lock();
+  if (!target || detached) return;
+  setCursor(target->native(), cursorFor(style));
+  pointerState->hasCursor = style != CursorStyle::DEFAULT;
+}
+
+void ViewAttachmentState::updateTooltip() {
+  const auto target = view.lock();
+  if (!target || detached) return;
+  const auto element = target->native().element;
+  if (tooltip) {
+    if (!pointerState->hasTooltip) pointerState->previousTooltip = Tooltips::GetToolTip(element);
+    Tooltips::SetToolTip(element, winrt::box_value(winrt::to_hstring(*tooltip)));
+    pointerState->hasTooltip = true;
+  } else if (pointerState->hasTooltip) {
+    Tooltips::SetToolTip(element, pointerState->previousTooltip);
+    pointerState->hasTooltip = false;
+    pointerState->previousTooltip = nullptr;
+  }
+}
+
+} // namespace margelo::nitro::desktop

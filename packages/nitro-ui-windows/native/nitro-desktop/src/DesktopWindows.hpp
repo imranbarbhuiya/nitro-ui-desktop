@@ -5,6 +5,7 @@
 namespace margelo::nitro::desktop::app {
 
 void closeDesktopWindows();
+void detachViewAttachments() noexcept;
 bool keepHostForDesktopWindows();
 void quitIfLastWindowClosed();
 bool isDesktopWindow(HWND hwnd);
