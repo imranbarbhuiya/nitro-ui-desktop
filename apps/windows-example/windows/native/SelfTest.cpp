@@ -30,6 +30,7 @@
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopMenu.hpp>
+#include <NitroDesktop/HybridDesktopNotifications.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroLinks/HybridLinking.hpp>
@@ -88,6 +89,7 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.Power.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -1178,6 +1180,7 @@ public:
         {"desktopPopup", [this](Done done) { checkPopup(false, std::move(done)); }},
         {"desktopTray", [this](Done done) { checkPopup(true, std::move(done)); }},
         {"desktopDialog", [this](Done done) { checkDesktopDialog(std::move(done)); }},
+        {"desktopNotifications", [this](Done done) { checkDesktopNotifications(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -17401,6 +17404,54 @@ private:
                          : "desktop dialogs: invalid options, stale parents and closing the owner before presentation",
              passed, failure + format(" started %.0f, seen %u, modal owner %d", started, probe->seen, probe->owned) + (met ? "" : " (timed out)"));
       done();
+    });
+  }
+
+  void checkDesktopNotifications(Done done) {
+    using namespace margelo::nitro::desktop;
+    using Notifications = HybridDesktopNotifications;
+    using Listener = margelo::nitro::Callback<void(const NotificationClickEvent&)>;
+    const std::string id = "message: 東京 ;=%3B&<>\"\t";
+    const std::string action = "open;=🌍\n&";
+    const std::string title = "Read <me> & \"you\"";
+    const NotificationOptions options(id, title, "Latest", "Body", std::vector{NotificationAction(action, "Open & read", false)});
+    winrt::Windows::Data::Xml::Dom::XmlDocument xml;
+    xml.LoadXml(winrt::to_hstring(Notifications::payloadForTesting(options)));
+    const auto read = [&](const wchar_t* path) {
+      const auto node = xml.SelectSingleNode(path);
+      return node ? winrt::to_string(node.InnerText()) : std::string{};
+    };
+    const auto launch = read(L"/toast/@launch");
+    const auto button = read(L"/toast/actions/action/@arguments");
+    record("desktop notifications: SDK payload preserves text and disables audio",
+           read(L"/toast/audio/@silent") == "true" && read(L"/toast/visual/binding/text[1]") == title &&
+               read(L"/toast/visual/binding/text[2]") == "Latest" && read(L"/toast/visual/binding/text[3]") == "Body" &&
+               read(L"/toast/actions/action/@content") == "Open & read", winrt::to_string(xml.GetXml()));
+    record("desktop notifications: ignore unrelated and malformed clicks",
+           !Notifications::dispatchForTesting("other=01.02") && !Notifications::dispatchForTesting("nitro=zz.01"), "");
+    // Queue a cold click, remove the first listener before delivery, then route a button click.
+    const auto events = std::make_shared<std::vector<NotificationClickEvent>>();
+    const bool queued = Notifications::dispatchForTesting(launch);
+    auto removed = Notifications::addListenerForTesting(Listener::make([events](const auto&) { events->emplace_back("", "removed"); }));
+    removed.remove.callSync();
+    auto listener = Notifications::addListenerForTesting(Listener::make([events](const auto& event) { events->push_back(event); }));
+    const bool pending = queued && Notifications::dispatchForTesting(button) && events->empty();
+    waitUntil([events] { return events->size() >= 2; }, [this, done, listener, events, pending, id, action](bool met) {
+      listener.remove.callSync();
+      record("desktop notifications: queued body and action clicks reach the active listener in order",
+             met && pending && events->size() == 2 && events->at(0).id == id && events->at(0).actionId == "default" &&
+                 events->at(1).id == id && events->at(1).actionId == action, format("%zu clicks", events->size()));
+      if (env(L"GITHUB_ACTIONS") != L"true") {
+        done();
+        return;
+      }
+      const auto error = actInJs("desktopNotifications", {});
+      waitUntil([error] { return !error.empty() || !probeString("desktop.notifications").empty(); }, [this, done, error](bool ready) {
+        const auto result = probeString("desktop.notifications");
+        record("desktop notifications: permission, subscriptions and invalid action count through JS",
+               ready && error.empty() && result == "passed", error + result);
+        done();
+      });
     });
   }
 

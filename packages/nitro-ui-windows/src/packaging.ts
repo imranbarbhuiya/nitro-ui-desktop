@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
@@ -138,11 +139,20 @@ export const MSIX_LOGOS = { store: 'StoreLogo.png', square44: 'Square44x44Logo.p
 /** The newest Windows release the generated package manifest says it was tested on. */
 export const MAX_VERSION_TESTED = '10.0.26100.0'
 
+// The app's COM server must keep the same CLSID across updates and architecture changes.
+function notificationActivatorId(appId: string, publisher: string): string {
+  const bytes = createHash('sha256').update(`NitroDesktop.Toast\0${appId}\0${publisher}`).digest()
+  bytes[6] = (bytes.readUInt8(6) & 0x0f) | 0x80 // UUIDv8
+  bytes[8] = (bytes.readUInt8(8) & 0x3f) | 0x80
+  const hex = bytes.toString('hex', 0, 16).toUpperCase()
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 /** The MSIX `AppxManifest.xml`: a full-trust desktop app that carries the Windows App Runtime and registers its classes. */
 export function appxManifest(options: {
   config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows'>
   servers: readonly InProcessServer[]
-  /** Only apps linked with nitro-ui-desktop can opt into launch at login. */
+  /** Only apps linked with nitro-ui-desktop opt into launch at login and notification activation. */
   desktop?: boolean
   /** x64 when left out. */
   arch?: WindowsArch
@@ -164,18 +174,31 @@ export function appxManifest(options: {
     })
     .join('\n')
   const displayName = escapeXml(config.displayName)
-  const startup = options.desktop ? `
+  const activator = notificationActivatorId(config.appId, config.publisher)
+  const appExtensions = options.desktop ? `
       <Extensions>
         <desktop:Extension Category="windows.startupTask" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false" DisplayName="${displayName}" />
         </desktop:Extension>
+        <desktop:Extension Category="windows.toastNotificationActivation">
+          <desktop:ToastNotificationActivation ToastActivatorCLSID="${activator}" />
+        </desktop:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="${escapeXml(config.name)}.exe" DisplayName="${displayName}" Arguments="----AppNotificationActivated:">
+              <com:Class Id="${activator}" DisplayName="${displayName}" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
       </Extensions>` : ''
   return `<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  ${options.desktop ? 'xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"\n  ' : ''}IgnorableNamespaces="uap rescap${options.desktop ? ' desktop' : ''}">
+  ${options.desktop ? `xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  ` : ''}IgnorableNamespaces="uap rescap${options.desktop ? ' desktop com' : ''}">
   <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
@@ -190,7 +213,7 @@ export function appxManifest(options: {
   </Resources>
   <Applications>
     <Application Id="App" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${startup}
+      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${appExtensions}
     </Application>
   </Applications>
   <Capabilities>

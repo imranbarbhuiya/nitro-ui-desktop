@@ -1,4 +1,4 @@
-import { DesktopApp, DesktopClipboard, DesktopShell, DesktopShortcuts, type DesktopSubscription, getDesktopClipboard } from 'nitro-ui-desktop'
+import { DesktopApp, DesktopClipboard, DesktopNotifications, DesktopShell, DesktopShortcuts, type DesktopSubscription, getDesktopClipboard } from 'nitro-ui-desktop'
 import { ImageFactory } from 'nitro-ui-renderer/hybrids'
 import { probeState } from './probeState'
 
@@ -83,6 +83,25 @@ export function checkDesktop(): void {
   mustThrow(() => new DesktopClipboard('private'), 'no named pasteboards')
   mustThrow(() => getDesktopClipboard().release(), 'cannot release')
   checkShortcuts()
+}
+
+// The SDK stores unpackaged notification registration in the user profile. Only run on disposable runners.
+export async function checkNotifications(): Promise<void> {
+  const subscription = DesktopNotifications.onClick(() => {})
+  subscription.remove()
+  subscription.remove()
+  const status = await DesktopNotifications.getPermissionStatus()
+  check(['authorized', 'denied', 'unavailable'].includes(status), 'unexpected Windows permission status')
+  check(await DesktopNotifications.requestPermission() === status, 'requestPermission changed Windows settings')
+  const actions = Array.from({ length: 6 }, (_, index) => ({ id: String(index), title: 'Invalid' }))
+  try {
+    await DesktopNotifications.show({ title: 'Too many actions', actions })
+  } catch (error) {
+    const reason = status === 'authorized' ? 'five actions' : status === 'denied' ? 'disabled' : 'unavailable'
+    check(String(error).includes(reason), String(error))
+    return
+  }
+  throw new Error('show accepted six actions')
 }
 
 const listeners: DesktopSubscription[] = []

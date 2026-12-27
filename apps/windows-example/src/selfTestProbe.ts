@@ -4,7 +4,7 @@ import { isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
-import { checkClipboard, checkDesktop, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
+import { checkClipboard, checkDesktop, checkNotifications, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
 import { desktopDialogActions } from './desktopDialogTests'
 import { desktopMenuActions } from './desktopMenuTests'
 import { desktopPopupActions } from './desktopPopupTests'
@@ -131,6 +131,12 @@ export function installSelfTestProbe(controller: ViewController): void {
   probeActions.desktopClipboard = checkClipboard
   probeActions.desktopShortcuts = checkShortcuts
   probeActions.desktopInstance = listenForSecondInstance
+  probeActions.desktopNotifications = () => {
+    checkNotifications().then(
+      () => { probeState.desktop.notifications = 'passed' },
+      (error: unknown) => { probeState.desktop.notifications = String(error) },
+    )
+  }
   probeActions.desktopShell = () => {
     checkShell().then(
       () => { probeState.desktop.shell = 'passed' },

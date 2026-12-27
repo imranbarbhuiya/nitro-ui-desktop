@@ -18,6 +18,7 @@
 #include <list>
 #include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 
 namespace margelo::nitro::desktop {
@@ -38,7 +39,7 @@ HWND ownerFor(const ParentWindow& window, const ParentView& view) {
     auto target = std::dynamic_pointer_cast<renderer::WinView>(*view);
     if (target) {
       auto element = target->native().element;
-      if (element.IsLoaded()) {
+      if (element && element.IsLoaded()) {
         if (auto hwnd = renderer::windowForRoot(element.XamlRoot())) return hwnd;
       }
     }
@@ -161,7 +162,7 @@ struct Filter {
   std::wstring pattern;
 };
 
-void setFilters(IFileDialog* picker, const std::vector<FileFilter>& filters, bool saving) {
+bool setFilters(IFileDialog* picker, const std::vector<FileFilter>& filters, bool saving) {
   std::vector<Filter> types;
   std::wstring defaultExtension;
   for (const auto& filter : filters) {
@@ -182,17 +183,23 @@ void setFilters(IFileDialog* picker, const std::vector<FileFilter>& filters, boo
     }
     if (!pattern.empty()) types.push_back({std::wstring(winrt::to_hstring(filter.name)), std::move(pattern)});
   }
-  if (types.empty()) return;
+  if (types.empty()) return false;
   std::vector<COMDLG_FILTERSPEC> specs;
   for (const auto& type : types) {
     specs.push_back({type.name.empty() ? type.pattern.c_str() : type.name.c_str(), type.pattern.c_str()});
   }
   winrt::check_hresult(picker->SetFileTypes(static_cast<UINT>(specs.size()), specs.data()));
   if (saving) winrt::check_hresult(picker->SetDefaultExtension(defaultExtension.c_str()));
+  return true;
 }
 
 template <class Options>
 bool showPicker(Modal& modal, IFileDialog* picker, const Options& options, FILEOPENDIALOGOPTIONS flags) {
+  // SetFileTypes is invalid for folder pickers. Restrict Save only when usable filters remain.
+  if (options.filters && !(flags & FOS_PICKFOLDERS)) {
+    constexpr bool saving = std::is_same_v<Options, SaveDialogOptions>;
+    if (setFilters(picker, *options.filters, saving) && saving) flags |= FOS_STRICTFILETYPES;
+  }
   FILEOPENDIALOGOPTIONS defaults;
   winrt::check_hresult(picker->GetOptions(&defaults));
   winrt::check_hresult(picker->SetOptions(defaults | flags | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR));
@@ -212,8 +219,6 @@ bool showPicker(Modal& modal, IFileDialog* picker, const Options& options, FILEO
     winrt::check_hresult(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(folder.put())));
     winrt::check_hresult(picker->SetFolder(folder.get()));
   }
-  // SetFileTypes is invalid for folder pickers.
-  if (options.filters && !(flags & FOS_PICKFOLDERS)) setFilters(picker, *options.filters, flags & FOS_OVERWRITEPROMPT);
   if (modal.dismissed) return false;
   modal.picker = picker;
   const HRESULT result = picker->Show(modal.owner);
