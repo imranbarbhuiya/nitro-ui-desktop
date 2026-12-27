@@ -17416,7 +17416,14 @@ private:
     const std::string title = "Read <me> & \"you\"";
     const NotificationOptions options(id, title, "Latest", "Body", std::vector{NotificationAction(action, "Open & read", false)});
     winrt::Windows::Data::Xml::Dom::XmlDocument xml;
-    xml.LoadXml(winrt::to_hstring(Notifications::payloadForTesting(options)));
+    const auto payload = Notifications::payloadForTesting(options);
+    try {
+      xml.LoadXml(winrt::to_hstring(payload));
+    } catch (const winrt::hresult_error& error) {
+      record("desktop notifications: valid notification XML", false, winrt::to_string(error.message()) + " " + payload);
+      done();
+      return;
+    }
     const auto read = [&](const wchar_t* path) {
       const auto node = xml.SelectSingleNode(path);
       return node ? winrt::to_string(node.InnerText()) : std::string{};
