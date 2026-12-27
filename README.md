@@ -1,6 +1,6 @@
 # NitroUI Desktop
 
-Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3 (beta). Your iOS and Android builds stay unchanged.
+Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3. Your iOS and Android builds stay unchanged.
 
 [![NitroUI Desktop Lab, the demo app](docs/desktop-lab.jpg)](https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/download/v0.0.2/desktop-lab.mp4)
 
@@ -12,7 +12,7 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and
 | --- | --- |
 | [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools, bundler plugin, and CLI |
 | [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell, shortcuts and drag and drop on both platforms. Native AppKit controls on macOS |
-| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI (beta). See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
+| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI for x64 and ARM64. See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
 
 ## Start
 
@@ -53,7 +53,10 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 
 ## Status
 
-This is an early release that supports exactly NitroUI 0.6.1 (macOS 13.0+ deployment target). [PARITY.md](packages/nitro-ui-macos/PARITY.md) lists every NitroUI spec member and how it behaves on macOS. The [`nitro-ui-macos` README](packages/nitro-ui-macos/README.md#limitations) summarizes current limitations.
+Both desktop targets are stable and require NitroUI 0.6.1 exactly. The feature matrices describe how each NitroUI spec member behaves on each platform.
+
+- [macOS](packages/nitro-ui-macos/PARITY.md) targets macOS 13.0 or later. See the [macOS limitations](packages/nitro-ui-macos/README.md#limitations).
+- [Windows](packages/nitro-ui-windows/PARITY.md) requires Windows 10 version 2004 or later on x64, or Windows 11 on ARM64.
 
 Found a bug? [Open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues/new/choose). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

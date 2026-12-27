@@ -912,7 +912,7 @@
 		transform: translateX(calc(var(--e) * var(--phone-gap, 340px)));
 	}
 
-	/* The Windows beta, in the Mac's place: what nitro-ui-windows renders today, and what it doesn't yet. */
+	/* The Windows version of Skylog uses WinUI 3 controls. */
 	.winui {
 		left: 0;
 		top: 12px;

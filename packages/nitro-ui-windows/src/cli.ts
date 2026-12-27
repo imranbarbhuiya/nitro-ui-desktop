@@ -11,11 +11,11 @@ import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 const usage = `Usage: nitro-ui-windows <command> [options]
 
-Beta: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}. Apps run in a WinUI 3 window; PARITY.md lists what works,
-and a class that is not there yet throws "not implemented on Windows yet".
-Builds x64 and ARM64 apps, on an x64 or an ARM64 PC (an ARM64 build on x64 is a cross-compile; ARM64 Windows also runs
-x64 apps). Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} for its architecture installed; \`package\` makes builds
-that carry their own.
+Stable Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION} with WinUI 3. PARITY.md lists supported features.
+Calls to generated stubs throw "<Class>.<member> is not implemented on Windows yet".
+Build x64 and ARM64 apps on either architecture. An x64 PC can cross-compile ARM64 apps but cannot run them.
+Windows on ARM64 also runs x64 apps. For development, install Windows App Runtime ${WINDOWS_APP_SDK_VERSION} or a later
+${WINDOWS_APP_SDK_VERSION.split('.')[0]}.x release for the app's architecture. Packaged apps include their own runtime.
 
 Commands:
   create <AppName> [--no-install] [--package <spec>]

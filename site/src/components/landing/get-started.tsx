@@ -109,7 +109,8 @@ export function GetStarted({
 							macOS <span className="state live">Stable</span>
 						</button>
 						<button aria-pressed={windows} onClick={() => onDesktop('win')} type="button">
-							Windows <span className="state beta">Beta</span>
+							Windows{' '}
+							<span className={project.windowsDesktop ? 'state live' : 'state beta'}>{project.windowsStatus}</span>
 						</button>
 					</div>
 					<Requirements windows={windows} />
