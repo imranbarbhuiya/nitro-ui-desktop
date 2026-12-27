@@ -53,6 +53,7 @@ struct AttachmentPointer {
   bool hasTooltip = false;
   bool hasCursor = false;
   bool hovering = false;
+  std::optional<uint32_t> focusPointer;
   wf::Point hoverPoint{};
   uint64_t lastTime = 0;
   wf::Point lastPoint{};
@@ -124,11 +125,12 @@ void press(ViewAttachmentState& state, const mux::FrameworkElement& element, con
   const auto kind = point.Properties().PointerUpdateKind();
   using Kind = input::PointerUpdateKind;
   const bool touch = args.Pointer().PointerDeviceType() == input::PointerDeviceType::Touch;
+  state.pointerState->focusPointer.reset();
   if (touch || kind == Kind::LeftButtonPressed) {
     const bool owned = state.ownsPress(args.OriginalSource().try_as<mux::DependencyObject>());
     state.dragPress = owned && state.dragSource.has_value();
     state.pointerState->clicks = 0;
-    if (owned && !touch) state.focus(true);
+    if (owned && !touch && state.focus(true)) state.pointerState->focusPointer = args.Pointer().PointerId();
     return;
   }
   state.dragPress = false;
@@ -159,6 +161,10 @@ void hover(ViewAttachmentState& state, wf::Point local, bool entered) {
   if (auto listener = state.onHoverChange) listener->callSync(entered, local.X, local.Y);
 }
 
+bool acceptsPointer(const mux::FrameworkElement& element) {
+  return element.Visibility() == mux::Visibility::Visible && element.IsHitTestVisible();
+}
+
 } // namespace
 
 void ViewAttachmentState::installPointer() {
@@ -176,18 +182,26 @@ void ViewAttachmentState::installPointer() {
         GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
       }
     }));
-    // Observe events that a child handled, without consuming its input or taking pointer capture.
+    // Also observe events a child or tap gesture handled. Leave pointer capture to them.
     element.AddHandler(event, handler, true);
     return handler;
   };
   // A touch can initiate a WinUI drag, but must never reuse a previous mouse press or synthesize hover.
   pointerState->pressed = listen(mux::UIElement::PointerPressedEvent(), press, true);
-  pointerState->ended = listen(mux::UIElement::PointerReleasedEvent(), [](auto& state, auto&&, auto&&) {
+  pointerState->ended = listen(mux::UIElement::PointerReleasedEvent(), [](auto& state, auto&&, const PointerArgs& args) {
     state.dragPress = false;
+    // A ScrollViewer (including the window's root scroller) can take focus on release.
+    // Leave the press available to ancestor gestures and claim only our own focused release.
+    if (state.pointerState->focusPointer != args.Pointer().PointerId()) return;
+    state.pointerState->focusPointer.reset();
+    if (args.GetCurrentPoint(nullptr).Properties().PointerUpdateKind() == input::PointerUpdateKind::LeftButtonReleased &&
+        state.isFocused()) args.Handled(true);
   }, true);
   element.AddHandler(mux::UIElement::PointerCanceledEvent(), pointerState->ended, true);
   pointerState->moved = listen(mux::UIElement::PointerMovedEvent(), move);
   pointerState->entered = listen(mux::UIElement::PointerEnteredEvent(), [](auto& state, auto& element, auto& args) {
+    // Don't re-enter on a queued sample while XAML is removing this view from hit testing.
+    if (!acceptsPointer(element)) return;
     hover(state, args.GetCurrentPoint(element).Position(), true);
   });
   pointerState->exited = listen(mux::UIElement::PointerExitedEvent(), [](auto& state, auto& element, auto& args) {
@@ -198,6 +212,7 @@ void ViewAttachmentState::installPointer() {
   const auto clear = [weak = weak_from_this()] {
     if (const auto state = weak.lock(); state && !state->detached) {
       state->dragPress = false;
+      state->pointerState->focusPointer.reset();
       try {
         hover(*state, state->pointerState->hoverPoint, false);
       } catch (...) {
@@ -211,13 +226,13 @@ void ViewAttachmentState::installPointer() {
   const auto changed = [weak = weak_from_this(), clear](const mux::DependencyObject&, auto&&) {
     // setHidden and interaction changes can run during a React commit. Wait for it to finish.
     const auto state = weak.lock();
-    if (!state || state->detached || (!state->pointerState->hovering && !state->dragPress)) return;
+    if (!state || state->detached || (!state->pointerState->hovering && !state->dragPress && !state->pointerState->focusPointer)) return;
     windows::enqueueOnUIThread([weak, clear] {
       const auto state = weak.lock();
       if (!state || state->detached) return;
       if (const auto view = state->view.lock()) {
         const auto& element = view->native().element;
-        if (!element.IsHitTestVisible() || element.Visibility() != mux::Visibility::Visible) clear();
+        if (!acceptsPointer(element)) clear();
       }
     });
   };

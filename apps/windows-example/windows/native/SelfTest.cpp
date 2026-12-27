@@ -17669,15 +17669,18 @@ private:
     snapshot.before = [hover] { *hover = probeString("desktopInteraction.hover"); };
     const auto hidden = std::make_shared<std::string>();
     MouseFrame hide{outside};
-    hide.until = [view] {
+    hide.until = [view, hidden] {
       using winrt::Microsoft::UI::Xaml::Visibility;
       const auto events = probeString("desktopInteraction.hover");
       if (view.Visibility() == Visibility::Collapsed) return events.ends_with("-");
-      if (events.ends_with("+")) view.Visibility(Visibility::Collapsed);
+      if (events.ends_with("+")) {
+        *hidden = events + " -> ";
+        view.Visibility(Visibility::Collapsed);
+      }
       return false;
     };
     hide.before = [view, hidden] {
-      *hidden = probeString("desktopInteraction.hover");
+      *hidden += probeString("desktopInteraction.hover");
       view.Visibility(winrt::Microsoft::UI::Xaml::Visibility::Visible);
     };
     sendMouse({{outside}, enter, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
@@ -17685,7 +17688,7 @@ private:
                {tap, MOUSEEVENTF_LEFTUP}, {outside}, snapshot, {inside}, hide},
               [this, child, view, window, name, next, hover, hidden](Injection result) {
       if (!injected(name, result)) return next();
-      record("desktop interaction: hiding a hovered view clears hover without a mouse move", *hidden == "+-+-", *hidden);
+      record("desktop interaction: hiding a hovered view clears hover without a mouse move", *hidden == "+-+ -> +-+-", *hidden);
       waitUntil([] { return probeNumber("desktopInteraction.taps") == 1; },
                 [this, child, view, window, name, next, hover](bool met) {
         const auto error = actInJs("desktopInteractionCheckChild", {});
@@ -17701,17 +17704,32 @@ private:
     }, child);
   }
 
+  static std::string interactionFocus(const InteractionElement& view) {
+    const auto root = view.XamlRoot();
+    const auto focused = root ? winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root) : nullptr;
+    if (!focused) return "none";
+    return focused == view ? "target" : winrt::to_string(winrt::get_class_name(focused));
+  }
+
   void checkInteractionClick(HWND child, InteractionElement view, std::string phase, Done next) {
     const std::string name = phase == "edited" ? "desktop interaction: a scroll view keeps focus on its clicked child"
                                                 : "desktop interaction: a clicked view with a tap gesture receives keys";
-    sendMouse(mouseClick(screenPoint(view, child, {150, 30})), [this, child, phase, name, next](Injection result) {
+    const auto taps = probeNumber("desktopInteraction.taps");
+    const auto focus = std::make_shared<std::string>();
+    auto frames = mouseClick(screenPoint(view, child, {150, 30}));
+    frames.back().before = [view, focus] { *focus = "down=" + interactionFocus(view); };
+    sendMouse(std::move(frames), [this, child, view, phase, name, next, focus, taps](Injection result) {
       if (!injected(name, result)) return next();
+      *focus += " up=" + interactionFocus(view);
       postKeyDown(inputSite(child), 'B', false);
       postKeyUp(inputSite(child), 'B');
       waitUntil([phase] { return probeString("desktopInteraction.keys").ends_with(phase + ":b:up|"); },
-                [this, name, next](bool delivered) {
+                [this, name, next, focus, taps, phase, view](bool delivered) {
+        const auto fired = probeNumber("desktopInteraction.taps") - taps;
+        *focus += " keys=" + interactionFocus(view);
         const auto error = actInJs("desktopInteractionBlur", {});
-        record(name, delivered && error.empty(), probeString("desktopInteraction.keys") + error + waited(delivered));
+        record(name, delivered && error.empty() && fired == (phase == "moved" ? 1 : 0),
+               *focus + format(" taps=%.0f ", fired) + probeString("desktopInteraction.keys") + " " + error + waited(delivered));
         next();
       });
     }, child);

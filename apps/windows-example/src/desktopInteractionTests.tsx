@@ -107,11 +107,15 @@ export const desktopInteractionActions = {
   desktopInteractionEdit() {
     const { handle, change } = target()
     check(handle.isFocused, 'JS does not see focus')
+    // WinUI may send key events during the drag. Only measure the keys sent after the update.
+    state.keys = ''
     change('edited')
   },
   desktopInteractionBlur() {
     const { handle } = target()
-    check(handle.showsFocusRing && !handle.acceptsDrop && handle.blur(), 'option update or blur failed')
+    check(handle.showsFocusRing && !handle.acceptsDrop, 'updated focus or drop options missing')
+    check(handle.isFocused && state.focused, 'view or focus listener lost focus before blur')
+    check(handle.blur(), 'blur failed')
   },
   desktopInteractionResetPointer() {
     state.moves = state.taps = 0
