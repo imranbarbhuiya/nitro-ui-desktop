@@ -53,7 +53,7 @@ export const layers: Layer[] = [
 		ios: { text: 'UIWindow' },
 		android: { text: 'Activity window' },
 		win: { text: 'WinUI 3 window' },
-		note: 'Open more windows with `createDesktopWindow`. Each one gets its own React root on the same JS runtime.',
+		note: 'When `isDesktopSupported()` returns true, `createDesktopWindow` opens another React root on the same JS runtime.',
 		href: '/docs/desktop-apis/windows',
 	},
 	{
