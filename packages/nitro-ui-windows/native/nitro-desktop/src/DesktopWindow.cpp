@@ -364,7 +364,10 @@ void app::closeDesktopWindows() {
 }
 
 bool app::keepHostForDesktopWindows() {
-  return policy == LastWindowClosePolicy::KEEPRUNNING || !open.empty();
+  // A hidden palette must not strand a running process without a window to return to. Minimized
+  // windows are still visible to Windows and have a taskbar button.
+  return policy == LastWindowClosePolicy::KEEPRUNNING ||
+         std::any_of(open.begin(), open.end(), [](const auto& entry) { return IsWindowVisible(entry.first); });
 }
 
 HybridDesktopWindow::HybridDesktopWindow(const std::shared_ptr<renderer::HybridViewControllerSpec>& controller, const DesktopWindowOptions& options)

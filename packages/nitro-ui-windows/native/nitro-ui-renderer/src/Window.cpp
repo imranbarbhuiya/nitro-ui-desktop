@@ -473,13 +473,13 @@ void HybridWindow::setTestScale(double scale) {
 
 void HybridWindow::updateScale() {
   auto xamlRoot = _native->host.XamlRoot();
-  if (xamlRoot == nullptr) {
-    return;
+  // A window created hidden may have a layout tree before WinUI attaches a XamlRoot. Use its HWND
+  // DPI until Loaded, without treating other detached views as members of the same window.
+  const double scale = systemScale() * _native->testScale;
+  if (!(scale > 0)) return;
+  if (xamlRoot != nullptr) {
+    _controller->rootView()->native().element.RasterizationScale(scale);
   }
-  const double scale = xamlRoot.RasterizationScale() * _native->testScale;
-  auto root = _controller->rootView()->native().element;
-  // An emulated display scale rasterizes text and shapes for the final pixel density instead of scaling bitmaps.
-  root.RasterizationScale(scale);
   if (!_native->auxiliary) {
     WinContext::setScale(scale);
   }
@@ -490,7 +490,7 @@ void HybridWindow::updateScale() {
   rootView->setDisplayScale(scale);
   // Sheets have their own layout roots. The host controller's size notification won't lay them out.
   WinContext::forEachView([&](WinView& view) {
-    if (view.displayScale() != scale && view.native().element.XamlRoot() == xamlRoot) {
+    if (xamlRoot != nullptr && view.displayScale() != scale && view.native().element.XamlRoot() == xamlRoot) {
       view.setDisplayScale(scale);
       if (view.fillsAvailableSize() && !view.parentView()) {
         view.invalidateLayout();

@@ -17274,9 +17274,23 @@ private:
         record("desktop windows: closing the child keeps the main window in place and the sibling rendering",
                closed && survived && IsWindow(sibling), "listeners " + probeString("desktopWindow.closed") + waited(closed));
         const auto show = actInJs("desktopWindowShow", {});
-        if (show.empty() && survived) SendMessageW(main, WM_CLOSE, 0, 0);
-        record("desktop windows: closing the main window with another open hides it without asking to quit",
-               show.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 0, show);
+        if (!show.empty() || !survived) {
+          record("desktop windows: show, Mica, minimize and fullscreen restore", false, show);
+          actInJs("desktopWindowCleanup", {});
+          done();
+          return;
+        }
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: a hidden palette does not prevent a quit request and the veto keeps the main window open",
+               IsWindowVisible(main) && !IsWindowVisible(sibling) && probeNumber("desktopWindow.quitRequests") == 1, "");
+        const auto keep = actInJs("desktopWindowKeepRunning", {});
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: keepRunning leaves the host alive with no visible windows",
+               keep.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 1, keep);
+        const auto both = actInJs("desktopWindowShowBoth", {});
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: closing the main window with another visible hides it without asking to quit",
+               both.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 0, both);
         const auto destroy = actInJs("desktopWindowDestroy", {});
         if (!destroy.empty()) actInJs("desktopWindowCleanup", {});
         waitUntil([sibling, main] {

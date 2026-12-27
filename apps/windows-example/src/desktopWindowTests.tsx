@@ -178,10 +178,21 @@ export const desktopWindowActions = {
     sibling.setFullscreen(false)
     check(!sibling.isFullscreen && events === 'enterexit', 'fullscreen state or listener order')
     checkFrame(sibling, { ...sibling.getFrame(), width: 420, height: 300 })
+    sibling.hide()
     DesktopApp.setShouldQuitHandler(() => {
       state.quitRequests++
       return false
     })
+  },
+  desktopWindowKeepRunning() {
+    DesktopWindowManager.setLastWindowClosePolicy('keepRunning')
+  },
+  desktopWindowShowBoth() {
+    DesktopApp.show()
+    DesktopWindowManager.setLastWindowClosePolicy('quit')
+    state.quitRequests = 0
+    sibling.show()
+    check(sibling.isVisible, 'missing visible sibling')
   },
   desktopWindowDestroy() {
     check(state.closed === 'abc' && state.unmounts === 1 && state.updated, 'close order, unmount or sibling update')
@@ -201,6 +212,7 @@ export const desktopWindowActions = {
   },
   desktopWindowCleanup() {
     DesktopApp.show()
+    DesktopWindowManager.setLastWindowClosePolicy('quit')
     DesktopApp.setShouldQuitHandler(undefined)
     first?.destroy()
     sibling?.destroy()
