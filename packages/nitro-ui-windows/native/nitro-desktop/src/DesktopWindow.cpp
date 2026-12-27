@@ -252,6 +252,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     if (options.alwaysOnTop) presenter.IsAlwaysOnTop(*options.alwaysOnTop);
     setClosable(options.closable.value_or(true));
     geometry.initialize(hwnd, options);
+    window->updateScale();
     if (options.fullscreen.value_or(false)) setFullscreen(true, true);
     if (options.show.value_or(true)) show();
     lastFrame = geometry.frame();
@@ -266,6 +267,8 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
       state->pendingFrame = false;
       if (IsIconic(state->hwnd)) return;
       state->geometry.applyRestoredFrame();
+      if (!state->window->native().host.XamlRoot()) state->window->updateScale();
+      if (state->closed) return;
       state->updateTitleBarInput();
       const auto frame = state->geometry.frame();
       const auto old = std::exchange(state->lastFrame, frame);

@@ -42,6 +42,8 @@ public:
   void close();
   /** The display scale the window's XamlRoot reports (1.0 = 96 DPI). */
   double systemScale() const;
+  /** Refresh layout after placing a hidden window, before its XamlRoot can report DPI changes. */
+  void updateScale();
 
   /**
    Where a window is on the desktop: its restored frame (workspace coordinates, physical pixels), whether it is maximized
@@ -73,7 +75,6 @@ public:
   static std::optional<bool> themeOverride();
 
 private:
-  void updateScale();
   void hostSizeChanged();
 
   std::shared_ptr<NativeWindow> _native;
