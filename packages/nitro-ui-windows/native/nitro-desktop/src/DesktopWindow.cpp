@@ -121,6 +121,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
   bool fullscreen = false;
   bool transitioning = false;
   bool asking = false;
+  bool visibleAtCloseRequest = false;
   bool finishing = false;
   bool closed = false;
   bool pendingFrame = false;
@@ -283,6 +284,8 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     if (finishing || asking) return;
     if (shouldClose) {
       auto handler = *shouldClose;
+      // A close handler may hide the window before allowing the close or calling destroy().
+      visibleAtCloseRequest = IsWindowVisible(hwnd);
       asking = true;
       bool allow = true;
       try {
@@ -291,14 +294,17 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
         GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
       }
       asking = false;
-      if (!allow || closed) return;
+      if (!allow || closed) {
+        visibleAtCloseRequest = false;
+        return;
+      }
     }
     finish(true);
   }
 
   void finish(bool notify, bool nativeDestroyed = false) {
     if (std::exchange(finishing, true)) return;
-    const bool wasVisible = IsWindowVisible(hwnd);
+    const bool wasVisible = visibleAtCloseRequest || IsWindowVisible(hwnd);
     geometry.save();
     RemoveWindowSubclass(hwnd, windowProc, 1);
     open.erase(hwnd);

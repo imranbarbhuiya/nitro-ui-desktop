@@ -223,6 +223,10 @@ export const desktopWindowActions = {
     first = createDesktopWindow({}, () => <View />)
     DesktopApp.hide()
     check(!sibling.isVisible && first.isVisible && state.quitRequests === 0, 'hiding the main window requested a quit')
+    first.setShouldCloseHandler(() => {
+      first.hide()
+      return true
+    })
     first.close()
     check(DesktopWindowManager.getOpenWindowCount() === 1, 'expected only the hidden palette')
   },
