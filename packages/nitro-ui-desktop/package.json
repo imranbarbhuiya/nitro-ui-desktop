@@ -1,6 +1,6 @@
 {
   "name": "nitro-ui-desktop",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "description": "Desktop APIs for NitroUI on macOS and Windows, plus native AppKit controls on macOS.",
   "homepage": "https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-desktop#readme",
   "bugs": "https://github.com/imranbarbhuiya/nitro-ui-desktop/issues",
@@ -19,8 +19,8 @@
     "react": "19.3.0"
   },
   "peerDependencies": {
-    "nitro-ui-macos": "0.0.12",
-    "nitro-ui-windows": "0.0.12"
+    "nitro-ui-macos": "0.0.13",
+    "nitro-ui-windows": "0.0.13"
   },
   "peerDependenciesMeta": {
     "nitro-ui-macos": { "optional": true },
