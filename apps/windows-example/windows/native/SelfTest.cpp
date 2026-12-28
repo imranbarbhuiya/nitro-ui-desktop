@@ -54,6 +54,7 @@
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
+#include <NitroWidgets/TapAreas.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
 #include <appmodel.h>
@@ -88,6 +89,7 @@
 #include <string>
 #include <future>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 #include <winrt/Windows.Data.Xml.Dom.h>
@@ -1159,6 +1161,7 @@ public:
         {"gallery", [this](Done done) { checkGallery(std::move(done)); }},
         {"glass", [this](Done done) { checkGlass(std::move(done)); }},
         {"links", [this](Done done) { checkLinks(std::move(done)); }},
+        {"widget links", [this](Done done) { checkWidgetLinks(std::move(done)); }},
         {"refusals", [this](Done done) { checkRefusals(std::move(done)); }},
         {"linkLaunch", [this](Done done) { checkLinkLaunch(std::move(done)); }},
         {"scroll", [this](Done done) { checkScroll(std::move(done)); }},
@@ -2463,6 +2466,42 @@ private:
             done();
           });
     });
+  }
+
+  /** A widget is a picture, cut so that every link in it gets a tap target of its own. */
+  void checkWidgetLinks(Done done) {
+    using margelo::nitro::widgets::TapArea;
+    const auto cut = [](const std::vector<TapArea>& links) { return margelo::nitro::widgets::cutTapAreas({0, 0, 100, 60, "app"}, links); };
+    // The URL a tap at a point leads to. The parts must fill their area, or the picture would shift.
+    const std::function<std::string(const TapArea&, uint32_t, uint32_t)> at = [&at](const TapArea& area, uint32_t x, uint32_t y) -> std::string {
+      if (area.parts.empty()) return area.url;
+      uint32_t edge = area.across ? area.left : area.top;
+      std::string found = "nothing";
+      for (const auto& part : area.parts) {
+        const bool fits = area.across ? part.left == edge && part.top == area.top && part.bottom == area.bottom
+                                      : part.top == edge && part.left == area.left && part.right == area.right;
+        if (!fits) return "a gap";
+        edge = area.across ? part.right : part.bottom;
+        if (x >= part.left && x < part.right && y >= part.top && y < part.bottom) found = at(part, x, y);
+      }
+      return edge == (area.across ? area.right : area.bottom) ? found : "a gap";
+    };
+    const auto expect = [&](const std::string& name, const std::vector<TapArea>& links, const std::vector<std::tuple<uint32_t, uint32_t, std::string>>& taps) {
+      const auto whole = cut(links);
+      std::string wrong;
+      for (const auto& [x, y, url] : taps) {
+        if (const auto got = at(whole, x, y); got != url) wrong += format("(%u, %u) opens %s, not %s. ", x, y, got.c_str(), url.c_str());
+      }
+      record("widgets: " + name, wrong.empty(), wrong.empty() ? "every tap leads to its link" : wrong);
+    };
+    expect("a widget without links opens the app", {}, {{0, 0, "app"}, {99, 59, "app"}});
+    expect("a link in the middle leaves the rest to the app", {{20, 10, 80, 50, "a"}}, {{50, 30, "a"}, {5, 30, "app"}, {90, 30, "app"}, {50, 5, "app"}, {50, 55, "app"}});
+    expect("links stacked beside a taller one each open their own", {{0, 0, 40, 60, "tall"}, {50, 0, 100, 18, "1"}, {50, 20, 100, 38, "2"}, {50, 40, 100, 58, "3"}},
+           {{10, 5, "tall"}, {10, 55, "tall"}, {45, 30, "app"}, {60, 5, "1"}, {60, 30, "2"}, {60, 50, "3"}, {60, 19, "app"}, {60, 59, "app"}});
+    expect("two columns of links with different heights", {{0, 0, 50, 20, "a"}, {0, 20, 50, 60, "b"}, {50, 0, 100, 40, "c"}, {50, 40, 100, 60, "d"}},
+           {{10, 10, "a"}, {10, 30, "b"}, {60, 30, "c"}, {60, 50, "d"}});
+    expect("a link that reaches past the widget is cut off", {{90, 50, 200, 200, "a"}}, {{95, 55, "a"}, {50, 30, "app"}});
+    done();
   }
 
   void checkLinks(Done done) {

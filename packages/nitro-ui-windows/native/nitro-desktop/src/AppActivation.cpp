@@ -187,6 +187,13 @@ void app::observeActivations() {
   }
 }
 
+void app::open(const std::string& url) {
+  HybridDesktopApp::activate();
+  if (url.empty()) return;
+  renderer::HybridApplication::openURL(url);
+  urls.push(std::string(url));
+}
+
 void app::exitWhenReady(std::function<void()> exit) {
   if (redirects == 0) {
     exit();

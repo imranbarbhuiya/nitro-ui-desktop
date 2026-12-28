@@ -10,6 +10,9 @@
 //                        http://127.0.0.1:8081; see nitro-ui-dev). `-NitroUITestRun YES` neither saves the bundle nor
 //                        remembers the server.
 //   <App>.exe -NitroUINoDevServer YES   (Debug) runs main.js next to the exe instead.
+//   <App>.exe -NitroUIWidgetProvider   serves the app's widgets to the Widgets Board, without a window. Windows starts it.
+//   <App>.exe -NitroUIWidgetOpen [url]   opens the app from a widget, in the copy that runs if there is one.
+//   <App>.exe -NitroUIWidgetPreview <directory>   draws the app's widgets into PNG files there and exits.
 //   <App>.exe --probe    runs a built-in script that checks the runtime without a window, prints NITRO_PROBE_RESULT and exits.
 //
 // Environment:
@@ -35,6 +38,10 @@
 #include <NitroWindows/AppHost.hpp>
 #if defined(NITRO_WINDOWS_DESKTOP)
 #include <NitroDesktop/AppHostHooks.hpp>
+#endif
+#if defined(NITRO_WINDOWS_WIDGETS)
+#include <NitroWidgets/AppOpening.hpp>
+#include <NitroWidgets/WidgetHost.hpp>
 #endif
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
 #include <DevHost.hpp>
@@ -353,6 +360,9 @@ struct Host {
       consoleTornDown = CreateEventW(nullptr, TRUE, FALSE, nullptr);
       SetConsoleCtrlHandler(onConsoleControl, TRUE);
     }
+#if defined(NITRO_WINDOWS_WIDGETS)
+    margelo::nitro::widgets::receiveOpens([this](const std::string& url) { openFromWidget(url); });
+#endif
 #if defined(NITRO_WINDOWS_DESKTOP)
     margelo::nitro::desktop::app::prepare([this] {
       if (!closing && !shutDown) startRuntime();
@@ -371,6 +381,23 @@ struct Host {
     startRuntime();
 #endif
   }
+
+#if defined(NITRO_WINDOWS_WIDGETS)
+  /** A click on one of the app's widgets while the app runs. */
+  void openFromWidget(const std::string& url) {
+    if (closing || shutDown) return;
+#if defined(NITRO_WINDOWS_DESKTOP)
+    margelo::nitro::desktop::app::open(url);
+#else
+    if (window) {
+      const HWND hwnd = window->native().hwnd;
+      ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+      SetForegroundWindow(hwnd);
+    }
+    if (!url.empty()) renderer::HybridApplication::openURL(url);
+#endif
+  }
+#endif
 
   void startRuntime() {
     // requestAnimationFrame ticks on CompositionTarget::Rendering.
@@ -945,8 +972,8 @@ bool attachParentConsole() {
   return true;
 }
 
-/** The runtime without a window, on a Windows.System DispatcherQueue thread. */
-int runProbe() {
+/** Makes this thread the UI thread of a process without XAML, on a Windows.System DispatcherQueue. */
+winrt::Windows::System::DispatcherQueueController startWindowlessUIThread() {
   winrt::init_apartment(winrt::apartment_type::single_threaded);
   DispatcherQueueOptions options{sizeof(DispatcherQueueOptions), DQTYPE_THREAD_CURRENT, DQTAT_COM_STA};
   winrt::Windows::System::DispatcherQueueController controller{nullptr};
@@ -954,6 +981,12 @@ int runProbe() {
       CreateDispatcherQueueController(options, reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(controller))));
   auto queue = controller.DispatcherQueue();
   margelo::nitro::windows::registerUIThread([queue](std::function<void()>&& task) { return enqueueGuarded(queue, std::move(task)); });
+  return controller;
+}
+
+/** The runtime without a window. */
+int runProbe() {
+  const auto controller = startWindowlessUIThread();
   int exitCode = 0;
   try {
     margelo::nitro::runtime::JSRuntime runtime([] { nitroWindowsRegisterModules(); });
@@ -969,6 +1002,32 @@ int runProbe() {
   controller.ShutdownQueueAsync();
   return exitCode;
 }
+
+#if defined(NITRO_WINDOWS_WIDGETS)
+/** The widget bundle in a runtime of its own: serves the Widgets Board, or draws previews into `previews`. */
+int runWidgets(const std::optional<std::filesystem::path>& previews) {
+  const auto controller = startWindowlessUIThread();
+  std::unique_ptr<margelo::nitro::runtime::JSRuntime> runtime;
+  const margelo::nitro::widgets::WidgetScript script{
+      .load =
+          [&runtime] {
+            runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
+            // The bundle carries the framework it uses. The unit compiled into the executable has React and the views too.
+            runtime->setStaticFramework(nullptr);
+            const auto bundle = exeDirectory() / (margelo::nitro::runtime::JSRuntime::hasStaticFramework() ? L"widgets.hbc" : L"widgets.js");
+            runtime->runFile(utf8(bundle), utf8(bundle.filename()));
+          },
+      .unload =
+          [&runtime] {
+            margelo::nitro::windows::runRuntimeTeardownHooks();
+            runtime.reset();
+          },
+  };
+  const int exitCode = previews.has_value() ? margelo::nitro::widgets::previewWidgets(script, *previews) : margelo::nitro::widgets::serveWidgets(script);
+  controller.ShutdownQueueAsync();
+  return exitCode;
+}
+#endif
 
 /** Where the Windows App SDK runtime comes from. */
 enum class RuntimeSource {
@@ -1184,6 +1243,20 @@ void AppHost::exit(int code) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   quietCrashes();
+#if defined(NITRO_WINDOWS_WIDGETS)
+  for (int index = 1; index < __argc; ++index) {
+    const std::wstring_view argument = __wargv[index];
+    if (argument == L"-NitroUIWidgetProvider") {
+      margelo::nitro::widgets::logToFile();
+      return runWidgets(std::nullopt);
+    }
+    if (argument == L"-NitroUIWidgetPreview" && index + 1 < __argc) {
+      attachParentConsole();
+      return runWidgets(std::filesystem::absolute(__wargv[index + 1]));
+    }
+  }
+  if (margelo::nitro::widgets::handToRunningApp()) return 0;
+#endif
   consoleAttached = attachParentConsole();
   SetConsoleOutputCP(CP_UTF8);
   SetThreadDescription(GetCurrentThread(), L"Main Thread");

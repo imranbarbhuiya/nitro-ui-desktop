@@ -48,16 +48,18 @@ describe('discoverModules', () => {
     }
   })
 
-  test('leaves out the WidgetKit packages, which have no native code to call on Windows', async () => {
+  test('links the view trees widgets draw before nitro-ui-widgets, though the app does not depend on them', async () => {
     const app = await mkdtemp(join(tmpdir(), 'windows-widgets-'))
     try {
-      const directory = join(app, 'node_modules/nitro-ui-widgets')
-      await mkdir(directory, { recursive: true })
       await writeFile(join(app, 'package.json'), JSON.stringify({ dependencies: { 'nitro-ui-widgets': '0.8.0' } }))
-      await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'nitro-ui-widgets', version: '0.8.0' }))
-      await writeFile(join(directory, 'nitro.json'), JSON.stringify({ environment: 'bare', cxxNamespace: ['widgets'], apple: { moduleName: 'NitroWidgets' } }))
+      for (const [name, moduleName] of [['nitro-ui-widgets', 'NitroWidgets'], ['nitro-ui-swiftui', 'NitroUISwiftUI']] as const) {
+        const directory = join(app, 'node_modules', name)
+        await mkdir(directory, { recursive: true })
+        await writeFile(join(directory, 'package.json'), JSON.stringify({ name: name, version: '0.8.0' }))
+        await writeFile(join(directory, 'nitro.json'), JSON.stringify({ environment: 'bare', cxxNamespace: ['widgets'], apple: { moduleName: moduleName } }))
+      }
       const { modules, skipped } = await discover(app)
-      expect(modules.some((module) => module.lib === 'NitroWidgets')).toBe(false)
+      expect(modules.filter((module) => module.framework === false).map((module) => module.lib)).toEqual(['NitroUISwiftUI', 'NitroWidgets'])
       expect(skipped).toEqual([])
     } finally {
       await rm(app, { recursive: true, force: true })

@@ -1,11 +1,13 @@
-import { createHash } from 'node:crypto'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
+import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
+import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
+import { comClassId } from './comClassId'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
 import { devEnvironmentCachePath, STAGE_DIRECTORY } from './prepare'
@@ -14,7 +16,8 @@ import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, vsCppComponentName, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
-import { restorePackages, tarExecutable, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
+import { WIDGET_PREVIEW_ARGUMENT, WIDGET_PROVIDER_ARGUMENT, widgetBundleName } from './widgets'
+import { restorePackages, tarExecutable, WIDGETS_PACKAGE, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
 
 export type PackageFormat = 'zip' | 'msix' | 'folder'
 
@@ -136,28 +139,127 @@ export function withRegFreeWinRT(manifest: string, servers: readonly InProcessSe
 
 export const MSIX_LOGOS = { store: 'StoreLogo.png', square44: 'Square44x44Logo.png', square150: 'Square150x150Logo.png' } as const
 
+const EXTENSION_NAMESPACES = {
+  desktop: 'http://schemas.microsoft.com/appx/manifest/desktop/windows10',
+  uap3: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/3',
+  com: 'http://schemas.microsoft.com/appx/manifest/com/windows10',
+} as const
+
 /** The newest Windows release the generated package manifest says it was tested on. */
 export const MAX_VERSION_TESTED = '10.0.26100.0'
 
-// The app's COM server must keep the same CLSID across updates and architecture changes.
-function notificationActivatorId(appId: string, publisher: string): string {
-  const bytes = createHash('sha256').update(`NitroDesktop.Toast\0${appId}\0${publisher}`).digest()
-  bytes[6] = (bytes.readUInt8(6) & 0x0f) | 0x80 // UUIDv8
-  bytes[8] = (bytes.readUInt8(8) & 0x3f) | 0x80
-  const hex = bytes.toString('hex', 0, 16).toUpperCase()
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+/** The `windows.activatableClass.proxyStub` extensions of a `package.appxfragment`, as they are written there. */
+export function parseProxyStubs(xml: string): string[] {
+  const source = xml.replace(/<!--[\s\S]*?-->/g, '')
+  return [...source.matchAll(/<Extension\b([^>]*)>[\s\S]*?<\/Extension>/g)]
+    .filter((extension) => attribute(extension[1] ?? '', 'Category') === 'windows.activatableClass.proxyStub')
+    .map((extension) => extension[0])
+}
+
+/** What an app's MSIX needs for its widgets to show on the Widgets Board. */
+export interface PackagedWidgets {
+  declarations: readonly WidgetDeclaration[]
+  /** From `parseProxyStubs`: how the Widgets Board, another process, calls the app's provider. */
+  proxyStubs: readonly string[]
+  /** The kinds with a `widgetPicture` for each theme among the assets. The others show the app's logo when adding them. */
+  pictured: ReadonlySet<string>
+}
+
+type WidgetTheme = 'light' | 'dark'
+
+function widgetPicture(kind: string, theme: WidgetTheme): string {
+  return `Widget-${kind}-${theme}.png`
+}
+
+/**
+ * Has the app draw its widgets, and puts the picture Windows shows when adding each one into `assets`. Only this PC's own
+ * architecture can run here, with the Windows App Runtime installed, so a failure costs the pictures and not the package.
+ */
+async function drawWidgetPictures(options: { executable: string; assets: string; arch: WindowsArch; widgets: readonly WidgetDeclaration[] }): Promise<ReadonlySet<string>> {
+  if (options.widgets.length === 0) return new Set()
+  const drawn = join(options.assets, '..', '..', 'widget-pictures')
+  try {
+    if (options.arch !== (await hostArch())) throw new Error(`this PC cannot run the ${options.arch} build`)
+    await rm(drawn, { recursive: true, force: true })
+    const app = Bun.spawn([options.executable, WIDGET_PREVIEW_ARGUMENT, drawn], { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 })
+    const [problem, code] = await Promise.all([new Response(app.stderr).text(), app.exited])
+    if (code !== 0) throw new Error(problem.trim() === '' ? `the app exited with code ${code}` : problem.trim())
+    for (const { kind, families } of options.widgets) {
+      const family = families.includes('medium') ? 'medium' : families[0]
+      for (const theme of ['light', 'dark'] as const) await cp(join(drawn, `${kind}-${family}-${theme}.png`), join(options.assets, widgetPicture(kind, theme)))
+    }
+    return new Set(options.widgets.map((widget) => widget.kind))
+  } catch (error) {
+    console.warn(`[nitro-ui-windows] The Widgets Board will show the app's logo as the widgets' preview: ${error instanceof Error ? error.message : String(error)}`)
+    return new Set()
+  } finally {
+    await rm(drawn, { recursive: true, force: true })
+  }
+}
+
+function widgetDefinition(declaration: WidgetDeclaration, pictured: boolean): string {
+  const name = escapeXml(declaration.displayName)
+  const sizes = declaration.families.map((family) => `                      <Capability><Size Name="${family}" /></Capability>`).join('\n')
+  const screenshots = (file: string) => `                      <Screenshots>
+                        <Screenshot Path="Assets\\${escapeXml(file)}" DisplayAltText="${name}" />
+                      </Screenshots>`
+  const theme = (element: string, value: WidgetTheme) => (pictured ? `                      <${element}>
+${screenshots(widgetPicture(declaration.kind, value))}
+                      </${element}>` : `                      <${element} />`)
+  return `                  <Definition Id="${escapeXml(declaration.kind)}" DisplayName="${name}" Description="${escapeXml(declaration.description)}">
+                    <Capabilities>
+${sizes}
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons>
+                        <Icon Path="Assets\\${MSIX_LOGOS.square44}" />
+                      </Icons>
+${screenshots(pictured ? widgetPicture(declaration.kind, 'light') : MSIX_LOGOS.square150)}
+${theme('DarkMode', 'dark')}
+${theme('LightMode', 'light')}
+                    </ThemeResources>
+                  </Definition>`
+}
+
+/** Registers the app as a widget provider: Windows starts the COM class when the Widgets Board needs a widget. */
+function widgetExtension(displayName: string, classId: string, widgets: PackagedWidgets): string {
+  return `        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="${displayName}" Id="NitroUIWidgets" PublicFolder="Assets">
+            <uap3:Properties>
+              <WidgetProvider>
+                <ProviderIcons>
+                  <Icon Path="Assets\\${MSIX_LOGOS.square44}" />
+                </ProviderIcons>
+                <Activation>
+                  <CreateInstance ClassId="${classId}" />
+                </Activation>
+                <Definitions>
+${widgets.declarations.map((widget) => widgetDefinition(widget, widgets.pictured.has(widget.kind))).join('\n')}
+                </Definitions>
+              </WidgetProvider>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>`
+}
+
+function comServer(options: { executable: string; displayName: string; argument: string; classId: string }): string {
+  return `            <com:ExeServer Executable="${options.executable}" DisplayName="${options.displayName}" Arguments="${options.argument}">
+              <com:Class Id="${options.classId}" DisplayName="${options.displayName}" />
+            </com:ExeServer>`
 }
 
 /** The MSIX `AppxManifest.xml`: a full-trust desktop app that carries the Windows App Runtime and registers its classes. */
 export function appxManifest(options: {
-  config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows'>
+  config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows' | 'scheme'>
   servers: readonly InProcessServer[]
   /** Only apps linked with nitro-ui-desktop opt into launch at login and notification activation. */
   desktop?: boolean
+  /** Only for apps with widgets the Widgets Board can show. */
+  widgets?: PackagedWidgets
   /** x64 when left out. */
   arch?: WindowsArch
 }): string {
-  const { config } = options
+  const { config, desktop, widgets } = options
   const extensions = options.servers
     .map((server) => {
       const classes = server.classes
@@ -174,31 +276,49 @@ export function appxManifest(options: {
     })
     .join('\n')
   const displayName = escapeXml(config.displayName)
-  const activator = notificationActivatorId(config.appId, config.publisher)
-  const appExtensions = options.desktop ? `
-      <Extensions>
-        <desktop:Extension Category="windows.startupTask" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
+  const executable = `${escapeXml(config.name)}.exe`
+  const appExtensions: string[] = []
+  const comServers: string[] = []
+  const namespaces: (keyof typeof EXTENSION_NAMESPACES)[] = []
+  if (config.scheme !== undefined) {
+    // Windows compares schemes without case, and takes only lowercase names here.
+    appExtensions.push(`        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="${escapeXml(config.scheme.toLowerCase())}" />
+        </uap:Extension>`)
+  }
+  if (desktop) {
+    const activator = comClassId('NitroDesktop.Toast', config.appId, config.publisher)
+    namespaces.push('desktop')
+    appExtensions.push(`        <desktop:Extension Category="windows.startupTask" Executable="${executable}" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false" DisplayName="${displayName}" />
         </desktop:Extension>
         <desktop:Extension Category="windows.toastNotificationActivation">
           <desktop:ToastNotificationActivation ToastActivatorCLSID="${activator}" />
-        </desktop:Extension>
-        <com:Extension Category="windows.comServer">
+        </desktop:Extension>`)
+    comServers.push(comServer({ executable: executable, displayName: displayName, argument: '----AppNotificationActivated:', classId: activator }))
+  }
+  if (widgets !== undefined) {
+    const provider = comClassId('NitroUI.Widgets', config.appId, config.publisher)
+    namespaces.push('uap3')
+    appExtensions.push(widgetExtension(displayName, provider, widgets))
+    comServers.push(comServer({ executable: executable, displayName: displayName, argument: WIDGET_PROVIDER_ARGUMENT, classId: provider }))
+  }
+  if (comServers.length > 0) {
+    namespaces.push('com')
+    appExtensions.push(`        <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer Executable="${escapeXml(config.name)}.exe" DisplayName="${displayName}" Arguments="----AppNotificationActivated:">
-              <com:Class Id="${activator}" DisplayName="${displayName}" />
-            </com:ExeServer>
+${comServers.join('\n')}
           </com:ComServer>
-        </com:Extension>
-      </Extensions>` : ''
+        </com:Extension>`)
+  }
+  const applicationExtensions = appExtensions.length === 0 ? '' : `\n      <Extensions>\n${appExtensions.join('\n')}\n      </Extensions>`
+  const packageExtensions = [...(widgets?.proxyStubs.map((stub) => `    ${stub}`) ?? []), extensions].join('\n')
   return `<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  ${options.desktop ? `xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
-  ` : ''}IgnorableNamespaces="uap rescap${options.desktop ? ' desktop com' : ''}">
+  ${namespaces.map((name) => `xmlns:${name}="${EXTENSION_NAMESPACES[name]}"\n  `).join('')}IgnorableNamespaces="${['uap', 'rescap', ...namespaces].join(' ')}">
   <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
@@ -213,14 +333,14 @@ export function appxManifest(options: {
   </Resources>
   <Applications>
     <Application Id="App" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${appExtensions}
+      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${applicationExtensions}
     </Application>
   </Applications>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
   <Extensions>
-${extensions}
+${packageExtensions}
   </Extensions>
 </Package>
 `
@@ -378,11 +498,11 @@ export function vcRuntimeNote(crtFolder: string, files: readonly string[]): stri
  * package's licence and notices (WinUI's NOTICE.txt included), WebView2's licence and notice when its DLL ships, and a
  * note on the C++ runtime. Names are `<package>.<file>`.
  */
-async function addLicenses(layout: string, packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<string[]> {
+async function addLicenses(layout: string, runtimePackages: readonly string[], packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<string[]> {
   const licenses = join(layout, 'licenses')
   await mkdir(licenses, { recursive: true })
   const written: string[] = []
-  const sources: string[] = [...RUNTIME_PACKAGES]
+  const sources: string[] = [...runtimePackages]
   if (await fileExists(join(layout, 'Microsoft.Web.WebView2.Core.dll'))) sources.push('Microsoft.Web.WebView2')
   for (const id of sources) {
     const directory = packages.get(id)
@@ -494,11 +614,13 @@ async function packagingTools(root: string, arch: WindowsArch): Promise<Packagin
  * resources into `resources.pri` under `indexName`, and writes the licences of what it copied into `licenses\`.
  * Returns the runtime's classes.
  */
-async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; arch: WindowsArch; verbose?: boolean }): Promise<InProcessServer[]> {
-  const packages = await restorePackages(WINDOWS_APP_SDK_PACKAGES)
+async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; arch: WindowsArch; widgets: boolean; verbose?: boolean }): Promise<{ servers: InProcessServer[]; proxyStubs: string[] }> {
+  const packages = await restorePackages(options.widgets ? [...WINDOWS_APP_SDK_PACKAGES, WIDGETS_PACKAGE] : WINDOWS_APP_SDK_PACKAGES)
+  const proxyStubs: string[] = []
+  const runtimePackages: string[] = options.widgets ? [...RUNTIME_PACKAGES, WIDGETS_PACKAGE.id] : [...RUNTIME_PACKAGES]
   const servers: InProcessServer[] = []
   const priFiles: string[] = []
-  for (const id of RUNTIME_PACKAGES) {
+  for (const id of runtimePackages) {
     const directory = packages.get(id)
     if (directory === undefined) throw new Error(`Internal error: ${id} was not restored.`)
     const framework = join(directory, 'runtimes-framework')
@@ -508,7 +630,14 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
       filter: (source) => EXCLUDED_RUNTIME_FILES.has(basename(source).toLowerCase()) === false,
     })
     priFiles.push(...(await readdir(native)).filter((file) => file.toLowerCase().endsWith('.pri')))
-    servers.push(...parseFragment(await readFile(join(framework, 'package.appxfragment'), 'utf8')))
+    const fragment = await readFile(join(framework, 'package.appxfragment'), 'utf8')
+    servers.push(...parseFragment(fragment))
+    if (id === WIDGETS_PACKAGE.id) {
+      proxyStubs.push(...parseProxyStubs(fragment))
+      // The Widgets Board calls the provider through this metadata. Without it, adding a widget fails.
+      const metadata = 'Microsoft.Windows.Widgets.winmd'
+      await cp(join(directory, 'metadata', metadata), join(layout, metadata))
+    }
   }
   if ((await fileExists(join(layout, 'resources.pri'))) === true) {
     throw new Error('The build output already has a resources.pri, which packaging would replace.')
@@ -533,8 +662,8 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
   }
   // packagingTools has checked that the redist holds all of crtFilesFor(arch), and kept only the DLLs an `arch` process loads.
   for (const file of tools.crtFiles) await cp(join(tools.crtDirectory, file), join(layout, file))
-  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: tools.crtFiles })
-  return presentServers(servers, await readdir(layout))
+  await addLicenses(layout, runtimePackages, packages, { folder: basename(tools.crtDirectory), files: tools.crtFiles })
+  return { servers: presentServers(servers, await readdir(layout)), proxyStubs: proxyStubs }
 }
 
 async function sign(file: string, thumbprint: string, tools: PackagingTools, options: { timestampUrl?: string; verbose?: boolean; root: string }): Promise<void> {
@@ -549,6 +678,9 @@ async function sign(file: string, thumbprint: string, tools: PackagingTools, opt
     throw new Error(`signtool could not sign ${displayPath(file)}:\n${output}${hint}`)
   }
 }
+
+/** What a build linked and bundled, from its record. */
+const recordedFeaturesSchema = z.object({ desktop: z.boolean(), widgets: z.array(widgetDeclarationSchema) })
 
 /**
  * The Release executable `--skip-build` packages, refused unless `build` recorded its output (the executable, main.hbc,
@@ -575,8 +707,8 @@ async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch
   const current = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(join(executable, '..'), config) })
   const problem = outputStampProblem(recorded, current, displayPath(executable))
   if (problem !== undefined) throw new Error(problem)
-  const desktop = recorded !== null && typeof recorded === 'object' && 'desktop' in recorded && recorded.desktop === true
-  return { executablePath: executable, desktop: desktop, config: config, configuration: 'Release', arch: arch }
+  const features = recordedFeaturesSchema.parse(recorded)
+  return { executablePath: executable, desktop: features.desktop, widgets: features.widgets, config: config, configuration: 'Release', arch: arch }
 }
 
 /**
@@ -668,8 +800,11 @@ async function packageLocked(options: PackageOptions, password: string | undefin
   await rm(layout, { recursive: true, force: true })
   await mkdir(layout, { recursive: true })
   await copyBuildOutput(join(executable, '..'), layout, config)
+  // The Widgets Board reads widgets from an installed package only.
+  const widgets = msix ? built.widgets : []
+  if (widgets.length === 0) await rm(join(layout, widgetBundleName(true)), { force: true })
   // An MSIX's resource map is named after the package; an unpackaged app's after the app.
-  const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, arch: arch, verbose: options.verbose })
+  const { servers, proxyStubs } = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, arch: arch, widgets: widgets.length > 0, verbose: options.verbose })
   // One architecture throughout: an x64 DLL in an ARM64 app (or the reverse) would fail only when something loads it.
   const foreign = await foreignBinaries(layout, arch)
   if (foreign.length > 0) {
@@ -688,7 +823,14 @@ async function packageLocked(options: PackageOptions, password: string | undefin
       if (await fileExists(override)) await cp(override, join(assets, file))
       else await writeFile(join(assets, file), placeholderLogo(size))
     }
-    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers, arch: arch, desktop: built.desktop }))
+    const pictured = await drawWidgetPictures({ executable: executable, assets: assets, arch: arch, widgets: widgets })
+    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({
+      config: config,
+      servers: servers,
+      arch: arch,
+      desktop: built.desktop,
+      widgets: widgets.length === 0 ? undefined : { declarations: widgets, proxyStubs: proxyStubs, pictured: pictured },
+    }))
     artifact = join(dist, `${base}.msix`)
     await rm(artifact, { force: true })
     await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })

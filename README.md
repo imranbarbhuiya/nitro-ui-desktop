@@ -1,6 +1,6 @@
 # NitroUI Desktop
 
-Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3, with desktop APIs on both and WidgetKit widgets on macOS. Your iOS and Android builds stay unchanged.
+Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3, with desktop APIs and widgets on both. Your iOS and Android builds stay unchanged.
 
 [![NitroUI Desktop Lab, the demo app](docs/desktop-lab.jpg)](https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/download/v0.0.2/desktop-lab.mp4)
 
@@ -12,7 +12,7 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and
 | --- | --- |
 | [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, [widgets](packages/nitro-ui-macos/docs/widgets.md), dev tools, bundler plugin, and CLI |
 | [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell, shortcuts and drag and drop on both platforms. Native AppKit controls on macOS |
-| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI for x64 and ARM64. See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
+| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, [widgets](packages/nitro-ui-macos/docs/widgets.md#on-windows), dev tools, bundler plugin and CLI for x64 and ARM64. See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
 
 ## Start
 
@@ -45,7 +45,7 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 - [CLI reference](packages/nitro-ui-macos/docs/cli.md) — every command and flag
 - [Configuration](packages/nitro-ui-macos/docs/configuration.md) — `macos/config.json` reference
 - [macOS-only code](packages/nitro-ui-macos/docs/macos-only-code.md) — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
-- [Widgets](packages/nitro-ui-macos/docs/widgets.md) — widgets on the Mac desktop and in Notification Center, from the same files as on iOS
+- [Widgets](packages/nitro-ui-macos/docs/widgets.md) — widgets on the Mac desktop, in Notification Center and on the Windows Widgets Board, from the same files as on iOS
 - [Desktop APIs](packages/nitro-ui-macos/docs/desktop-apis/index.md) — windows, menus, menu bar icon, dialogs, clipboard, notifications, shell, shortcuts, drag and drop
 - [Native controls](packages/nitro-ui-macos/docs/controls/index.md) — AppKit controls as React components
 - [Native modules on macOS](packages/nitro-ui-macos/docs/native-modules.md) — autolinking, overrides, tested libraries, writing macOS modules

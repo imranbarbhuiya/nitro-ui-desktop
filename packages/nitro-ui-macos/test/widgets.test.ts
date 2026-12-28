@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { widgetBuildVersion, widgetDataLocation, widgetEntitlements, widgetInfoPlist } from '../src/build'
-import { checkUniqueWidgets, findWidgetFiles, prepareWidgets, readWidgetDeclaration, widgetsSwiftSource, type WidgetDeclaration } from '../src/widgets'
+import { findWidgetFiles, readWidgetDeclaration, type WidgetDeclaration } from '#tooling/widgetSource'
+import { checkUniqueWidgets, prepareWidgets, widgetsSwiftSource } from '../src/widgets'
 import { notMacOS } from './macosOnly'
 
 const steps: WidgetDeclaration = { kind: 'steps', displayName: 'Steps', description: 'Steps today.', families: ['small'] }

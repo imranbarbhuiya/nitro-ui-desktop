@@ -9,7 +9,7 @@ Status legend:
 - `Windows equivalent`: implemented with WinUI 3 / Win32 semantics
 - `no-op by design`: accepted without throwing where the concept does not apply to Windows
 
-Totals: 288 `works`, 47 `Windows equivalent`, 20 `no-op by design`.
+Totals: 298 `works`, 50 `Windows equivalent`, 21 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -414,3 +414,29 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `WindowScene` | `addOnOpenURLListener()` | `Windows equivalent` | Calls back for each link the running app is asked to open. Windows starts a second process for a link, so links arrive only once `requestSingleInstanceLock()` from `nitro-ui-desktop` returned `true` |
 | `WindowScene` | `activationState` | `Windows equivalent` | The state of the window that `registerRoot` returned: `foregroundActive` for the foreground window (or a dialog or menu of the app over it), `foregroundInactive` for another shown one, `background` while it is minimized, hidden or closed, `unattached` once a reload replaced the scene |
 | `WindowScene` | `addOnActivationStateChangedListener()` | `works` | Calls back on each change; returning from `background` passes through `foregroundInactive`, as on iOS |
+
+## nitro-ui-swiftui
+
+Draws the app's widgets. The Widgets Board shows each as a picture.
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `SwiftUITree` | `constructor` | `works` | Laid out by SwiftUI's rules and drawn with Direct2D and DirectWrite, in Segoe UI and Segoe Fluent Icons |
+| `SwiftUITree` | `nodes` | `works` | The tree's nodes |
+| `SwiftUITree` | `root` | `works` | Index of the root node |
+
+## nitro-ui-widgets
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `WidgetProvider` | `constructor` | `works` | Serves timelines and placeholders to the Widgets Board, in a process of the app without a window |
+| `WidgetProvider` | `kind` | `works` | The kind declared in the MSIX at build time |
+| `Widgets` | `static reloadTimelines()` | `works` | Signals the widget process, which Windows starts if a widget is placed |
+| `Widgets` | `static reloadAllTimelines()` | `works` | The same, for every widget of the app |
+| `Widgets` | `static saveTimeline()` | `works` | Keeps the last timeline in the app's data folder |
+| `Widgets` | `static getSavedTimeline()` | `works` | Reads the timeline `saveTimeline` kept |
+| `Widgets` | `static getAppGroup()` | `no-op by design` | Always `undefined`: the app and its widgets share data without an App Group |
+| `Widgets` | `static setData()` | `Windows equivalent` | Stores the JSON in the app's data folder and reloads the widget |
+| `Widgets` | `static getData()` | `Windows equivalent` | Reads what `setData` stored, in the app and in its widgets |
+| `Widgets` | `static removeData()` | `Windows equivalent` | Removes what `setData` stored and reloads the widget |
+| `Widgets` | `static getPlacedWidgets()` | `works` | The app's widgets on the board, and an empty list outside an MSIX |

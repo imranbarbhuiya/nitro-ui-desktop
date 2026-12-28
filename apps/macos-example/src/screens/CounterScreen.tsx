@@ -1,17 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Platform } from 'nitro-ui-macos'
 import { Application, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
-import { Widgets } from 'nitro-ui-widgets'
 import { useExampleTheme } from '../theme'
 
 export function CounterScreen() {
   const theme = useExampleTheme()
   const [count, setCount] = useState(0)
-
-  // The count starts at 0 on each launch; the widget keeps the last one until the first tap.
-  useEffect(() => {
-    if (count > 0) Widgets.setData('counter', { count: count, updated: Date.now() })
-  }, [count])
 
   const incrementTap = useMemo(() => {
     const gesture = new TapGestureRecognizer()

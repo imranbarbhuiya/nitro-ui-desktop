@@ -2,9 +2,11 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
+import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
 import { hostArch, manifestArch, stageSuffix, type WindowsArch } from './arch'
+import { comClassId } from './comClassId'
 import { appManifestFileName, cmakeLists, modulesSource, resourceScript, toolchainFile, toolchainFileName } from './cmake'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { handWrittenClasses } from './implementations'
@@ -17,10 +19,12 @@ import { missingHermesCompilersMessage } from './hermesCompilers'
 import { generateStubs, type GeneratedLibrary, type StubReport } from './stubs'
 import { developerEnvironment, installedWindowsSdks, windowsKitsRoot, type DevEnvironment } from './toolchain'
 import { verifyInstalledVersions } from './versions'
+import { prepareWidgets } from './widgets'
 import {
   cppwinrtExecutable,
   generateProjection,
   restorePackages,
+  WIDGETS_PACKAGE,
   WINDOWS_APP_SDK_PACKAGES,
   WINDOWS_APP_SDK_VERSION,
   windowsAppSdkWinmds,
@@ -40,6 +44,8 @@ export interface PrepareResult {
   config: ResolvedWindowsConfig
   stageRoot: string
   modules: WindowsModule[]
+  /** The app's widgets for the Widgets Board. */
+  widgets: WidgetDeclaration[]
   stubs: StubReport[]
   /** Only on Windows: the developer environment and Windows SDK the build uses, for `arch`. */
   toolchain?: { dev: DevEnvironment; sdkVersion: string; arch: WindowsArch }
@@ -121,9 +127,10 @@ async function prepareWindowsAppSdk(options: {
   root: string
   stageRoot: string
   sdkVersion: string
+  widgets: boolean
   verbose?: boolean
 }): Promise<void> {
-  const packages = await restorePackages(WINDOWS_APP_SDK_PACKAGES, { log: (message) => console.log(message) })
+  const packages = await restorePackages(options.widgets ? [...WINDOWS_APP_SDK_PACKAGES, WIDGETS_PACKAGE] : WINDOWS_APP_SDK_PACKAGES, { log: (message) => console.log(message) })
   const nugetDirectory = join(options.stageRoot, 'nuget')
   for (const [id, directory] of packages) {
     await linkDirectory(join(nugetDirectory, id), directory, options.stageRoot)
@@ -249,6 +256,7 @@ export async function prepareWindows(
   for (const skipped of discovery.skipped) {
     console.warn(`[nitro-ui-windows] Skipping native module "${skipped.packageName}": ${skipped.reason}.`)
   }
+  const widgets = await prepareWidgets({ root: root, stageRoot: stageRoot, config: config, modules: discovery.modules })
   const nitrogen = await pinnedNitrogen(searchRoots)
   const passes: PassResult[] = []
   for (const module of discovery.modules) {
@@ -276,7 +284,7 @@ export async function prepareWindows(
   const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace, debugOnly: module.debugOnly }))
   await writeChanged(
     join(generated, 'NitroWindowsModules.cpp'),
-    modulesSource(cmakeModules, { appId: config.appId, displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
+    modulesSource(cmakeModules, { appId: config.appId, displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION, widgets: { scheme: config.scheme, classId: comClassId('NitroUI.Widgets', config.appId, config.publisher), declarations: widgets } }),
   )
   // The app's own native sources (windows/native/**/*.cpp), compiled into the executable.
   const appNative = join(root, APP_NATIVE_DIRECTORY)
@@ -316,12 +324,12 @@ export async function prepareWindows(
       throw new Error(`No complete Windows SDK${arch === 'arm64' ? ' with ARM64 libraries' : ''} is installed. Run \`nitro-ui-windows doctor\`.`)
     }
     await writeChanged(join(stageRoot, toolchainFileName(arch)), toolchainFile(dev.llvmBin, { root: kitsRoot, version: sdkVersion }, arch))
-    await prepareWindowsAppSdk({ root: root, stageRoot: stageRoot, sdkVersion: sdkVersion, verbose: options.verbose })
+    await prepareWindowsAppSdk({ root: root, stageRoot: stageRoot, sdkVersion: sdkVersion, widgets: discovery.modules.some((module) => module.packageName === 'nitro-ui-widgets'), verbose: options.verbose })
     toolchain = { dev: dev, sdkVersion: sdkVersion, arch: arch }
   } else if (options.quiet !== true && options.skipToolchain !== true) {
     console.log(`Not on Windows: wrote ${displayPath(stageRoot)} without the toolchain file or the Windows App SDK.`)
   }
 
   if (options.quiet !== true) console.log(prepareSummary(config, discovery.modules, stubs))
-  return { config: config, stageRoot: stageRoot, modules: discovery.modules, stubs: stubs, toolchain: toolchain, packages: packages }
+  return { config: config, stageRoot: stageRoot, modules: discovery.modules, widgets: widgets, stubs: stubs, toolchain: toolchain, packages: packages }
 }

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p widgets",
     "build": "nitro-ui-windows build",
     "build:release": "nitro-ui-windows build --release",
     "run": "nitro-ui-windows run",
@@ -25,6 +25,7 @@
     "nitro-ui-navigation": "0.8.0",
     "nitro-ui-renderer": "0.8.0",
     "nitro-ui-runtime": "0.8.0",
+    "nitro-ui-widgets": "0.8.0",
     "nitro-ui-windows": "workspace:*",
     "react": "19.3.0"
   },

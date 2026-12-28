@@ -46,6 +46,8 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridDesktopApp', 'HybridDesktopClipboard', 'HybridDesktopDialog', 'HybridDesktopMenu', 'HybridDesktopNotifications',
     'HybridDesktopShell', 'HybridDesktopShortcuts', 'HybridDesktopTray', 'HybridDesktopViewAttachment', 'HybridDesktopWindow',
   ],
+  NitroUISwiftUI: ['HybridSwiftUITree'],
+  NitroWidgets: ['HybridWidgetProvider', 'HybridWidgets'],
   NitroUINetworking: ['HybridFetchCancellation', 'HybridNetworking', 'HybridResponse', 'HybridWebSocket'],
   // Debug builds only (see DEBUG_MODULES).
   NitroUIDev: ['HybridDevBundles', 'HybridDevErrors', 'HybridDevLoadingView', 'HybridDevMenu', 'HybridDevToast'],
@@ -59,6 +61,8 @@ export const NATIVE_IMPLEMENTATION_DIRECTORIES: Readonly<Record<string, string>>
   NitroGlass: 'nitro-ui-glass/include/NitroGlass',
   NitroLinks: 'nitro-links/include/NitroLinks',
   NitroDesktop: 'nitro-desktop/include/NitroDesktop',
+  NitroUISwiftUI: 'nitro-ui-swiftui/include/NitroUISwiftUI',
+  NitroWidgets: 'nitro-ui-widgets/include/NitroWidgets',
   NitroUINetworking: 'nitro-networking/include/NitroUINetworking',
   NitroUIDev: 'nitro-ui-dev/include/NitroUIDev',
 }
@@ -114,6 +118,13 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'PopupMenu.cpp', 'Shell.cpp', 'Shortcuts.cpp', 'Tray.cpp', 'ViewAttachment.cpp', 'WindowGeometry.cpp',
     ],
     libraries: ['advapi32', 'ole32', 'shell32', 'shlwapi', 'shcore', 'wtsapi32', 'gdi32', 'comctl32', 'uuid'],
+  },
+  // Widgets are drawn with Direct2D and DirectWrite. ICU writes the durations of their relative dates.
+  NitroUISwiftUI: { directory: 'nitro-ui-swiftui', sources: ['DateLabel.cpp', 'HybridSwiftUITree.cpp', 'SymbolGlyphs.cpp', 'TreePicture.cpp'], libraries: ['d2d1', 'dwrite', 'icu'] },
+  NitroWidgets: {
+    directory: 'nitro-ui-widgets',
+    sources: ['AppOpening.cpp', 'HybridWidgetProvider.cpp', 'HybridWidgets.cpp', 'ReloadSignal.cpp', 'TapAreas.cpp', 'WidgetBoard.cpp', 'WidgetHost.cpp', 'WidgetStore.cpp'],
+    libraries: ['ole32', 'shell32', 'user32'],
   },
   // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.
   NitroUINetworking: { directory: 'nitro-networking', sources: ['Networking.cpp', 'WebSocket.cpp', 'WinHttp.cpp'], libraries: ['winhttp', 'shlwapi'] },

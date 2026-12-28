@@ -1,10 +1,10 @@
 # NitroUI macOS Example
 
-Native macOS (AppKit) gallery and self-test app for `nitro-ui-macos` and `nitro-ui-desktop`. The React app in `src/App.tsx` covers 16 screens: Counter, Transforms, Scroll, Inputs, Images, Visuals, Gestures, Windows, Menus, System, Pointer, List, Glass, Controls, Split, and Parity.
+Native macOS (AppKit) gallery and self-test app for `nitro-ui-macos` and `nitro-ui-desktop`. The React app in `src/App.tsx` covers 17 screens: Counter, Transforms, Scroll, Inputs, Images, Visuals, Gestures, Windows, Menus, System, Pointer, List, Glass, Controls, Split, Parity, and Focus.
 
 See [PARITY.md](../../packages/nitro-ui-macos/PARITY.md) for the complete NitroUI spec parity matrix and [the shipped guides](../../packages/nitro-ui-macos/docs/getting-started.md) for user documentation.
 
-`widgets/counter.widget.tsx` is a widget that shows the Counter screen's count. After `bun run run`, add it from the widget gallery.
+`widgets/focus.widget.tsx` is a widget for the Focus screen, in small, medium and large. After `bun run run`, add it from the widget gallery, then start a session in the app.
 
 ## Commands
 

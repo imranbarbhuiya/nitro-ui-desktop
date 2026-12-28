@@ -42,7 +42,7 @@ extension SelfTestRunner {
   private static let readabilityTabs = [
     "Tab:Counter", "Tab:Transforms", "Tab:Scroll", "Tab:Inputs", "Tab:Images", "Tab:Visuals", "Tab:Gestures",
     "Tab:Windows", "Tab:Menus", "Tab:System", "Tab:Pointer", "Tab:List", "Tab:Glass", "Tab:Controls",
-    "Tab:Split", "Tab:Parity",
+    "Tab:Split", "Tab:Parity", "Tab:Focus",
   ]
 
   /// Minimum contrast between a text element's background and its glyphs. Text the gallery draws on colored
