@@ -480,6 +480,8 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       return;
     }
     native->closed = true;
+    // XAML removes the content before the window goes, which would show an empty black window for a few frames.
+    ShowWindow(native->hwnd, SW_HIDE);
     removeWindow(native);
     // After this handler: the listeners unmount the views of the window XAML is closing. The teardown the host queues
     // below runs after them. They don't keep the window, whose native side goes with it.
