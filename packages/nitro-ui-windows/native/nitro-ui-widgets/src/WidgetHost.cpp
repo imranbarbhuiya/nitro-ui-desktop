@@ -545,7 +545,9 @@ void logToFile() {
   const auto file = store::directory() / L"provider.log";
   FILE* stream = nullptr;
   if (_wfreopen_s(&stream, file.c_str(), L"w", stdout) != 0) return;
-  _wfreopen_s(&stream, file.c_str(), L"a", stderr);
+  // _wfreopen_s doesn't share the file, so stderr can't open it too. A windowed app's stderr has no descriptor until it opens something.
+  if (_wfreopen_s(&stream, L"NUL", L"w", stderr) != 0) return;
+  _dup2(_fileno(stdout), _fileno(stderr));
 }
 
 } // namespace margelo::nitro::widgets
