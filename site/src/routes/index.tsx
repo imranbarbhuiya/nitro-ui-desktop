@@ -36,8 +36,8 @@ function Home() {
 			<main id="content" tabIndex={-1}>
 				<Hero onExplore={explore} />
 				<Workbench desktop={desktop} device={device} mobile={mobile} onSelect={explore} />
-				<GetStarted desktop={desktop} onDesktop={explore} />
 				<RealApp />
+				<GetStarted desktop={desktop} onDesktop={explore} />
 				<DesktopApis />
 				<Benchmark />
 				<FinalCta />
