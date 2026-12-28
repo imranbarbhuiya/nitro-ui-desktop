@@ -68,9 +68,20 @@ std::shared_ptr<NativeWindow> findWindow(HWND hwnd) {
   return nullptr;
 }
 
+/** The parts of the window XAML doesn't theme: the background behind the content and the title bar. */
+void paintTheme(NativeWindow& native, bool dark) {
+  if (!native.transparentBackground) {
+    native.host.Background(toBrush(dark ? static_cast<double>(0x202020ffu) : static_cast<double>(0xf3f3f3ffu)));
+  }
+  BOOL darkTitleBar = dark ? TRUE : FALSE;
+  DwmSetWindowAttribute(native.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+}
+
 void applyTheme(NativeWindow& native) {
   const bool dark = currentThemeOverride.value_or(systemPrefersDark());
   native.host.RequestedTheme(dark ? mux::ElementTheme::Dark : mux::ElementTheme::Light);
+  // A window that opens in the system's theme raises no ActualThemeChanged.
+  paintTheme(native, dark);
 }
 
 bool onUIThread() {
@@ -407,11 +418,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       return;
     }
     const bool dark = native->host.ActualTheme() == mux::ElementTheme::Dark;
-    if (!native->transparentBackground) {
-      native->host.Background(toBrush(dark ? static_cast<double>(0x202020ffu) : static_cast<double>(0xf3f3f3ffu)));
-    }
-    BOOL darkTitleBar = dark ? TRUE : FALSE;
-    DwmSetWindowAttribute(native->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+    paintTheme(*native, dark);
     WinContext::setDark(dark);
   });
   // Key listeners see a key before the focused control does (a tunneling event), and a match takes it. While a text
