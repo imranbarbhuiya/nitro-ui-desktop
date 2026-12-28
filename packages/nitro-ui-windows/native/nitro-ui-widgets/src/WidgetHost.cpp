@@ -442,7 +442,7 @@ int serveWidgets(const WidgetScript& script) {
     CLSID classId{};
     winrt::check_hresult(CLSIDFromString(providerClassId(), &classId));
     winrt::check_hresult(CoRegisterClassObject(classId, winrt::make<ProviderFactory>().get(), CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &registration));
-    report("Serving " + std::to_string(kinds.size()) + " widget kinds.");
+    report("Serving the app's widgets.");
     // Started for a widget the user is adding, whose CreateWidget has yet to come.
     auto idle = queue.CreateTimer();
     idle.IsRepeating(false);
@@ -543,11 +543,14 @@ int previewWidgets(const WidgetScript& script, const std::filesystem::path& dire
 
 void logToFile() {
   const auto file = store::directory() / L"provider.log";
-  FILE* stream = nullptr;
-  if (_wfreopen_s(&stream, file.c_str(), L"w", stdout) != 0) return;
+  const auto reopen = [](FILE* stream, const wchar_t* path) {
+    FILE* reopened = nullptr;
+    return _wfreopen_s(&reopened, path, L"w", stream) == 0;
+  };
+  // A stream that fails to reopen is closed, and writing to it would end the process.
+  if (!reopen(stdout, file.c_str())) reopen(stdout, L"NUL");
   // _wfreopen_s doesn't share the file, so stderr can't open it too. A windowed app's stderr has no descriptor until it opens something.
-  if (_wfreopen_s(&stream, L"NUL", L"w", stderr) != 0) return;
-  _dup2(_fileno(stdout), _fileno(stderr));
+  if (reopen(stderr, L"NUL")) _dup2(_fileno(stdout), _fileno(stderr));
 }
 
 } // namespace margelo::nitro::widgets
