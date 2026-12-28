@@ -51,6 +51,7 @@ jobs:
           if git diff --quiet "$BASE" HEAD; then exit 0; fi
           if git diff --quiet --no-renames "$BASE" HEAD -- . \
             ':(exclude)apps/windows-example/src/' \
+            ':(exclude)apps/windows-example/widgets/' \
             ':(exclude)apps/windows-example/windows/' \
             ':(exclude)packages/nitro-ui-windows/native/' \
             ':(exclude)packages/nitro-ui-windows/src/' \
