@@ -589,17 +589,18 @@ private:
     for (const auto& child : layout.children) draw(child.node, x + child.x, y + child.y, child.proposal, foreground);
   }
 
-  void drawBar(float x, float y, float width, float height) {
+  /** Stands for text or a symbol in a placeholder, in a faint shade of its color. */
+  void drawBar(float x, float y, float width, float height, uint32_t foreground) {
     const float radius = std::min(4.0F, height / 2);
-    _context->FillRoundedRectangle(D2D1::RoundedRect(rect(x, y, {width, height}), radius, radius), brush(_options.dark ? 0xFFFFFF2E : 0x0000001F).get());
-    _picture.themed = true;
+    const uint32_t alpha = (foreground & 0xff) * 18 / 100;
+    _context->FillRoundedRectangle(D2D1::RoundedRect(rect(x, y, {width, height}), radius, radius), brush((foreground & 0xffffff00) | alpha).get());
   }
 
   void drawText(const Text& text, float x, float y, const Proposal& proposal, uint32_t foreground) {
     const auto fitted = fit(text, proposal);
     if (_options.redacted) {
       for (const float height : fitted.lines) {
-        drawBar(x, y + height * 0.15F, fitted.size.width, height * 0.7F);
+        drawBar(x, y + height * 0.15F, fitted.size.width, height * 0.7F, foreground);
         y += height;
       }
       return;
@@ -610,7 +611,7 @@ private:
 
   void drawSymbol(const SwiftUIImageNode& image, float x, float y, uint32_t foreground) {
     const float side = symbolSide(image);
-    if (_options.redacted) return drawBar(x, y, side, side);
+    if (_options.redacted) return drawBar(x, y, side, side, foreground);
     if (isFlame(image.systemName)) {
       winrt::com_ptr<ID2D1Factory> factory;
       _context->GetFactory(factory.put());
