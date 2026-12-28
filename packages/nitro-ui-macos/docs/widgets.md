@@ -131,13 +131,13 @@ async timeline() {
 
 ## Open the app from a widget
 
-A click opens the app. To open a screen, set `scheme` in `app.json`, and give the entry a `url` such as `'/sessions/42'`. In medium and larger widgets, wrap views in `Link` for more than one target. The build registers the scheme on macOS, unless your `Info.plist` already has `CFBundleURLTypes`.
+A click opens the app. To open a screen, set `scheme` in `app.json`, and give the entry a `url` such as `'/sessions/42'`. In medium and larger widgets, wrap views in `Link` for more than one target. The build registers the scheme on macOS, unless your `Info.plist` already has `CFBundleURLTypes`, and the MSIX registers it on Windows.
 
 Read the link in the app with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app), or with `useWindowScene()`, whose `initialURLs` and `addOnOpenURLListener` also work on iOS.
 
 ## Where the data is stored
 
-On a Mac, the app stores widget data in `~/Library/Application Support/<bundleId>/NitroWidgets/`, and the build lets the widget read that folder and no other. There is nothing to set up. Widgets can't write there, so call `setData` and `removeData` in the app.
+On a Mac, the app stores widget data in `~/Library/Application Support/<bundleId>/NitroWidgets/`, and the build lets the widget read that folder and no other. There is nothing to set up. Widgets can't write there, so call `setData` and `removeData` in the app. Calling them in a widget throws, on Windows too.
 
 A sandboxed app, such as one for the Mac App Store, shares the data through an App Group instead. Set [`appGroup`](configuration.md#appgroup) and build with `package --sign`, because macOS opens a group only to apps signed by its team.
 

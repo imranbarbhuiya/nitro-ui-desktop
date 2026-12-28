@@ -4,8 +4,16 @@
 #include "WidgetStore.hpp"
 #include <NitroWidgets/DeclaredWidgets.hpp>
 #include <NitroWidgets/HybridWidgets.hpp>
+#include <stdexcept>
 
 namespace margelo::nitro::widgets {
+namespace {
+
+void requireApp(const char* call) {
+  if (isProvider()) throw std::runtime_error(std::string("Widgets.") + call + " works only in the app. A widget can read the app's data but not change it.");
+}
+
+} // namespace
 
 void HybridWidgets::reloadTimelines(const std::string& kind) {
   requestReload({kind});
@@ -30,6 +38,7 @@ std::optional<std::string> HybridWidgets::getAppGroup() {
 }
 
 void HybridWidgets::setData(const std::string& kind, const std::string& json) {
+  requireApp("setData");
   store::write(store::dataFile(kind), json);
   reloadTimelines(kind);
 }
@@ -39,6 +48,7 @@ std::optional<std::string> HybridWidgets::getData(const std::string& kind) {
 }
 
 void HybridWidgets::removeData(const std::string& kind) {
+  requireApp("removeData");
   store::remove(store::dataFile(kind));
   reloadTimelines(kind);
 }

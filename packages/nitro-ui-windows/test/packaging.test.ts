@@ -159,6 +159,14 @@ describe('appxManifest', () => {
     expect(build({ publisher: 'CN=Another' })).not.toContain(`ToastActivatorCLSID="${id}"`)
   })
 
+  test("registers app.json's scheme, in lowercase as Windows wants it", () => {
+    expect(manifest).not.toContain('windows.protocol')
+    const linked = appxManifest({ config: { ...config, scheme: 'MyApp' }, servers: [] })
+    expect(linked).toContain('<uap:Extension Category="windows.protocol">')
+    expect(linked).toContain('<uap:Protocol Name="myapp" />')
+    expect(linked.indexOf('<uap:Protocol')).toBeLessThan(linked.indexOf('</Application>'))
+  })
+
   test('an app with widgets registers a provider and one definition per widget', () => {
     expect(manifest).not.toContain('com.microsoft.windows.widgets')
     const proxyStubs = parseProxyStubs(`<Package><Extensions>

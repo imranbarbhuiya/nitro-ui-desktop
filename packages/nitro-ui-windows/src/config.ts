@@ -123,7 +123,7 @@ const optionalAppConfigSchema = z.object({
     plugins: z.array(bundlerPluginEntrySchema).default([]),
   }).prefault({}),
   modules: z.array(z.string().min(1)).default(['Modules/*']),
-  scheme: z.string().min(1).optional(),
+  scheme: z.string().regex(/^[A-Za-z][A-Za-z0-9+.-]{1,38}$/, 'scheme must be a URL scheme such as "myapp", at most 39 characters long').optional(),
   widgets: z.string().min(1).default('widgets'),
   // The dev server `start` runs takes the iOS project for its `i` key.
   ios: z.object({

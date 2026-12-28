@@ -8,7 +8,11 @@
 
 namespace margelo::nitro::widgets {
 
-/** Asks the provider for new timelines of `kinds`, starting it if a widget is placed and it does not run. Any thread, does not wait. */
+/** This process runs the widgets themselves. Their JavaScript may read the app's data but not change it, as on macOS. */
+void becomeProvider();
+bool isProvider();
+
+/** Asks the provider for new timelines of `kinds`, starting it if a widget is placed and it does not run. Does nothing in the provider, whose `timeline()` would run forever. Any thread, does not wait. */
 void requestReload(std::vector<std::string> kinds);
 
 /** The provider's end. `onReload` runs on a pool thread with the kind, until the listener is destroyed. */

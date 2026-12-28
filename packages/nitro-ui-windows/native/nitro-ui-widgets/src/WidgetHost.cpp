@@ -40,6 +40,8 @@ constexpr double kRetry = 15 * kMinute;
 // The board blanks a picture briefly for each update, so a widget is not redrawn more often than this by itself.
 constexpr double kLeastBetweenLoads = kMinute;
 constexpr double kLeastBetweenHiddenLoads = 15 * kMinute;
+// An app that stores data many times a second gets one reload for all of it.
+constexpr double kLeastBetweenRequests = 2 * kSecond;
 
 double nowMilliseconds() {
   using namespace std::chrono;
@@ -111,11 +113,16 @@ struct Live {
   /** The timeline came from a load that ended, well or not. */
   bool loaded = false;
   bool drawn = false;
+  bool loading = false;
+  /** The app asked for a reload that has not started. */
+  bool requested = false;
+  double lastLoad = 0;
   /** Counts loads, so a late answer to an earlier one is dropped. */
   uint64_t load = 0;
   DispatcherQueueTimer wake{nullptr};
   DispatcherQueueTimer deadline{nullptr};
   DispatcherQueueTimer placeholder{nullptr};
+  DispatcherQueueTimer request{nullptr};
 };
 
 class Session {
@@ -154,7 +161,10 @@ public:
 
   void reload(const std::string& kind) {
     for (auto& [id, live] : _live) {
-      if (live.widget.kind == kind) load(live);
+      if (live.widget.kind != kind) continue;
+      // A running load may have read the old data. It finishes first, or frequent requests would never let one finish.
+      live.requested = true;
+      if (!live.loading) loadRequested(live);
     }
   }
 
@@ -169,7 +179,7 @@ public:
 
 private:
   static void stopTimers(Live& live) {
-    for (auto* timer : {&live.wake, &live.deadline, &live.placeholder}) {
+    for (auto* timer : {&live.wake, &live.deadline, &live.placeholder, &live.request}) {
       if (*timer != nullptr) timer->Stop();
       *timer = nullptr;
     }
@@ -188,9 +198,19 @@ private:
     return timer;
   }
 
+  void loadRequested(Live& live) {
+    const double wait = live.lastLoad + kLeastBetweenRequests - nowMilliseconds();
+    // The clock may have been set back.
+    if (wait <= 0 || wait > kLeastBetweenRequests) return load(live);
+    if (live.request == nullptr) live.request = after(live, wait, [this](Live& due) { load(due); });
+  }
+
   void load(Live& live) {
     const uint64_t load = ++live.load;
     stopTimers(live);
+    live.loading = true;
+    live.requested = false;
+    live.lastLoad = nowMilliseconds();
     const auto kind = live.widget.kind;
     if (!live.drawn) {
       live.placeholder = after(live, kPlaceholderDelay, [this](Live& late) { showPlaceholder(late); });
@@ -258,13 +278,22 @@ private:
 
   void finishLoad(Live& live) {
     stopTimers(live);
+    live.loading = false;
     live.loaded = true;
+    const auto id = std::wstring(live.widget.id);
     if (live.entries.empty()) {
       showPlaceholder(live);
-      schedule(live);
+      if (auto* shown = find(id)) schedule(*shown);
     } else {
       show(live);
     }
+    if (auto* shown = find(id); shown != nullptr && shown->requested && !shown->loading) loadRequested(*shown);
+  }
+
+  /** The widget, unless it is gone. Calling the board may let it remove a widget meanwhile, so look again after `send`. */
+  Live* find(const std::wstring& id) {
+    const auto found = _live.find(id);
+    return found == _live.end() ? nullptr : &found->second;
   }
 
   void showPlaceholder(Live& live) {
@@ -278,36 +307,43 @@ private:
 
   void show(Live& live) {
     const double now = nowMilliseconds();
-    const auto& entry = entryAt(live.entries, now);
+    const auto id = std::wstring(live.widget.id);
+    const auto entry = entryAt(live.entries, now);
     std::optional<double> changesAt;
     try {
       changesAt = send(live, *entry.view, {live.widget.family, backgroundOf(live.widget.kind), entry.url.value_or(""), false, now});
     } catch (...) {
       report("Could not draw the " + live.widget.kind + " widget: " + message(std::current_exception()));
     }
-    schedule(live, changesAt);
+    if (auto* shown = find(id)) schedule(*shown, changesAt);
   }
 
   /** Sends the card, unless the board already shows it. */
   std::optional<double> send(Live& live, swiftui::HybridSwiftUITreeSpec& tree, const board::CardOptions& options) {
     auto card = board::card(tree, options);
-    auto& sent = _sent[std::wstring(live.widget.id)];
-    if (sent.first != card.cardTemplate || sent.second != card.data) {
-      board::provider::WidgetUpdateRequestOptions update(live.widget.id);
-      update.Template(renderer::toHString(card.cardTemplate));
-      update.Data(renderer::toHString(card.data));
-      board::provider::WidgetManager::GetDefault().UpdateWidget(update);
-      sent = {std::move(card.cardTemplate), std::move(card.data)};
-    }
     live.drawn = true;
+    const auto id = live.widget.id;
+    auto& sent = _sent[std::wstring(id)];
+    if (sent.first == card.cardTemplate && sent.second == card.data) return card.changesAt;
+    board::provider::WidgetUpdateRequestOptions update(id);
+    update.Template(renderer::toHString(card.cardTemplate));
+    update.Data(renderer::toHString(card.data));
+    sent = {std::move(card.cardTemplate), std::move(card.data)};
+    try {
+      board::provider::WidgetManager::GetDefault().UpdateWidget(update);
+    } catch (...) {
+      _sent.erase(std::wstring(id));
+      throw;
+    }
     return card.changesAt;
   }
 
   /** The board shows the widget again: catches up with the timers that waited while it was hidden. */
   void refresh(Live& live) {
     if (live.reloadAt && *live.reloadAt <= nowMilliseconds()) {
+      const auto id = std::wstring(live.widget.id);
       if (!live.entries.empty()) show(live);
-      load(live);
+      if (auto* shown = find(id)) load(*shown);
     } else if (!live.entries.empty()) {
       show(live);
     }
@@ -363,7 +399,6 @@ void onSession(std::function<void(Session&)> task) {
   windows::enqueueOnUIThread([task = std::move(task)] {
     if (session == nullptr) return;
     task(*session);
-    if (session->empty()) PostQuitMessage(0);
   });
 }
 
@@ -373,7 +408,10 @@ struct Provider : winrt::implements<Provider, board::provider::IWidgetProvider> 
     update(context);
   }
   void DeleteWidget(winrt::hstring const& id, winrt::hstring const&) {
-    onSession([id](Session& current) { current.remove(id); });
+    onSession([id](Session& current) {
+      current.remove(id);
+      if (current.empty()) PostQuitMessage(0);
+    });
   }
   void OnActionInvoked(board::provider::WidgetActionInvokedArgs const& args) {
     if (args.Verb() != board::kOpenVerb) return;
@@ -426,9 +464,20 @@ void runMessages(const std::function<bool()>& done) {
   }
 }
 
+/** Runs the messages that wait now, without waiting for more. */
+void handlePendingMessages() {
+  MSG message;
+  while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+    if (message.message == WM_QUIT) continue;
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
+}
+
 } // namespace
 
 int serveWidgets(const WidgetScript& script) {
+  becomeProvider();
   auto queue = DispatcherQueue::GetForCurrentThread();
   Session current(queue);
   session = &current;
@@ -453,7 +502,14 @@ int serveWidgets(const WidgetScript& script) {
       if (current.empty()) PostQuitMessage(0);
     });
     idle.Start();
-    runMessages([] { return false; });
+    for (;;) {
+      runMessages([] { return false; });
+      // The user may be adding another widget. From here Windows starts a new process for it, and what already came in still counts.
+      CoSuspendClassObjects();
+      handlePendingMessages();
+      if (current.empty()) break;
+      CoResumeClassObjects();
+    }
     idle.Stop();
   } catch (...) {
     report("The widget provider stopped: " + message(std::current_exception()));
@@ -467,6 +523,7 @@ int serveWidgets(const WidgetScript& script) {
 }
 
 int previewWidgets(const WidgetScript& script, const std::filesystem::path& directory) {
+  becomeProvider();
   int failures = 0;
   size_t pending = 0;
   const auto save = [&directory](const std::string& kind, WidgetFamily family, const std::string& suffix, swiftui::HybridSwiftUITreeSpec& tree, bool redacted) {

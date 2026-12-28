@@ -5,10 +5,13 @@
 #include <NitroModules/ThreadPool.hpp>
 #include <NitroWidgets/DeclaredWidgets.hpp>
 #include <appmodel.h>
+#include <atomic>
 #include <winrt/Microsoft.Windows.Widgets.Providers.h>
 
 namespace margelo::nitro::widgets {
 namespace {
+
+std::atomic<bool> provider{false};
 
 std::wstring eventName(const std::string& kind) {
   wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
@@ -27,16 +30,24 @@ bool signal(const std::string& kind) {
 void startProvider() {
   using winrt::Microsoft::Windows::Widgets::Providers::WidgetManager;
   if (WidgetManager::GetDefault().GetWidgetInfos().size() == 0) return;
-  CLSID provider{};
-  winrt::check_hresult(CLSIDFromString(providerClassId(), &provider));
+  CLSID classId{};
+  winrt::check_hresult(CLSIDFromString(providerClassId(), &classId));
   winrt::com_ptr<IUnknown> instance;
-  winrt::check_hresult(CoCreateInstance(provider, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(instance.put())));
+  winrt::check_hresult(CoCreateInstance(classId, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(instance.put())));
 }
 
 } // namespace
 
+void becomeProvider() {
+  provider = true;
+}
+
+bool isProvider() {
+  return provider;
+}
+
 void requestReload(std::vector<std::string> kinds) {
-  if (!store::isPackaged()) return;
+  if (isProvider() || !store::isPackaged()) return;
   ThreadPool::shared().run([kinds = std::move(kinds)] {
     const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     try {

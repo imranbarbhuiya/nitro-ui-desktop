@@ -1,7 +1,6 @@
 #include "WinUI.hpp"
 #include "WidgetStore.hpp"
 #include <appmodel.h>
-#include <fstream>
 #include <iterator>
 #include <shlobj_core.h>
 #include <stdexcept>
@@ -30,6 +29,17 @@ std::wstring fileName(const std::string& kind) {
 
 std::runtime_error failure(const char* what, const std::filesystem::path& file, DWORD error) {
   return std::runtime_error(std::string("Could not ") + what + " " + renderer::toUtf8(winrt::hstring(file.native())) + " (error " + std::to_string(error) + ").");
+}
+
+/** Runs `change` until it succeeds or fails for good, and returns its error. The other process, or a virus scanner, may have the file open for a moment. */
+template <typename Change>
+DWORD whileInUse(const Change& change) {
+  for (int attempt = 0;; ++attempt) {
+    if (change()) return ERROR_SUCCESS;
+    const DWORD error = GetLastError();
+    if ((error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) || attempt == 20) return error;
+    Sleep(10);
+  }
 }
 
 } // namespace
@@ -87,22 +97,23 @@ void write(const std::filesystem::path& file, const std::string& contents) {
   auto temporary = file;
   temporary += L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
   {
-    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
-    stream.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-    stream.flush();
-    if (!stream) throw failure("write", temporary, GetLastError());
+    const winrt::file_handle handle{CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    DWORD count = 0;
+    // Flushed before the rename, or a power cut could leave the new name with none of the contents.
+    if (!handle || !WriteFile(handle.get(), contents.data(), static_cast<DWORD>(contents.size()), &count, nullptr) || !FlushFileBuffers(handle.get())) {
+      throw failure("write", temporary, GetLastError());
+    }
   }
-  if (!MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-    const DWORD error = GetLastError();
+  const auto replaced = whileInUse([&] { return MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING); });
+  if (replaced != ERROR_SUCCESS) {
     DeleteFileW(temporary.c_str());
-    throw failure("write", file, error);
+    throw failure("write", file, replaced);
   }
 }
 
 void remove(const std::filesystem::path& file) {
-  if (DeleteFileW(file.c_str())) return;
-  const DWORD error = GetLastError();
-  if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) throw failure("delete", file, error);
+  const DWORD error = whileInUse([&] { return DeleteFileW(file.c_str()); });
+  if (error != ERROR_SUCCESS && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) throw failure("delete", file, error);
 }
 
 } // namespace margelo::nitro::widgets::store

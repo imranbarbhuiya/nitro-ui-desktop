@@ -250,7 +250,7 @@ function comServer(options: { executable: string; displayName: string; argument:
 
 /** The MSIX `AppxManifest.xml`: a full-trust desktop app that carries the Windows App Runtime and registers its classes. */
 export function appxManifest(options: {
-  config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows'>
+  config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows' | 'scheme'>
   servers: readonly InProcessServer[]
   /** Only apps linked with nitro-ui-desktop opt into launch at login and notification activation. */
   desktop?: boolean
@@ -280,6 +280,12 @@ export function appxManifest(options: {
   const appExtensions: string[] = []
   const comServers: string[] = []
   const namespaces: (keyof typeof EXTENSION_NAMESPACES)[] = []
+  if (config.scheme !== undefined) {
+    // Windows compares schemes without case, and takes only lowercase names here.
+    appExtensions.push(`        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="${escapeXml(config.scheme.toLowerCase())}" />
+        </uap:Extension>`)
+  }
   if (desktop) {
     const activator = comClassId('NitroDesktop.Toast', config.appId, config.publisher)
     namespaces.push('desktop')
