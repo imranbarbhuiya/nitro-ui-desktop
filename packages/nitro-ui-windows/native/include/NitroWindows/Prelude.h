@@ -16,3 +16,5 @@
 #undef GetCurrentTime
 // wingdi.h: `#define ALTERNATE 1` breaks the generated `ModifierKey::ALTERNATE` enum member.
 #undef ALTERNATE
+// wingdi.h: `#define RELATIVE 2` breaks the generated `SwiftUIDateStyle::RELATIVE` enum member.
+#undef RELATIVE

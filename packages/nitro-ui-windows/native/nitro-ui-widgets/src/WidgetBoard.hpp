@@ -1,7 +1,7 @@
 // The Widgets Board: its sizes, the widgets on it, and the Adaptive Card a drawn widget is shown as.
 #pragma once
 
-#include "TreePicture.hpp"
+#include <NitroUISwiftUI/TreePicture.hpp>
 #include <NitroWidgets/WidgetContext.hpp>
 #include <NitroWidgets/WidgetFamily.hpp>
 #include <functional>

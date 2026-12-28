@@ -225,7 +225,7 @@ if(TARGET NitroLayoutStarlight)
 endif()
 
 # ---------------------------------------------------------------------------- Windows prelude
-# nitro-ui-windows' own sources get <windows.h> first with the colliding Win32 macros (GetCurrentTime, ALTERNATE)
+# nitro-ui-windows' own sources get <windows.h> first with the colliding Win32 macros (such as GetCurrentTime)
 # removed. See native/include/NitroWindows/Prelude.h.
 function(nitro_windows_sources)
   # Joined -include<path>: a source's COMPILE_OPTIONS has no SHELL: form, and one item keeps a path with spaces whole.
