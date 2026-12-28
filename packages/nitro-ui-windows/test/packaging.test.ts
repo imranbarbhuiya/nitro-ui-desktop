@@ -170,7 +170,7 @@ describe('appxManifest', () => {
       { kind: 'steps', displayName: 'Steps & more', description: 'Steps today.', families: ['small' as const, 'large' as const] },
       { kind: 'focus', displayName: 'Focus', description: 'Focus today.', families: ['medium' as const] },
     ]
-    const build = (desktop: boolean) => appxManifest({ config: config, servers: [], desktop: desktop, widgets: { declarations: declarations, proxyStubs: proxyStubs } })
+    const build = (desktop: boolean) => appxManifest({ config: config, servers: [], desktop: desktop, widgets: { declarations: declarations, proxyStubs: proxyStubs, pictured: new Set(['focus']) } })
     const widgets = build(false)
     expect(widgets).toContain('IgnorableNamespaces="uap rescap uap3 com"')
     const id = /<CreateInstance ClassId="([^"]+)"/.exec(widgets)?.[1]
@@ -179,6 +179,13 @@ describe('appxManifest', () => {
     expect(widgets).toContain('<Definition Id="steps" DisplayName="Steps &amp; more" Description="Steps today.">')
     expect(widgets.match(/<Size Name="[a-z]+" \/>/g)).toEqual(['<Size Name="small" />', '<Size Name="large" />', '<Size Name="medium" />'])
     expect(widgets).toContain('<ProxyStub ClassId="93022121">')
+    // Drawn pictures follow the theme. A widget without them shows the logo.
+    expect(widgets.match(/<Screenshot Path="[^"]+"/g)).toEqual([
+      '<Screenshot Path="Assets\\Square150x150Logo.png"',
+      '<Screenshot Path="Assets\\Widget-focus-light.png"',
+      '<Screenshot Path="Assets\\Widget-focus-dark.png"',
+      '<Screenshot Path="Assets\\Widget-focus-light.png"',
+    ])
     // Notifications and widgets are separate classes of one COM server extension.
     const both = build(true)
     expect(both.match(/Category="windows\.comServer"/g)).toHaveLength(1)

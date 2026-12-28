@@ -30,6 +30,11 @@ std::vector<Placed> placedWidgets();
 
 /** The area a widget draws in, in points: below the board's title bar and inside its margins. */
 WidgetSize contentSize(WidgetFamily family);
+/** The whole widget, with its title bar and margins. */
+WidgetSize boardSize(WidgetFamily family);
+/** Where the content is in it. */
+constexpr double kMargin = 16;
+constexpr double kTitleBar = 34;
 /** What a widget is told. As on Apple's platforms, the size includes the margins, 16 points on each side. */
 WidgetContext context(WidgetFamily family, bool isPreview);
 

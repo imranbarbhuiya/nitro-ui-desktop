@@ -15,7 +15,6 @@ using winrt::Windows::Data::Json::JsonObject;
 using winrt::Windows::Data::Json::JsonValue;
 namespace images = renderer::images;
 
-constexpr double kMargin = 16;
 // Sharp on displays up to 200%. The board scales the picture for the others.
 constexpr double kScale = 2;
 
@@ -150,6 +149,33 @@ JsonObject image(const Tile& tile, Pictures& pictures, const images::Pixels& lig
   return result;
 }
 
+double luminance(uint32_t color) {
+  const auto linear = [color](int shift) {
+    const double channel = ((color >> shift) & 0xff) / 255.0;
+    return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linear(24) + 0.7152 * linear(16) + 0.0722 * linear(8);
+}
+
+/**
+ The widget's background. It reaches under the title bar, where the board writes the widget's name in black or white to
+ match the theme. On a background that would hide it, the title bar keeps the color of the board's own widgets.
+ */
+images::SharedPixels backdrop(const CardOptions& options, bool dark) {
+  bool themed = false;
+  const uint32_t color = swiftui::resolveColor(options.background, dark, themed);
+  const auto filled = [](double width, double height, uint32_t rgba) {
+    const auto channel = [rgba](int shift) { return ((rgba >> shift) & 0xff) / 255.0; };
+    return images::blank(static_cast<uint32_t>(width * kScale), static_cast<uint32_t>(height * kScale), true, channel(24), channel(16), channel(8), channel(0));
+  };
+  const double contrast = dark ? 1.05 / (luminance(color) + 0.05) : (luminance(color) + 0.05) / 0.05;
+  if (contrast >= 3) return filled(4, 4, color);
+  // The card's shape, so the board fills the widget with it without cropping.
+  const auto size = boardSize(options.family);
+  const auto bar = filled(size.width, kTitleBar, dark ? 0x2D2D2DFF : 0xFBFBFBFF);
+  return images::composited(*filled(size.width, size.height, color), *bar, 0, 0, bar->width, bar->height);
+}
+
 } // namespace
 
 Placed placed(const provider::WidgetContext& context) {
@@ -174,6 +200,11 @@ WidgetSize contentSize(WidgetFamily family) {
     default:
       return WidgetSize(268, 412);
   }
+}
+
+WidgetSize boardSize(WidgetFamily family) {
+  const auto content = contentSize(family);
+  return WidgetSize(content.width + 2 * kMargin, content.height + kTitleBar + kMargin);
 }
 
 WidgetContext context(WidgetFamily family, bool isPreview) {
@@ -225,14 +256,8 @@ Card card(swiftui::HybridSwiftUITreeSpec& tree, const CardOptions& options) {
   result.Insert(L"version", text(L"1.5"));
   result.Insert(L"body", body);
   if (!options.background.empty()) {
-    const auto fill = [&options](bool isDark) {
-      bool themed = false;
-      const uint32_t color = swiftui::resolveColor(options.background, isDark, themed);
-      const auto channel = [color](int shift) { return ((color >> shift) & 0xff) / 255.0; };
-      return images::blank(8, 8, true, channel(24), channel(16), channel(8), channel(0));
-    };
     JsonObject background;
-    background.Insert(L"url", text(pictures.add(*fill(false), *fill(true))));
+    background.Insert(L"url", text(pictures.add(*backdrop(options, false), *backdrop(options, true))));
     background.Insert(L"fillMode", text(L"Cover"));
     result.Insert(L"backgroundImage", background);
   }

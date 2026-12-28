@@ -13,6 +13,9 @@ const boardSizes: ReadonlySet<WidgetFamily> = new Set(['small', 'medium', 'large
 /** The argument Windows starts the app with to serve its widgets, without a window. */
 export const WIDGET_PROVIDER_ARGUMENT = '-NitroUIWidgetProvider'
 
+/** The argument that makes the app draw its widgets into a directory as `<kind>-<size>-<theme>.png` and exit. */
+export const WIDGET_PREVIEW_ARGUMENT = '-NitroUIWidgetPreview'
+
 /** The widgets the Widgets Board can show, each with only the families it has a size for. Warns about the ones it drops. */
 export function boardWidgets(declarations: readonly WidgetDeclaration[]): WidgetDeclaration[] {
   const kinds = new Set<string>()

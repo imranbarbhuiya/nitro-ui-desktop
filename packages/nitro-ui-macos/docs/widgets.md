@@ -162,9 +162,10 @@ Install it, open the board, choose Add widgets and pick yours. A zip or folder b
 Your files need no changes, but a widget looks and updates a little differently:
 
 - **Sizes:** `small`, `medium` and `large`. All three are equally wide and differ in height, so `small` is a wide strip rather than a square. Lay out from `size` instead of fixed numbers.
-- **Countdowns:** `DateText` changes once a minute and shows "24 min" instead of "24:51".
+- **Countdowns:** `DateText` changes once a minute and shows "24m" instead of "24:51".
 - **Symbols:** common SF Symbols appear as the matching Segoe Fluent icon. One without a match stays blank, and the log says which.
 - **Background:** the widget's `background` also fills the title bar Windows puts above it. Without one, the board's own color shows.
+- **Preview:** `package` draws each widget for the Add widgets dialog, from the entries `timeline()` returns when `isPreview` is true. Package on the architecture you build for, or the dialog shows your app's logo.
 - **Links:** a click opens the app, and `Link` works in `medium` and `large`.
 
 To look at every size without installing anything, let a build draw them into a folder as PNG files, in light and dark:

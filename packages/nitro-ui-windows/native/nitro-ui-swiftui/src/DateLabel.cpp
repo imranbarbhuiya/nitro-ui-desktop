@@ -17,9 +17,12 @@ std::wstring absolute(double date, const wchar_t* pattern) {
   return std::wstring(formatter.Format(std::chrono::time_point_cast<DateTime::duration>(time)));
 }
 
-/** Such as `23 min`, or `2 hours` when `full`. */
-std::wstring amount(int64_t value, const wchar_t* unit, bool full) {
-  const std::wstring skeleton = std::wstring(L"measure-unit/duration-") + unit + (full ? L" unit-width-full-name" : L" unit-width-short");
+constexpr const wchar_t* kNarrow = L" unit-width-narrow"; // 2h
+constexpr const wchar_t* kShort = L" unit-width-short"; // 2 hr
+constexpr const wchar_t* kFull = L" unit-width-full-name"; // 2 hours
+
+std::wstring amount(int64_t value, const wchar_t* unit, const wchar_t* width) {
+  const std::wstring skeleton = std::wstring(L"measure-unit/duration-") + unit + width;
   UErrorCode error = U_ZERO_ERROR;
   UNumberFormatter* formatter = unumf_openForSkeletonAndLocale(reinterpret_cast<const UChar*>(skeleton.c_str()), -1, nullptr, &error);
   UFormattedNumber* result = unumf_openResult(&error);
@@ -32,14 +35,14 @@ std::wstring amount(int64_t value, const wchar_t* unit, bool full) {
   return std::wstring(reinterpret_cast<const wchar_t*>(text), static_cast<size_t>(std::min<int32_t>(length, static_cast<int32_t>(std::size(text)))));
 }
 
-/** The largest unit, with the next smaller one when `both`. */
-std::wstring span(int64_t minutes, bool both, bool full) {
+/** The largest unit, with the next smaller one after `separator` when there is one. */
+std::wstring span(int64_t minutes, const wchar_t* width, const wchar_t* separator) {
   const int64_t days = minutes / (24 * 60);
   const int64_t hours = minutes / 60 % 24;
   const int64_t rest = minutes % 60;
-  if (days > 0) return amount(days, L"day", full) + (both && hours > 0 ? L", " + amount(hours, L"hour", full) : L"");
-  if (hours > 0) return amount(hours, L"hour", full) + (both && rest > 0 ? L", " + amount(rest, L"minute", full) : L"");
-  return amount(rest, L"minute", full);
+  if (days > 0) return amount(days, L"day", width) + (separator != nullptr && hours > 0 ? separator + amount(hours, L"hour", width) : L"");
+  if (hours > 0) return amount(hours, L"hour", width) + (separator != nullptr && rest > 0 ? separator + amount(rest, L"minute", width) : L"");
+  return amount(rest, L"minute", width);
 }
 
 } // namespace
@@ -64,10 +67,10 @@ DateLabel dateLabel(double date, SwiftUIDateStyle style, double now) {
     changesAt = date;
   }
   if (changesAt <= now) changesAt = now + kMinute;
-  const bool offset = style == SwiftUIDateStyle::OFFSET;
-  std::wstring text = span(minutes, !offset, offset);
-  if (offset) text = (left > 0 ? L"+" : L"-") + text;
-  return {text, changesAt};
+  if (style == SwiftUIDateStyle::OFFSET) return {(left > 0 ? L"+" : L"-") + span(minutes, kFull, nullptr), changesAt};
+  // About as wide as the 1:24:51 a widget is laid out for on Apple's platforms.
+  if (style == SwiftUIDateStyle::TIMER) return {span(minutes, kNarrow, L" "), changesAt};
+  return {span(minutes, kShort, L", "), changesAt};
 }
 
 } // namespace margelo::nitro::swiftui

@@ -12,10 +12,12 @@
 #include <appmodel.h>
 #include <chrono>
 #include <cstdio>
+#include <d2d1_3.h>
 #include <fstream>
 #include <io.h>
 #include <map>
 #include <optional>
+#include <share.h>
 #include <shellapi.h>
 #include <stdexcept>
 #include <winrt/Windows.Data.Json.h>
@@ -472,13 +474,18 @@ int previewWidgets(const WidgetScript& script, const std::filesystem::path& dire
     const auto content = board::contentSize(family);
     for (const bool dark : {false, true}) {
       const auto drawn = swiftui::drawTree(tree, {content.width, content.height, 2, dark, redacted, nowMilliseconds()});
-      // On the widget's background, with the board's margins.
+      // As on the board: on the widget's background, with rounded corners.
       bool themed = false;
       const auto declaredBackground = backgroundOf(kind);
       const uint32_t color = swiftui::resolveColor(declaredBackground.empty() ? "background" : declaredBackground, dark, themed);
-      const auto channel = [color](int shift) { return ((color >> shift) & 0xff) / 255.0; };
-      const auto back = renderer::images::blank(drawn.pixels->width + 64, drawn.pixels->height + 64, true, channel(24), channel(16), channel(8), channel(0));
-      const auto whole = renderer::images::composited(*back, *drawn.pixels, 32, 32, drawn.pixels->width, drawn.pixels->height);
+      const auto size = board::boardSize(family);
+      const auto back = renderer::images::drawn(static_cast<uint32_t>(size.width * 2), static_cast<uint32_t>(size.height * 2), [&](ID2D1DeviceContext5& context) {
+        winrt::com_ptr<ID2D1SolidColorBrush> brush;
+        winrt::check_hresult(context.CreateSolidColorBrush(D2D1::ColorF(color >> 8, (color & 0xff) / 255.0F), brush.put()));
+        const auto area = D2D1::RectF(0, 0, static_cast<float>(size.width * 2), static_cast<float>(size.height * 2));
+        context.FillRoundedRectangle(D2D1::RoundedRect(area, 16, 16), brush.get());
+      });
+      const auto whole = renderer::images::composited(*back, *drawn.pixels, board::kMargin * 2, board::kTitleBar * 2, drawn.pixels->width, drawn.pixels->height);
       const auto png = renderer::images::encode(*whole, renderer::ImageFormat::PNG, 100);
       const auto file = directory / (kind + "-" + names.at(family) + suffix + (dark ? "-dark.png" : "-light.png"));
       std::ofstream stream(file, std::ios::binary | std::ios::trunc);
@@ -542,15 +549,16 @@ int previewWidgets(const WidgetScript& script, const std::filesystem::path& dire
 }
 
 void logToFile() {
-  const auto file = store::directory() / L"provider.log";
-  const auto reopen = [](FILE* stream, const wchar_t* path) {
+  // A windowed app's streams have no descriptors until they open something.
+  for (FILE* stream : {stdout, stderr}) {
     FILE* reopened = nullptr;
-    return _wfreopen_s(&reopened, path, L"w", stream) == 0;
-  };
-  // A stream that fails to reopen is closed, and writing to it would end the process.
-  if (!reopen(stdout, file.c_str())) reopen(stdout, L"NUL");
-  // _wfreopen_s doesn't share the file, so stderr can't open it too. A windowed app's stderr has no descriptor until it opens something.
-  if (reopen(stderr, L"NUL")) _dup2(_fileno(stdout), _fileno(stderr));
+    if (_wfreopen_s(&reopened, L"NUL", L"w", stream) != 0) return;
+  }
+  // Anyone may read it meanwhile. Two providers overlap only while one exits, and the later one then has no log.
+  FILE* log = _wfsopen((store::directory() / L"provider.log").c_str(), L"w", _SH_DENYWR);
+  if (log == nullptr) return;
+  for (FILE* stream : {stdout, stderr}) _dup2(_fileno(log), _fileno(stream));
+  std::fclose(log);
 }
 
 } // namespace margelo::nitro::widgets

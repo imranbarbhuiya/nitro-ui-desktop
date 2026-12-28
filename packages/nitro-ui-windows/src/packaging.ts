@@ -16,7 +16,7 @@ import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, vsCppComponentName, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
-import { WIDGET_PROVIDER_ARGUMENT, widgetBundleName } from './widgets'
+import { WIDGET_PREVIEW_ARGUMENT, WIDGET_PROVIDER_ARGUMENT, widgetBundleName } from './widgets'
 import { restorePackages, tarExecutable, WIDGETS_PACKAGE, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
 
 export type PackageFormat = 'zip' | 'msix' | 'folder'
@@ -161,11 +161,51 @@ export interface PackagedWidgets {
   declarations: readonly WidgetDeclaration[]
   /** From `parseProxyStubs`: how the Widgets Board, another process, calls the app's provider. */
   proxyStubs: readonly string[]
+  /** The kinds with a `widgetPicture` for each theme among the assets. The others show the app's logo when adding them. */
+  pictured: ReadonlySet<string>
 }
 
-function widgetDefinition(declaration: WidgetDeclaration): string {
+type WidgetTheme = 'light' | 'dark'
+
+function widgetPicture(kind: string, theme: WidgetTheme): string {
+  return `Widget-${kind}-${theme}.png`
+}
+
+/**
+ * Has the app draw its widgets, and puts the picture Windows shows when adding each one into `assets`. Only this PC's own
+ * architecture can run here, with the Windows App Runtime installed, so a failure costs the pictures and not the package.
+ */
+async function drawWidgetPictures(options: { executable: string; assets: string; arch: WindowsArch; widgets: readonly WidgetDeclaration[] }): Promise<ReadonlySet<string>> {
+  if (options.widgets.length === 0) return new Set()
+  const drawn = join(options.assets, '..', '..', 'widget-pictures')
+  try {
+    if (options.arch !== (await hostArch())) throw new Error(`this PC cannot run the ${options.arch} build`)
+    await rm(drawn, { recursive: true, force: true })
+    const app = Bun.spawn([options.executable, WIDGET_PREVIEW_ARGUMENT, drawn], { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 })
+    const [problem, code] = await Promise.all([new Response(app.stderr).text(), app.exited])
+    if (code !== 0) throw new Error(problem.trim() === '' ? `the app exited with code ${code}` : problem.trim())
+    for (const { kind, families } of options.widgets) {
+      const family = families.includes('medium') ? 'medium' : families[0]
+      for (const theme of ['light', 'dark'] as const) await cp(join(drawn, `${kind}-${family}-${theme}.png`), join(options.assets, widgetPicture(kind, theme)))
+    }
+    return new Set(options.widgets.map((widget) => widget.kind))
+  } catch (error) {
+    console.warn(`[nitro-ui-windows] The Widgets Board will show the app's logo as the widgets' preview: ${error instanceof Error ? error.message : String(error)}`)
+    return new Set()
+  } finally {
+    await rm(drawn, { recursive: true, force: true })
+  }
+}
+
+function widgetDefinition(declaration: WidgetDeclaration, pictured: boolean): string {
   const name = escapeXml(declaration.displayName)
   const sizes = declaration.families.map((family) => `                      <Capability><Size Name="${family}" /></Capability>`).join('\n')
+  const screenshots = (file: string) => `                      <Screenshots>
+                        <Screenshot Path="Assets\\${escapeXml(file)}" DisplayAltText="${name}" />
+                      </Screenshots>`
+  const theme = (element: string, value: WidgetTheme) => (pictured ? `                      <${element}>
+${screenshots(widgetPicture(declaration.kind, value))}
+                      </${element}>` : `                      <${element} />`)
   return `                  <Definition Id="${escapeXml(declaration.kind)}" DisplayName="${name}" Description="${escapeXml(declaration.description)}">
                     <Capabilities>
 ${sizes}
@@ -174,17 +214,15 @@ ${sizes}
                       <Icons>
                         <Icon Path="Assets\\${MSIX_LOGOS.square44}" />
                       </Icons>
-                      <Screenshots>
-                        <Screenshot Path="Assets\\${MSIX_LOGOS.square150}" DisplayAltText="${name}" />
-                      </Screenshots>
-                      <DarkMode />
-                      <LightMode />
+${screenshots(pictured ? widgetPicture(declaration.kind, 'light') : MSIX_LOGOS.square150)}
+${theme('DarkMode', 'dark')}
+${theme('LightMode', 'light')}
                     </ThemeResources>
                   </Definition>`
 }
 
 /** Registers the app as a widget provider: Windows starts the COM class when the Widgets Board needs a widget. */
-function widgetExtension(displayName: string, classId: string, declarations: readonly WidgetDeclaration[]): string {
+function widgetExtension(displayName: string, classId: string, widgets: PackagedWidgets): string {
   return `        <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="${displayName}" Id="NitroUIWidgets" PublicFolder="Assets">
             <uap3:Properties>
@@ -196,7 +234,7 @@ function widgetExtension(displayName: string, classId: string, declarations: rea
                   <CreateInstance ClassId="${classId}" />
                 </Activation>
                 <Definitions>
-${declarations.map(widgetDefinition).join('\n')}
+${widgets.declarations.map((widget) => widgetDefinition(widget, widgets.pictured.has(widget.kind))).join('\n')}
                 </Definitions>
               </WidgetProvider>
             </uap3:Properties>
@@ -256,7 +294,7 @@ export function appxManifest(options: {
   if (widgets !== undefined) {
     const provider = comClassId('NitroUI.Widgets', config.appId, config.publisher)
     namespaces.push('uap3')
-    appExtensions.push(widgetExtension(displayName, provider, widgets.declarations))
+    appExtensions.push(widgetExtension(displayName, provider, widgets))
     comServers.push(comServer({ executable: executable, displayName: displayName, argument: WIDGET_PROVIDER_ARGUMENT, classId: provider }))
   }
   if (comServers.length > 0) {
@@ -779,12 +817,13 @@ async function packageLocked(options: PackageOptions, password: string | undefin
       if (await fileExists(override)) await cp(override, join(assets, file))
       else await writeFile(join(assets, file), placeholderLogo(size))
     }
+    const pictured = await drawWidgetPictures({ executable: executable, assets: assets, arch: arch, widgets: widgets })
     await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({
       config: config,
       servers: servers,
       arch: arch,
       desktop: built.desktop,
-      widgets: widgets.length === 0 ? undefined : { declarations: widgets, proxyStubs: proxyStubs },
+      widgets: widgets.length === 0 ? undefined : { declarations: widgets, proxyStubs: proxyStubs, pictured: pictured },
     }))
     artifact = join(dist, `${base}.msix`)
     await rm(artifact, { force: true })
