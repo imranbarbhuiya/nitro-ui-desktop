@@ -82,6 +82,49 @@ function Tour() {
 	);
 }
 
+/** One screen in both appearances, in one window: light up to the divider and dark after it. */
+function Compare({
+	name,
+	capture,
+	split,
+	onSplit,
+}: {
+	readonly name: string;
+	readonly capture: Capture;
+	/** How much of the window is light, in percent from its left edge. */
+	readonly split: number;
+	readonly onSplit: (split: number) => void;
+}) {
+	return (
+		<div className="real-shot">
+			<div className="real-window" style={{ '--split': `${split}%` }}>
+				{(['light', 'dark'] as const).map((theme) => (
+					<img
+						alt={`Desktop Lab on macOS, the ${name} screen in ${theme} mode`}
+						className={`real-${theme}`}
+						decoding="async"
+						height={capture.height}
+						key={theme}
+						loading="lazy"
+						sizes="(max-width: 900px) 95vw, 900px"
+						{...sources(capture[theme])}
+						width={capture.width}
+					/>
+				))}
+				<input
+					aria-label="Compare light and dark mode"
+					aria-valuetext={`${split}% light, ${100 - split}% dark`}
+					max={100}
+					min={0}
+					onChange={(event) => onSplit(event.currentTarget.valueAsNumber)}
+					type="range"
+					value={split}
+				/>
+			</div>
+		</div>
+	);
+}
+
 /**
  * The demo app as it really looks: captures written by the app itself while it runs, not drawings. Until the first
  * set exists the section shows the recorded tour's poster instead.
@@ -91,6 +134,7 @@ export function RealApp() {
 		.map((screen) => ({ ...screen, capture: manifest?.screens[screen.key] }))
 		.filter((screen): screen is typeof screen & { capture: Capture } => screen.capture !== undefined);
 	const [key, setKey] = useState(shots[0]?.key);
+	const [split, setSplit] = useState(50);
 	const shown = shots.find((shot) => shot.key === key) ?? shots.at(0);
 
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -110,7 +154,7 @@ export function RealApp() {
 					<h2 id="real-title">Desktop Lab on macOS</h2>
 				</div>
 				<p>
-					Browse AppKit controls in a running NitroUI app, captured in light and dark mode.{' '}
+					Browse AppKit controls in a running NitroUI app, captured in light and dark mode. Drag the divider to compare.{' '}
 					<a className="textlink" href={repositoryUrl + '/tree/main/apps/macos-demo'}>
 						View source ↗
 					</a>
@@ -138,21 +182,7 @@ export function RealApp() {
 					</div>
 					<figure aria-labelledby={`real-tab-${shown.key}`} id="real-panel" role="tabpanel">
 						{/* Keyed by screen, so each one fades in rather than swapping under the reader. */}
-						<div className="real-shot" key={shown.key}>
-							{(['light', 'dark'] as const).map((theme) => (
-								<img
-									alt={`Desktop Lab on macOS, the ${shown.name} screen`}
-									className={`real-${theme}`}
-									decoding="async"
-									height={shown.capture.height}
-									key={theme}
-									loading="lazy"
-									sizes="(max-width: 900px) 95vw, 900px"
-									{...sources(shown.capture[theme])}
-									width={shown.capture.width}
-								/>
-							))}
-						</div>
+						<Compare capture={shown.capture} key={shown.key} name={shown.name} onSplit={setSplit} split={split} />
 						<figcaption>
 							<span>
 								<b>{shown.what}</b> Captured from nitro-ui-macos {manifest.version} on macOS {manifest.macOS}.

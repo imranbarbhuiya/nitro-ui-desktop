@@ -1918,13 +1918,37 @@
 
 	.real:not(.real-fallback) {
 		display: grid;
-		grid-template-columns: 190px minmax(0, 1fr);
-		gap: 24px;
+		grid-template-columns: 236px minmax(0, 1fr);
+		grid-template-rows: auto 1fr;
+		gap: 24px 32px;
 	}
 	.real figure {
 		margin: 0;
 	}
+	/* The panel covers the whole grid, so its caption can sit under the tabs, beside the window. */
+	#real-panel {
+		display: grid;
+		grid-area: 1 / 1 / -1 / -1;
+		grid-template: subgrid / subgrid;
+	}
+	#real-panel .real-shot {
+		grid-area: 1 / 2 / -1 / -1;
+	}
+	#real-panel figcaption {
+		grid-area: 2 / 1;
+		flex-flow: column;
+		justify-content: flex-end;
+		align-items: stretch;
+		gap: 16px;
+		margin: 0;
+	}
+	#real-panel figcaption .btn {
+		justify-content: center;
+	}
 	.real-tabs {
+		/* Above the panel, which shares its cell. */
+		z-index: 1;
+		grid-area: 1 / 1;
 		display: flex;
 		flex-direction: column;
 		gap: 5px;
@@ -1951,7 +1975,14 @@
 	@media (max-width: 900px) {
 		.real:not(.real-fallback) {
 			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: repeat(3, auto);
 			gap: 16px;
+		}
+		#real-panel .real-shot {
+			grid-area: 2 / 1;
+		}
+		#real-panel figcaption {
+			grid-area: 3 / 1;
 		}
 		.real-tabs {
 			flex-flow: row wrap;
@@ -1973,24 +2004,92 @@
 		overflow: hidden;
 		animation: walk-in var(--dur-slow) ease-out;
 	}
-	.real-shot img {
+	.real-window {
+		position: relative;
+		/* The capture is the window alone, with its own rounded corners: the shadow follows them. */
+		filter: drop-shadow(0 24px 40px rgba(0, 0, 0, 0.4));
+	}
+	.real-window img {
 		display: block;
 		width: 100%;
 		height: auto;
-		/* The capture is the window alone, with its own rounded corners: the shadow follows them. */
-		filter: drop-shadow(0 24px 40px rgba(0, 0, 0, 0.4));
+	}
+	.real-window .real-light {
+		clip-path: inset(0 calc(100% - var(--split)) 0 0);
+	}
+	.real-window .real-dark {
+		position: absolute;
+		inset: 0;
+		clip-path: inset(0 0 0 var(--split));
+	}
+	.real-window::after {
+		content: '';
+		position: absolute;
+		inset: 0 auto 0 var(--split);
+		width: 2px;
+		translate: -50%;
+		background: #ffffff;
+		box-shadow: 0 0 0 1px rgba(16, 28, 54, 0.25);
+		pointer-events: none;
+	}
+	/* Covers the window, and half a handle more on each side, so the handle's centre is always on the divider. */
+	.real-window input {
+		--handle: 40px;
+		--grip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23101c36' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 7-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E");
+		appearance: none;
+		position: absolute;
+		z-index: 1;
+		inset: 0 auto 0 calc(var(--handle) / -2);
+		width: calc(100% + var(--handle));
+		height: 100%;
+		margin: 0;
+		background: none;
+		cursor: ew-resize;
+		/* A finger moving up or down still scrolls the page. */
+		touch-action: pan-y;
+	}
+	.real-window input:focus-visible {
+		outline: none;
+	}
+	/* One rule each: a browser drops a whole rule over a selector it doesn't know. */
+	.real-window input::-webkit-slider-thumb {
+		appearance: none;
+		width: var(--handle);
+		height: var(--handle);
+		border: 0;
+		border-radius: var(--radius-full);
+		background: #ffffff var(--grip) center / 20px no-repeat;
+		box-shadow:
+			0 0 0 1px rgba(16, 28, 54, 0.2),
+			0 4px 14px rgba(0, 0, 0, 0.35);
+	}
+	.real-window input::-moz-range-thumb {
+		width: var(--handle);
+		height: var(--handle);
+		border: 0;
+		border-radius: var(--radius-full);
+		background: #ffffff var(--grip) center / 20px no-repeat;
+		box-shadow:
+			0 0 0 1px rgba(16, 28, 54, 0.2),
+			0 4px 14px rgba(0, 0, 0, 0.35);
+	}
+	.real-window input:focus-visible::-webkit-slider-thumb {
+		outline: 3px solid #3350c8;
+		outline-offset: 2px;
+	}
+	.real-window input:focus-visible::-moz-range-thumb {
+		outline: 3px solid #3350c8;
+		outline-offset: 2px;
+	}
+	@media (max-width: 900px) {
+		.real-window input {
+			--handle: 32px;
+		}
 	}
 	.real-fallback > img {
 		display: block;
 		width: 100%;
 		height: auto;
-	}
-	.real-dark,
-	.dark & .real-light {
-		display: none;
-	}
-	.dark & .real-dark {
-		display: block;
 	}
 	.real figcaption {
 		display: flex;
