@@ -40,6 +40,7 @@ Shipped in `docs/` inside this package (`node_modules/nitro-ui-macos/docs/`):
 - [CLI reference](docs/cli.md) — every command and flag
 - [Configuration](docs/configuration.md) — `macos/config.json` and the `app.json` fields the target reads
 - [macOS-only code](docs/macos-only-code.md) — `Platform.OS`, `Platform.select`, desktop guards, Liquid Glass checks
+- [Widgets](docs/widgets.md) — WidgetKit widgets for the desktop and Notification Center, from the same files as on iOS
 - [Desktop APIs](docs/desktop-apis/index.md) — windows, menus, menu bar icon, dialogs, clipboard, notifications, shell, app and system, global shortcuts, interactions and drag and drop
 - [Native controls](docs/controls/index.md) — AppKit buttons, segmented controls, switches, sliders, pickers, source lists, and window toolbars
 - [Native modules on macOS](docs/native-modules.md) — autolinking rules, `nativeModules` overrides, tested libraries, writing macOS modules
@@ -68,14 +69,14 @@ See [`PARITY.md`](PARITY.md) for the member-by-member NitroUI spec matrix (check
 - **AppKit renderer**: `View`, `Text`, `Image` (bitmaps, SVGs, WebP, SF Symbols, animated `tintColor`, drop shadows, corner radius), custom fonts, `ScrollView`, `TextInput` (IME marked text, undo, Edit menu, Tab focus ring), `ListView` (virtualized recycling, self-sizing, anchor alignment, animated snapshot mutations, trackpad overscroll pull-to-refresh), `MaskedView`, GPU and inset box shadows, animated gradients/shadows/borders/corners, tap/pan/long-press gestures, `Window.showSplashScreen`/`hideSplashScreen`, `Keyboard.dismiss`, accessibility roles/labels/`AXPress`, and keyboard focus/Tab order
 - **Native macOS navigation**: `NavigationSplit`, `NavigationStack` (with `NavigationSharedElement` snapshot zoom transitions, `headerShown`, `headerTintColor`, modal sheet detents/grabber/cornerRadius), `NavigationTabs`, and `NavigationScreen`
 - **Liquid Glass**: `nitro-ui-glass` via `NSGlassEffectView` and `NSGlassEffectContainerView` on macOS 26+ (interactive on macOS 27+) with automatic SDK version stamping
-- **Widgets**: `nitro-ui-widgets` on the desktop and in Notification Center, from the same files as on iOS (see [Widgets](docs/macos-only-code.md#widgets))
+- **Widgets**: `nitro-ui-widgets` on the desktop and in Notification Center, from the same files as on iOS (see [Widgets](docs/widgets.md))
 - **Core and networking**: `nitro-ui-core` (`Timers`, `AnimationFrameScheduler`, `Logger`, `Performance`, `URL`), `nitro-links` (`Linking`), `nitro-networking` (`fetch` with cookies, `WebSocket`), and `nitro-mmkv`
 - **Debug dev tools**: dev server connection, Fast Refresh, full reload (`Cmd+R`), AppKit Dev Menu (`Cmd+D` / terminal `m`), Change Dev Server (`Shift+Cmd+D`), symbolicated error overlay with Open in Editor, loading HUD, launcher window, and `-NitroUIDevServerURL` launch argument
 - **Release builds**: Static Hermes framework object, `main.hbc` bytecode with a source map, asset catalogs, app icon, ad-hoc or Developer ID signing, `.dmg` packaging, and notarization, with `NitroUIDev` omitted
 - **Platform files**: `.macos.tsx`, `.desktop.tsx` and `.ios.tsx` files replace the plain file (see [macOS-only code](docs/macos-only-code.md#platform-files))
 - **Mobile compatibility**: unmodified iOS and Android builds in the same app
 
-## Limitations
+## Good to know
 
 - Requires exact pinned NitroUI and `nitro-core` versions (see [`CONTRIBUTING.md`](CONTRIBUTING.md) for upgrading to newer NitroUI releases).
 - Native modules lacking `.macOS(...)` or containing unconditional `UIKit`, `MessageUI`, or `CarPlay` imports are skipped unless overridden in `macos/config.json` (see [Native modules on macOS](docs/native-modules.md)).

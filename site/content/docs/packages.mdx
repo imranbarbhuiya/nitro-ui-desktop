@@ -46,9 +46,9 @@ Uniwind styles an app only when the app imports the CSS file named in the plugin
 
 Outside the App Sandbox, also set `NitroSQLite_DatabaseLocation` to `ApplicationSupport` in `macos/Info.plist`, so databases aren't created in `~/Documents`.
 
-### Doesn't work on macOS yet
+### Packages for iOS and Android
 
-nitro-ui-macos skips a native package whose `Package.swift` doesn't list macOS, or whose Swift files import an iOS-only framework such as UIKit. These packages link and build, but don't work:
+nitro-ui-macos skips a native package whose `Package.swift` doesn't list macOS, or whose Swift files import an iOS-only framework such as UIKit. These packages link and build, but their features need iOS or Android:
 
 | Package            | Version | Why                                                                                              |
 | ------------------ | ------- | ------------------------------------------------------------------------------------------------ |
@@ -87,12 +87,10 @@ The packages were installed together into a new app made with `bunx create-nitro
 | [nitrowind](https://www.npmjs.com/package/nitrowind)                                 | 0.1.1          | `tw`, `useTw`, `cn` and `setTheme`, with the styles applied to views.                                                                    |
 | [uniwind](https://www.npmjs.com/package/uniwind)                                     | 1.15.0-alpha.0 | `className` on `View` and `Text`, `dark:` classes, `useResolveClassNames` and `Uniwind.setTheme`.                                        |
 
-### Limitations in the tested version
+### Native packages
 
-In nitro-ui-windows 0.0.10, third-party native packages built with generated stubs. Calling one of those stubs threw `<Class>.<member> is not implemented on Windows yet`. The native packages in the macOS table fell into this group except for nitro-networking and nitro-ui-glass.
+A native package needs Windows code of its own. Without it, the package still installs and builds, and a call into its native side throws `<Class>.<member> has no Windows implementation`. nitro-networking and nitro-ui-glass have theirs in nitro-ui-windows, where glass draws with acrylic.
 
-In that test, nitro-ui-glass 0.6.1 returned `false` for `isLiquidGlassSupported` and rendered plain containers.
-
-For current coverage on the main branch, see the [Windows renderer matrix](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/PARITY.md) and [desktop API matrix](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
+See the [Windows renderer matrix](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/PARITY.md) and the [desktop API matrix](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for what each platform supports.
 
 If a package works for you on macOS or Windows and isn't listed, or one listed here breaks, [open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues).

@@ -62,7 +62,7 @@ The desktop API guides cover both platforms. You can read them on GitHub or, wit
 - **View interactions**: `useDesktopInteraction`, `attachDesktopInteraction`, `DesktopViewAttachment`
 - **Native AppKit controls**: `Button`, `SegmentedControl`, `Switch`, `Checkbox`, `RadioGroup`, `Slider`, `Stepper`, `ProgressIndicator`, `PopUpButton`, `ComboBox`, `SearchField`, `DatePicker`, `ColorWell`, `SourceList`, `WindowToolbar`
 
-## Limitations
+## Good to know
 
 - On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false`. Desktop calls throw or return a rejected promise before accessing native modules.
 - On Windows, each `DesktopDialog.showOpenDialog()` call opens either a file picker or a folder picker. To select folders, set `canChooseFiles: false` and `canChooseDirectories: true`.

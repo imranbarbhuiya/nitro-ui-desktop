@@ -2,7 +2,6 @@
  * The right-hand art of the social images: the home page's Mac and Windows previews, a drawn AppKit control for each control
  * guide, and the layer stack for every other page. Plain boxes, so Takumi lays them out like the page.
  */
-import project from 'virtual:project-data';
 
 import { deviceArt } from './devices';
 
@@ -759,30 +758,24 @@ export function layersArt() {
 	);
 }
 
-/** The platforms, as on the landing page's legend. */
+/** The desktop platforms, as on the landing page's legend. */
 export function platformChips() {
 	return (
 		<div style={{ display: 'flex', gap: 10 }}>
-			{[
-				['macOS', 'Stable'],
-				['Windows', project.windowsStatus],
-			].map(([name, detail]) => (
+			{['macOS', 'Windows'].map((name) => (
 				<div
 					key={name}
 					style={{
 						display: 'flex',
-						alignItems: 'baseline',
-						gap: 8,
 						padding: '7px 14px',
 						borderRadius: 10,
-						backgroundColor: detail === 'Beta' ? '#293752' : '#e6edff',
+						backgroundColor: '#e6edff',
 						border: '1.5px solid #a3bcff',
 						fontSize: 21,
-						color: detail === 'Beta' ? colors.ink : colors.background,
+						color: colors.background,
 					}}
 				>
 					{name}
-					<span style={{ fontSize: 18, color: detail === 'Beta' ? colors.accent : colors.background }}>{detail}</span>
 				</div>
 			))}
 		</div>
@@ -1219,6 +1212,36 @@ const pages: Partial<Record<string, () => ReactNode>> = {
 				['', '  build · run · package'],
 			]}
 		/>
+	),
+	widgets: () => (
+		<Desktop>
+			<div style={{ display: 'flex', flex: 1, alignItems: 'center', gap: 18, padding: 26 }}>
+				{[
+					['12 days', 'Ready'],
+					['13 days', '24:59'],
+				].map(([streak, session], index) => (
+					<div
+						key={streak}
+						style={{
+							display: 'flex',
+							flexDirection: 'column',
+							justifyContent: 'space-between',
+							width: index ? 208 : 160,
+							height: 160,
+							padding: 18,
+							borderRadius: 28,
+							backgroundColor: '#14161b',
+							boxShadow: '0 12px 30px rgba(0,0,0,0.4)',
+							...font,
+							color: '#ffffff',
+						}}
+					>
+						<span style={{ fontSize: 20, fontWeight: 700 }}>{streak}</span>
+						<span style={{ fontSize: 40, fontWeight: 700, color: index ? '#4ae168' : '#ffffff' }}>{session}</span>
+					</div>
+				))}
+			</div>
+		</Desktop>
 	),
 	'macos-only-code': () => (
 		<CodeCard

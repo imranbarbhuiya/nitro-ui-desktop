@@ -194,6 +194,8 @@ export interface ApiExample {
 	name: string;
 	what: string;
 	imports: string;
+	/** The package it comes from, when that isn't `nitro-ui-desktop`. */
+	from?: 'nitro-ui-widgets';
 	href: string;
 	code: string;
 }
@@ -241,6 +243,14 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 				imports: 'DesktopNotifications',
 				href: '/docs/desktop-apis/notifications',
 				code: "let status = await DesktopNotifications.getPermissionStatus()\nif (status === 'notDetermined') {\n  status = await DesktopNotifications.requestPermission()\n}\nif (status === 'authorized' || status === 'provisional') {\n  await DesktopNotifications.show({ title: 'Export complete', body: 'Saved to Downloads.' })\n}",
+			},
+			{
+				name: 'Widgets',
+				what: 'Widgets on the Mac desktop and in Notification Center, from the same files as on iOS.',
+				imports: 'Widgets',
+				from: 'nitro-ui-widgets',
+				href: '/docs/widgets',
+				code: "Widgets.setData('focus', {\n  streak: 13,\n  endsAt: Date.now() + 25 * 60_000,\n})\n\nconst placed = await Widgets.getPlacedWidgets()",
 			},
 			{
 				name: 'App and system',

@@ -13,7 +13,7 @@ interface SceneEntry {
 
 /**
  * Each Desktop APIs entry's scene, keyed by its guide's path. Every scene is its own chunk, fetched when its entry
- * is first shown, so the page doesn't load eleven drawn desktops to show one.
+ * is first shown, so the page doesn't load twelve drawn desktops to show one.
  */
 export const scenes: Partial<Record<string, SceneEntry>> = {
 	'/docs/desktop-apis/windows': {
@@ -40,6 +40,11 @@ export const scenes: Partial<Record<string, SceneEntry>> = {
 		Scene: lazy(() => import('./notifications')),
 		run: 'Send a notification',
 		hint: 'The first notification asks for permission. Click a banner to open it, or hover it to close it.',
+	},
+	'/docs/widgets': {
+		Scene: lazy(() => import('./widgets')),
+		run: 'Start a session',
+		hint: 'Start a session in the app, and both widgets count down.',
 	},
 	'/docs/desktop-apis/app': {
 		Scene: lazy(() => import('./dock')),

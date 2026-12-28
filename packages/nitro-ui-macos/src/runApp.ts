@@ -115,11 +115,20 @@ export function sendSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
-/** Quits any Debug or Release instance of the app, so the new launch replaces it like `simctl launch --terminate-running-process`. */
+/** The widget extension inside the app that holds `executablePath`. */
+function widgetExtensionPath(executablePath: string): string {
+  return join(dirname(executablePath), '../PlugIns', `${WIDGET_PRODUCT}.appex`)
+}
+
+/**
+ * Quits any Debug or Release instance of the app, so the new launch replaces it like `simctl launch --terminate-running-process`.
+ * Its widget extension quits too: macOS keeps that process across builds, and it would go on drawing the old widgets.
+ */
 export async function stopRunningApp(root: string, config: Pick<ResolvedMacOSConfig, 'name' | 'product'>): Promise<void> {
   const ps = await runCapture(['ps', '-axww', '-o', 'pid=,args='], { cwd: root })
   if (ps.exitCode !== 0) return
-  const executables = [appExecutablePath(root, config, false), appExecutablePath(root, config, true)]
+  const apps = [appExecutablePath(root, config, false), appExecutablePath(root, config, true)]
+  const executables = apps.flatMap((app) => [app, join(widgetExtensionPath(app), 'Contents/MacOS', WIDGET_PRODUCT)])
   const found = findAppProcesses(ps.stdout, executables).filter((pid) => pid !== process.pid)
   // An instance another user runs can't be quit from here; it doesn't stop this launch.
   const pids = found.filter((pid) => sendSignal(pid, 'SIGTERM'))
@@ -219,7 +228,7 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
  * in apps that Finder or LaunchServices opened.
  */
 async function registerWidgets(root: string, executablePath: string): Promise<void> {
-  const extension = join(dirname(executablePath), '../PlugIns', `${WIDGET_PRODUCT}.appex`)
+  const extension = widgetExtensionPath(executablePath)
   if ((await directoryExists(extension)) === false) return
   // The extension only registers once LaunchServices knows its app.
   for (const command of [[LSREGISTER, '-f', dirname(dirname(dirname(executablePath)))], ['pluginkit', '-a', extension]]) {

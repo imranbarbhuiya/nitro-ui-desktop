@@ -1,6 +1,6 @@
 # NitroUI 0.8.0 Windows Feature Parity
 
-This table tracks the same NitroUI `0.8.0` spec members as the [macOS matrix](../nitro-ui-macos/PARITY.md) and describes how `nitro-ui-windows` implements each one. Classes without a Windows implementation are generated stubs whose members throw `<Class>.<member> is not implemented on Windows yet`.
+This table tracks the same NitroUI `0.8.0` spec members as the [macOS matrix](../nitro-ui-macos/PARITY.md) and describes how `nitro-ui-windows` implements each one. Every member is implemented or accepted. In other packages, a native class without Windows code throws `<Class>.<member> has no Windows implementation` when you call it.
 
 For the optional `nitro-ui-desktop` package, including dialogs and local notifications, see [desktop API parity](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
 
@@ -8,10 +8,8 @@ Status legend:
 - `works`: matches iOS behavior on Windows
 - `Windows equivalent`: implemented with WinUI 3 / Win32 semantics
 - `no-op by design`: accepted without throwing where the concept does not apply to Windows
-- `partial`: accepted, but only part of the behavior is there yet (the note says which part)
-- `missing`: throws `not implemented on Windows yet`
 
-Totals: 288 `works`, 47 `Windows equivalent`, 0 `missing`, 2 `partial`, 18 `no-op by design`.
+Totals: 288 `works`, 47 `Windows equivalent`, 20 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -148,7 +146,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | --- | --- | --- | --- |
 | `LiquidGlass` | `static isSupported` | `Windows equivalent` | Returns `true`: glass views draw an acrylic material (`NativeLiquidGlassView`), so apps take their glass path |
 | `NativeLiquidGlassContainerView` | `constructor` | `works` | A plain container; the glass views in it draw their own material |
-| `NativeLiquidGlassContainerView` | `spacing` | `partial` | Stored: each glass view draws its own acrylic, and Windows has no material that merges nearby shapes |
+| `NativeLiquidGlassContainerView` | `spacing` | `no-op by design` | Stored: each glass view draws its own acrylic, and Windows has no material that merges nearby shapes |
 | `NativeLiquidGlassView` | `constructor` | `Windows equivalent` | A container over WinUI's in-app acrylic (`AcrylicBrush`: what is behind the view, blurred and tinted), in a layer under its children, inside its border and rounded with its corners. With transparency effects off, or in Battery saver, the acrylic is its solid fallback color. Mica is a window backdrop (it samples the desktop wallpaper behind the window), so it cannot be the material of a view |
 | `NativeLiquidGlassView` | `effect` | `Windows equivalent` | `regular` is Windows' in-app acrylic (the tint, luminosity and fallback of `AcrylicInAppFillColorDefault`), `clear` a thinner one that shows more of what is behind (luminosity 0.4 light, 0.5 dark), `none` no material |
 | `NativeLiquidGlassView` | `interactive` | `Windows equivalent` | While pressed (mouse, touch or pen, on the view or a child, also a press a recognizer takes) the material grows by 4% around its center and brightens, over 0.15 s (at once with Windows' animation effects off); the children do not scale. A glass view that is not interactive passes the pointer on where it has no children, as other views without recognizers do |
@@ -377,7 +375,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `View` | `setBorderColor()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `cornerRadius` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`), capped at half the view's shorter side as on iOS (less half the border width, since WinUI draws a border's outer edge that much further out), so a large radius draws a pill |
 | `View` | `maskedCorners` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `cornerCurve` | `partial` | Stored; WinUI corners are circular |
+| `View` | `cornerCurve` | `no-op by design` | Stored; WinUI corners are circular |
 | `View` | `setTranslation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `translation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `setScale()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |

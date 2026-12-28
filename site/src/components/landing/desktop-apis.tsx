@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router';
 import { Suspense, useCallback, useEffect, useRef, useState, useTransition } from 'react';
-import project from 'virtual:project-data';
 
 import { repositoryUrl } from '@/lib/guides';
 
@@ -62,7 +61,7 @@ export function DesktopApis() {
 		<section aria-labelledby="apis-title" className="wrap block" id="apis">
 			<div className="head">
 				<div>
-					<p className="eyebrow">{project.windowsDesktop ? 'macOS and Windows' : 'macOS'}</p>
+					<p className="eyebrow">macOS and Windows</p>
 					<h2 id="apis-title">Explore desktop APIs</h2>
 				</div>
 				<p>
@@ -106,7 +105,7 @@ export function DesktopApis() {
 							</Link>
 						</div>
 						<p>{item.what}</p>
-						<code className="file">{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
+						<code className="file">{`import { ${item.imports} } from '${item.from ?? 'nitro-ui-desktop'}'`}</code>
 						<pre className="code api-code">
 							<CodeLines beat={hit?.beat} hit={hit?.line} source={item.code} />
 						</pre>

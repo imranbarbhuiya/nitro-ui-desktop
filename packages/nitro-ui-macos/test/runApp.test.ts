@@ -95,19 +95,19 @@ describe('replacing a running instance', () => {
   const executable = (root: string): string => join(root, 'macos/build/debug/Fake.app/Contents/MacOS/Fake')
 
   /** A process that `ps` lists as the app's executable, optionally ignoring SIGTERM like an app that won't quit. */
-  const startFakeApp = async (root: string, ignoreTerm: boolean): Promise<Bun.Subprocess> => {
+  const startFakeApp = async (root: string, ignoreTerm: boolean, path = executable(root)): Promise<Bun.Subprocess> => {
     const trap = ignoreTerm ? "trap '' TERM; " : ''
-    const app = Bun.spawn(['/bin/bash', '-c', `${trap}exec -a "$0" /bin/sleep 30`, executable(root)])
+    const app = Bun.spawn(['/bin/bash', '-c', `${trap}exec -a "$0" /bin/sleep 30`, path])
     for (let attempt = 0; attempt < 50; attempt++) {
       const ps = await runCapture(['ps', '-o', 'args=', '-p', String(app.pid)], { cwd: root })
-      if (ps.stdout.startsWith(executable(root))) return app
+      if (ps.stdout.startsWith(path)) return app
       await Bun.sleep(20)
     }
     app.kill('SIGKILL')
     throw new Error('The fake app did not start.')
   }
 
-  test.skipIf(notMacOS)('quits the app, and kills it when it ignores SIGTERM', async () => {
+  test.skipIf(notMacOS)('quits the app and its widget extension, and kills them when they ignore SIGTERM', async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-macos-stop-')))
     const apps: Bun.Subprocess[] = []
     try {
@@ -116,6 +116,12 @@ describe('replacing a running instance', () => {
       await stopRunningApp(root, { name: 'Fake', product: 'Fake' })
       await polite.exited
       expect(polite.signalCode).toBe('SIGTERM')
+
+      const widgets = await startFakeApp(root, false, join(root, 'macos/build/debug/Fake.app/Contents/PlugIns/NitroUIWidgets.appex/Contents/MacOS/NitroUIWidgets'))
+      apps.push(widgets)
+      await stopRunningApp(root, { name: 'Fake', product: 'Fake' })
+      await widgets.exited
+      expect(widgets.signalCode).toBe('SIGTERM')
 
       const stubborn = await startFakeApp(root, true)
       apps.push(stubborn)

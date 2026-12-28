@@ -15,6 +15,7 @@ Read the relevant guide in `node_modules/nitro-ui-macos/docs/` before making cha
 - `node_modules/nitro-ui-macos/docs/cli.md` — every CLI command and flag, with defaults
 - `node_modules/nitro-ui-macos/docs/configuration.md` — `macos/config.json` fields, defaults, and validation
 - `node_modules/nitro-ui-macos/docs/macos-only-code.md` — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
+- `node_modules/nitro-ui-macos/docs/widgets.md` — WidgetKit widgets from `widgets/*.widget.tsx`, their sizes, data and links
 - `node_modules/nitro-ui-macos/docs/desktop-apis/index.md` — overview of `nitro-ui-desktop`, with one page per API in `docs/desktop-apis/` (windows, menus, tray, dialogs, clipboard, notifications, shell, app, shortcuts, interactions)
 - `node_modules/nitro-ui-macos/docs/controls/index.md` — native AppKit controls, with one page per control in `docs/controls/` and its exact props
 - `node_modules/nitro-ui-macos/docs/native-modules.md` — autolinking rules, overrides, tested libraries, writing macOS modules

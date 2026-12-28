@@ -39,7 +39,7 @@ Both configurations run the same steps:
 4. Run `swift build` for your app's product.
 5. Copy the executable into `Contents/MacOS/` and stamp it with the macOS SDK version using `xcrun vtool`. macOS 26 and newer use that version to decide whether the app gets the current appearance, including Liquid Glass.
 6. Install the [app icon](#app-icon), write [`Info.plist`](#infoplist-and-entitlements), and compile the asset catalog with `xcrun actool` when it contains images.
-7. For an app with [widgets](macos-only-code.md#widgets), compile and sign the widget extension in `Contents/PlugIns/`.
+7. For an app with [widgets](widgets.md), compile and sign the widget extension in `Contents/PlugIns/`.
 8. Sign the bundle. `build` signs ad hoc; [`package --sign`](#code-signing-and-notarization) signs with your identity.
 
 Each build replaces the previous `.app` at the same path.
@@ -90,6 +90,8 @@ Every build copies `macos/Info.plist`, or the file set in [`infoPlist`](configur
 | `CFBundleVersion` | `buildNumber` |
 | `LSMinimumSystemVersion` | `minimumMacOS` |
 | `CFBundleIconFile` | `"AppIcon"`, when an icon was installed |
+
+The widget extension's `CFBundleVersion` is also `buildNumber` in a build signed with `--sign`. Other builds append a number that changes with the widgets' metadata, because macOS reads the widget list again only for a new version.
 
 Change these values in `macos/config.json`, not in `Info.plist`; a build overwrites them. For one URL scheme, set [`scheme`](configuration.md#appjson) in `app.json`. Add every other key, such as document types and usage descriptions, directly to `macos/Info.plist`. For example, these entries let the app receive `myapp://` links with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app):
 

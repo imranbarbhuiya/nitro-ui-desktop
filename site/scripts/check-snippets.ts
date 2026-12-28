@@ -1,6 +1,7 @@
 /**
  * Type-checks the landing page's desktop API examples (`apiGroups` in `src/components/landing/data.ts`) the way the
- * docs' code samples are checked: against `packages/nitro-ui-desktop`, with the root workspace installed. Each example
+ * docs' code samples are checked: against `packages/nitro-ui-desktop`, with the root workspace installed. Examples of `nitro-ui-widgets` are checked
+ * from the macOS example, which installs it. Each example
  * becomes a module that imports what its panel shows and declares the app's own functions it calls. Exits non-zero
  * when one doesn't compile.
  */
@@ -12,6 +13,7 @@ import { apiGroups } from '../src/components/landing/data.ts';
 import { repoRoot } from '../vite/remark-guides.ts';
 
 const packageDir = path.join(repoRoot, 'packages/nitro-ui-desktop');
+const widgetsDir = path.join(repoRoot, 'apps/macos-example');
 
 /** The app's own names the examples use without defining them. Add one here when a new example needs it. */
 const appNames = `
@@ -48,12 +50,12 @@ for (const [index, example] of examples.entries()) {
 	// The panel shows the nitro-ui-desktop import; `useMemo` and `ToolbarItemConfig` are for the examples and `appNames`.
 	const header = [
 		"import { useMemo } from 'react'",
-		`import { ${example.imports} } from 'nitro-ui-desktop'`,
+		`import { ${example.imports} } from '${example.from ?? 'nitro-ui-desktop'}'`,
 		"import type { ToolbarItemConfig } from 'nitro-ui-desktop'",
 		appNames,
 		'export async function example() {',
 	].join('\n');
-	files.set(path.join(packageDir, `landing-example-${index}.tsx`), {
+	files.set(path.join(example.from ? widgetsDir : packageDir, `landing-example-${index}.tsx`), {
 		name: example.name,
 		source: `${header}\n${example.code}\n}\n`,
 		firstLine: header.split('\n').length,

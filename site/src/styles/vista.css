@@ -141,13 +141,6 @@
 		font: 550 16px/1.4 var(--font);
 		transition: background 0.2s;
 	}
-	.isle small {
-		font-size: 12px;
-		border-radius: 14px;
-		background: #e5f0ff;
-		color: #0e2146;
-		padding: 1px 7px;
-	}
 	.isle:is(:hover, :focus-visible) img {
 		transform: translateY(-9px);
 	}
@@ -254,9 +247,6 @@
 			width: clamp(110px, 30vw, 136px);
 		}
 
-		.isle small {
-			font-size: 11px;
-		}
 		.isle span {
 			font-size: 13px;
 		}
