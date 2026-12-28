@@ -249,6 +249,7 @@ final class SelfTestRunner {
     await runViewFixesChecks(window: window, contentView: contentView)
     await runGestureRelationChecks(window: window, contentView: contentView)
     await runAppStateChecks(window: window)
+    runWidgetChecks()
     await runImageFixesChecks(window: window, contentView: contentView)
     await runNetworkingFixesChecks()
     #if DEBUG

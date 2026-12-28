@@ -21,6 +21,7 @@ const baseConfig: ResolvedMacOSConfig = {
   iosProject: 'ios/NitroUI.xcodeproj',
   iosScheme: 'NitroUI',
   harnessServers: [],
+  widgets: 'widgets',
 }
 
 async function withApp(body: (root: string) => Promise<void>): Promise<void> {

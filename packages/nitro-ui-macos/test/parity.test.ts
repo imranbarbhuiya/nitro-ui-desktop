@@ -16,6 +16,8 @@ const TRACKED_PACKAGES = [
   'nitro-ui-glass',
   'nitro-ui-navigation',
   'nitro-ui-renderer',
+  'nitro-ui-swiftui',
+  'nitro-ui-widgets',
 ] as const
 
 interface SpecMemberEntry {

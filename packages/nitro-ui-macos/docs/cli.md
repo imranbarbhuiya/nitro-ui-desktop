@@ -139,7 +139,8 @@ The app is written to `macos/build/debug/<Name>.app` or `macos/build/release/<Na
 4. Runs `swift build` for the app's product.
 5. Copies the executable, stamps the SDK version with `xcrun vtool`, and strips it in Release.
 6. Installs the app icon, writes `Info.plist`, and compiles asset catalogs.
-7. Signs the bundle ad hoc, with the entitlements file if there is one.
+7. Compiles, bundles and signs the widget extension when the app has [widgets](macos-only-code.md#widgets).
+8. Signs the bundle ad hoc, with the entitlements file if there is one.
 
 `--arch` takes only `arm64` or `x86_64`; anything else stops with `Unsupported architecture "<value>". Use "arm64" or "x86_64".` A `--jobs` value that isn't a positive integer stops with `Invalid --jobs value "<value>". Expected a positive integer.`
 

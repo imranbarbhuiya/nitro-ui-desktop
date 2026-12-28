@@ -158,6 +158,11 @@ export const macOSConfigSchema = z.strictObject({
   infoPlist: z.string().min(1).optional(),
   /** Optional entitlements plist path relative to app root (defaults to macos/Entitlements.plist if present). */
   entitlements: z.string().min(1).optional(),
+  /**
+   * App Group the app shares with its widgets, starting with the Team ID that signs both. Sandboxed apps need one.
+   * Builds without --sign don't use it, as macOS opens a group only to its own team.
+   */
+  appGroup: z.string().regex(/^[A-Za-z0-9.-]+$/, 'appGroup must be an App Group identifier (e.g. TEAMID.com.example.myapp)').optional(),
 })
 
 type MacOSConfig = z.infer<typeof macOSConfigSchema>
@@ -179,6 +184,10 @@ export interface ResolvedMacOSConfig extends MacOSConfig {
   iosScheme: string
   /** app.json's `harness.servers`, which `test` starts for the run. */
   harnessServers: HarnessServer[]
+  /** app.json's `widgets`, the directory with the app's `*.widget.tsx` files. */
+  widgets: string
+  /** app.json's `scheme`, which opens the app from links. */
+  scheme?: string
 }
 
 const optionalAppConfigSchema = z.object({
@@ -195,6 +204,8 @@ const optionalAppConfigSchema = z.object({
     scheme: z.string().min(1).default('NitroUI'),
   }).prefault({}),
   harness: harnessConfigSchema,
+  widgets: z.string().min(1).default('widgets'),
+  scheme: z.string().regex(/^[A-Za-z][A-Za-z0-9+.-]*$/, 'scheme must be a URL scheme such as "myapp"').optional(),
 })
 
 type OptionalAppConfig = z.infer<typeof optionalAppConfigSchema>
@@ -257,6 +268,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     icon: macConfig.icon,
     infoPlist: macConfig.infoPlist,
     entitlements: macConfig.entitlements,
+    appGroup: macConfig.appGroup,
     layoutEngine: appConfig.layoutEngine,
     reactCompiler: appConfig.reactCompiler,
     bundlerPlugins: appConfig.bundler.plugins,
@@ -265,5 +277,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     iosProject: appConfig.ios.project,
     iosScheme: appConfig.ios.scheme,
     harnessServers: appConfig.harness.servers,
+    widgets: appConfig.widgets,
+    scheme: appConfig.scheme,
   }
 }

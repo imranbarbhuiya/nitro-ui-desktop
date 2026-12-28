@@ -57,7 +57,7 @@ describe('packed nitro-ui-macos tarball', () => {
 
   test('loads every CLI module from the installed copy', async () => {
     // Entry points run on import, and the app-side Platform modules need the native runtime; other tests run those.
-    const skipped = new Set(['cli.ts', 'bundleWorker.ts', 'preload.ts', 'index.ts', 'Platform.ts'])
+    const skipped = new Set(['cli.ts', 'bundleWorker.ts', 'widgetWorker.ts', 'preload.ts', 'index.ts', 'Platform.ts'])
     const modules = (await readdir(join(installed, 'src'))).filter((file) => file.endsWith('.ts') && skipped.has(file) === false)
     const imports = modules.map((file) => `await import(${JSON.stringify(join(installed, 'src', file))})`).join('\n')
     await writeFile(join(app, 'load.ts'), `${imports}\nconsole.log('loaded')\n`)

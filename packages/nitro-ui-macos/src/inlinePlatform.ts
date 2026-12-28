@@ -8,7 +8,11 @@ export type BundlePlatform = 'ios' | 'android' | 'macos'
  * deleted on a hidden screen gets no native signal, so without the host config's dispose its bitmap would stay until
  * the garbage collector frees the view.
  */
-export const iosModules: readonly RegExp[] = rendererIOSModules
+export const iosModules: readonly RegExp[] = [
+  ...rendererIOSModules,
+  // These do nothing or throw off iOS, and macOS has WidgetKit and SwiftUI too.
+  /[\\/]nitro-ui-(?:widgets|swiftui)[\\/]src[\\/][^\\/]+\.ts$/,
+]
 
 /**
  * Replaces `Platform.OS` and `Platform.select(...)` for macOS bundles (falling back to `ios` when `macos` is absent)

@@ -1,6 +1,6 @@
 # NitroUI 0.8.0 macOS Feature Parity
 
-This matrix tracks every member of every Nitrogen spec in NitroUI `0.8.0` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.8.0` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, `nitro-ui-renderer`, `nitro-ui-swiftui`, and `nitro-ui-widgets`) and compares `nitro-ui-macos` against iOS.
 
 `test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
 
@@ -413,3 +413,29 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `WindowScene` | `addOnOpenURLListener()` | `works` | Calls back for each URL or universal link the running app is asked to open |
 | `WindowScene` | `activationState` | `Mac equivalent` | `foregroundActive` while the app is frontmost, `foregroundInactive` while another app is, `background` while the app is hidden or every window is minimized or closed, `unattached` once a reload replaced the scene |
 | `WindowScene` | `addOnActivationStateChangedListener()` | `works` | Calls back on each change; returning from `background` passes through `foregroundInactive`, as on iOS |
+
+## nitro-ui-swiftui
+
+Linked into the widget extension only.
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `SwiftUITree` | `constructor` | `works` | Upstream's SwiftUI views, with `NSColor` behind the semantic colors |
+| `SwiftUITree` | `nodes` | `works` | The tree's nodes |
+| `SwiftUITree` | `root` | `works` | Index of the root node |
+
+## nitro-ui-widgets
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `WidgetProvider` | `constructor` | `works` | Serves timelines and placeholders to WidgetKit in the extension that `build` puts into the app |
+| `WidgetProvider` | `kind` | `works` | The kind declared to WidgetKit at build time |
+| `Widgets` | `static reloadTimelines()` | `works` | `WidgetCenter.reloadTimelines(ofKind:)` |
+| `Widgets` | `static reloadAllTimelines()` | `works` | `WidgetCenter.reloadAllTimelines()` |
+| `Widgets` | `static saveTimeline()` | `works` | Keeps the last timeline in the extension's caches |
+| `Widgets` | `static getSavedTimeline()` | `works` | Reads the timeline `saveTimeline` kept |
+| `Widgets` | `static getAppGroup()` | `works` | `appGroup` from `macos/config.json` in builds signed with `--sign`, otherwise `undefined` |
+| `Widgets` | `static setData()` | `Mac equivalent` | Stores the JSON in the App Group, or without one in the app's Application Support directory, which the widget's sandbox may read |
+| `Widgets` | `static getData()` | `Mac equivalent` | Reads what `setData` stored, in the app and in its widgets |
+| `Widgets` | `static removeData()` | `Mac equivalent` | Removes what `setData` stored |
+| `Widgets` | `static getPlacedWidgets()` | `works` | `WidgetCenter.getCurrentConfigurations` |

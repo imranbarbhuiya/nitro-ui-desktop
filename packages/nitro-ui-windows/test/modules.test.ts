@@ -48,6 +48,22 @@ describe('discoverModules', () => {
     }
   })
 
+  test('leaves out the WidgetKit packages, which have no native code to call on Windows', async () => {
+    const app = await mkdtemp(join(tmpdir(), 'windows-widgets-'))
+    try {
+      const directory = join(app, 'node_modules/nitro-ui-widgets')
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(app, 'package.json'), JSON.stringify({ dependencies: { 'nitro-ui-widgets': '0.8.0' } }))
+      await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'nitro-ui-widgets', version: '0.8.0' }))
+      await writeFile(join(directory, 'nitro.json'), JSON.stringify({ environment: 'bare', cxxNamespace: ['widgets'], apple: { moduleName: 'NitroWidgets' } }))
+      const { modules, skipped } = await discover(app)
+      expect(modules.some((module) => module.lib === 'NitroWidgets')).toBe(false)
+      expect(skipped).toEqual([])
+    } finally {
+      await rm(app, { recursive: true, force: true })
+    }
+  })
+
   test('adds the dev tools once, as a Debug-only framework module before the app modules', async () => {
     const { modules } = await discover()
     const dev = modules.filter((module) => module.packageName === 'nitro-ui-dev')

@@ -42,6 +42,7 @@ type MacOSConfig = {
   icon?: string
   infoPlist?: string
   entitlements?: string
+  appGroup?: string
 }
 ```
 
@@ -111,6 +112,10 @@ The `Info.plist` template, relative to the app root. When it isn't set, `build` 
 
 The entitlements file used when signing, relative to the app root. When it isn't set, `build` uses `macos/Entitlements.plist` if that file exists. When it is set and the file is missing, the build stops, so a mistyped path can't ship an app without its entitlements.
 
+### `appGroup`
+
+The App Group the app shares with its [widgets](macos-only-code.md#widgets), starting with your Team ID, such as `TEAMID1234.com.example.fieldnotes`. Only a sandboxed app needs one. `package --sign` adds it to the entitlements of the app and the widget extension. Builds without `--sign` don't use it, because macOS opens a group only to apps signed by its team; they share a folder in Application Support instead.
+
 ## `app.json`
 
 The macOS target reads these fields from the `app.json` that NitroUI apps already have. All of them are optional.
@@ -122,6 +127,8 @@ The macOS target reads these fields from the `app.json` that NitroUI apps alread
 | `layoutEngine` | `"nitro-ui-layout-starlight"` | The layout engine package. The CLI checks its version along with the other NitroUI packages. |
 | `reactCompiler` | `true` | Whether the bundler runs the React Compiler. |
 | `bundler.plugins` | `[]` | Module paths or package names, each optionally as `[specifier, options]`. Each module default-exports a function that returns Rolldown plugins, which the bundler runs in every build, before NitroUI's own. `start` and `build` pass them to the macOS bundle too. A plugin's context reports `platform` as `'ios'`, because the macOS bundle is an iOS bundle that the macOS transform rewrites later. |
+| `widgets` | `"widgets"` | The directory with the app's `*.widget.tsx` files. See [Widgets](macos-only-code.md#widgets). |
+| `scheme` | None | The URL scheme that opens the app, such as `"myapp"`. `build` registers it unless your `Info.plist` has `CFBundleURLTypes`. |
 | `modules` | `["Modules/*"]` | Globs for local native modules. See [Native modules](native-modules.md). |
 | `ios.project` | `"ios/NitroUI.xcodeproj"` | Passed to the dev server, which expects it. |
 | `ios.scheme` | `"NitroUI"` | Passed to the dev server, which expects it. |
@@ -147,6 +154,7 @@ product must be a valid Swift identifier
 bundleId must be a reverse-DNS identifier (e.g. com.example.myapp)
 minimumMacOS must be a version like "13.0"
 minimumMacOS must be 13.0 or newer
+appGroup must be an App Group identifier (e.g. TEAMID.com.example.myapp)
 ```
 
 A malformed `minimumMacOS`, such as `"13"`, gets both `minimumMacOS` messages. An unknown field, such as a misspelled `bundleID`, is reported without a field prefix as `  Unrecognized key: "bundleID"`. `app.json` is checked the same way, but it may contain other fields. A file that isn't valid JSON or JSONC stops with `Could not parse <path>: <reason>`.

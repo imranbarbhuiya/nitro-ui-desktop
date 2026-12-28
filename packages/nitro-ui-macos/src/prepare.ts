@@ -9,13 +9,16 @@ import {
   type ResolvedMacOSConfig,
 } from './config'
 import { addMacOSPlatform, discoverMacModules, generateMacModules, MODULE_ENTRY_OVERLAYS, type DiscoveredMacModule } from './modules'
+import { packageDirectory } from '#tooling/packageDirectory'
 import { packageRoot, resolutionRoots } from './packageDirectory'
 import { verifyDesktopPackageVersion, verifyInstalledVersions } from './versions'
+import { prepareWidgets, widgetsSwiftSource, WIDGET_PRODUCT, type MacWidgets } from './widgets'
 
 interface PrepareResult {
   config: ResolvedMacOSConfig
   includedModules: DiscoveredMacModule[]
   nativeDirectory: string
+  widgets: MacWidgets | undefined
 }
 
 /** nitro-ui-core Swift files replaced by the Mac versions in native/nitro-ui-core/Sources/NitroUICoreMac. */
@@ -40,6 +43,9 @@ export const SHARED_RUNTIME_TARGETS = [
 
 /** The files of the NitroUIRuntime target shared with macOS; the rest is replaced by NitroUIRuntimeMac. */
 export const SHARED_RUNTIME_SWIFT_FILES = ['BundleStore.swift', 'RuntimeModule+app.swift']
+
+/** The same minimum as the overlays' own manifests. */
+const WIDGET_PACKAGE_PLATFORM = '.macOS(.v13)'
 
 async function pruneUnexpectedEntries(stageRoot: string, directory: string, expected: Set<string>): Promise<void> {
   await assertInsideStage(directory, stageRoot)
@@ -186,6 +192,29 @@ async function stageNitroUIRuntime(stageRoot: string, destinationDir: string, so
   await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'Sources']))
 }
 
+/** Upstream's Swift files in `directory`, with the ones in the overlay's directory added or replacing them. */
+async function stageMergedDirectory(stageRoot: string, destinationDir: string, sourceDir: string, overlayDir: string): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  const [upstream, overlay] = await Promise.all([readdir(sourceDir), readdir(overlayDir)])
+  for (const file of upstream) {
+    if (overlay.includes(file) === false) await linkPath(join(destinationDir, file), join(sourceDir, file), stageRoot)
+  }
+  for (const file of overlay) await linkPath(join(destinationDir, file), join(overlayDir, file), stageRoot)
+  await pruneUnexpectedEntries(stageRoot, destinationDir, new Set([...upstream, ...overlay]))
+}
+
+/** Stages nitro-ui-widgets or nitro-ui-swiftui: upstream's sources with macOS declared, and the overlay's files in `directories`. */
+async function stageWidgetPackage(stageRoot: string, destinationDir: string, sourceDir: string, overlayDir: string, directories: string[]): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  const manifest = await readFile(join(sourceDir, 'Package.swift'), 'utf8')
+  await writeChanged(join(destinationDir, 'Package.swift'), addMacOSPlatform(manifest, WIDGET_PACKAGE_PLATFORM))
+  await linkPath(join(destinationDir, 'nitrogen'), join(sourceDir, 'nitrogen'), stageRoot)
+  for (const directory of directories) {
+    await stageMergedDirectory(stageRoot, join(destinationDir, directory), join(sourceDir, directory), join(overlayDir, directory))
+  }
+  await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'nitrogen', ...directories]))
+}
+
 async function stageNitroUIDev(stageRoot: string, destinationDir: string, sourceDir: string, overlayRoot: string): Promise<void> {
   await mkdir(destinationDir, { recursive: true })
   await copyManifest(join(overlayRoot, 'nitro-ui-dev/Package.swift'), destinationDir)
@@ -197,11 +226,72 @@ async function stageNitroUIDev(stageRoot: string, destinationDir: string, source
   await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'Sources', 'nitrogen']))
 }
 
+/** The widget extension's targets. It links the runtime without the UI, and only the native modules its widgets import. */
+function widgetTargets(widgets: MacWidgets): string {
+  const modules = widgets.modules.map((module) => `        .product(name: "${module.name}", package: "${module.wrapper}"),`)
+  const networking = widgets.networking ? '\n        .product(name: "NitroUIRuntimeNetworking", package: "nitro-ui-runtime"),' : ''
+  return `
+    .target(
+      name: "${WIDGET_PRODUCT}Cxx",
+      dependencies: [
+${modules.join('\n')}
+      ],
+      path: "Sources/${WIDGET_PRODUCT}Cxx",
+      publicHeadersPath: "include",
+      cxxSettings: [.disableWarning("nullability-extension")]
+    ),
+    .executableTarget(
+      name: "${WIDGET_PRODUCT}",
+      dependencies: [
+        "${WIDGET_PRODUCT}Cxx",
+        .product(name: "NitroWidgetsExtension", package: "app-nitrowidgets"),
+        .product(name: "NitroUIRuntimeCore", package: "nitro-ui-runtime"),${networking}
+      ],
+      path: "Sources/${WIDGET_PRODUCT}",
+      swiftSettings: [
+        .interoperabilityMode(.Cxx),
+        .unsafeFlags(["-application-extension"]),
+      ],
+      // The system starts an extension at NSExtensionMain, which then finds the WidgetBundle.
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]
+    ),`
+}
+
+async function writeWidgetSources(sourcesDirectory: string, widgets: MacWidgets | undefined): Promise<void> {
+  const swiftDirectory = join(sourcesDirectory, WIDGET_PRODUCT)
+  const cxxDirectory = join(sourcesDirectory, `${WIDGET_PRODUCT}Cxx`)
+  if (widgets === undefined) {
+    await rm(swiftDirectory, { recursive: true, force: true })
+    await rm(cxxDirectory, { recursive: true, force: true })
+    return
+  }
+  await writeChanged(join(swiftDirectory, `${WIDGET_PRODUCT}.swift`), widgetsSwiftSource(widgets.declarations, widgets.networking))
+  await writeChanged(join(cxxDirectory, 'include', `${WIDGET_PRODUCT}Cxx.h`), `#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+void nitroUIRegisterWidgetModules(void);
+#ifdef __cplusplus
+}
+#endif
+`)
+  await writeChanged(join(cxxDirectory, `${WIDGET_PRODUCT}Cxx.cpp`), `#include "${WIDGET_PRODUCT}Cxx.h"
+${widgets.modules.map((module) => `#include <${module.name}/${module.name}Autolinking.hpp>`).join('\n')}
+#include <NitroUISwiftUI/NitroUISwiftUIAutolinking.hpp>
+
+void nitroUIRegisterWidgetModules(void) {
+  margelo::nitro::swiftui::registerHybridClasses();
+${widgets.modules.map((module) => `  margelo::nitro::${module.namespace}::registerHybridClasses();`).join('\n')}
+}
+`)
+}
+
 async function writeNitroUIAppPackage(
   appPackageDirectory: string,
   modules: DiscoveredMacModule[],
   includeDev: boolean,
   minimumMacOS: string,
+  widgets: MacWidgets | undefined,
 ): Promise<void> {
   const packages: { wrapper: string; product: string }[] = [
     { wrapper: 'layout-provider', product: 'NitroLayoutProvider' },
@@ -227,12 +317,12 @@ let package = Package(
   name: "NitroUIApp",
   platforms: [${macOSPlatformClause(minimumMacOS)}],
   products: [
-    .library(name: "NitroUIApp", targets: ["NitroUIApp", "NitroUIAppCxx"]),
+    .library(name: "NitroUIApp", targets: ["NitroUIApp", "NitroUIAppCxx"]),${widgets === undefined ? '' : `\n    .executable(name: "${WIDGET_PRODUCT}", targets: ["${WIDGET_PRODUCT}"]),`}
   ],
   dependencies: [
 ${dependencyLines.join(',\n')}
   ],
-  targets: [
+  targets: [${widgets === undefined ? '' : widgetTargets(widgets)}
     .target(
       name: "NitroUIAppCxx",
       dependencies: [
@@ -302,6 +392,7 @@ void nitroUIRegisterAppModules(void);
 ${devReexport}`
 
   await writeChanged(join(appPackageDirectory, 'Package.swift'), manifest)
+  await writeWidgetSources(join(appPackageDirectory, 'Sources'), widgets)
   await writeChanged(join(appPackageDirectory, 'Sources/NitroUIAppCxx/NitroUIAppCxx.cpp'), cxxSource)
   await writeChanged(join(appPackageDirectory, 'Sources/NitroUIAppCxx/include/NitroUIAppCxx.h'), cxxHeader)
   await writeChanged(join(appPackageDirectory, 'Sources/NitroUIApp/NitroUIApp.swift'), swiftReexports)
@@ -315,7 +406,7 @@ export function prepareSummary(name: string, linked: number, skipped: number): s
 
 export async function prepareMacOS(
   root: string,
-  options: { clean?: boolean; quiet?: boolean; includeDev?: boolean } = {},
+  options: { clean?: boolean; quiet?: boolean; includeDev?: boolean; envFile?: string } = {},
 ): Promise<PrepareResult> {
   const clean = options.clean ?? false
   const includeDev = options.includeDev ?? true
@@ -442,6 +533,11 @@ export async function prepareMacOS(
         overlayDir: join(overlayRoot, 'nitro-ui-glass'),
         macSourceRelative: 'macos',
       })
+    } else if (module.packageName === 'nitro-ui-widgets') {
+      expectedNative.add('nitro-ui-swiftui')
+      const swiftUI = packageDirectory('nitro-ui-swiftui', [module.directory, ...searchRoots])
+      await stageWidgetPackage(macosStageRoot, join(nativeDirectory, 'nitro-ui-swiftui'), swiftUI, join(overlayRoot, 'nitro-ui-swiftui'), ['ios'])
+      await stageWidgetPackage(macosStageRoot, destination, module.directory, join(overlayRoot, 'nitro-ui-widgets'), ['ios', 'extension'])
     } else {
       const overlays = Object.entries(MODULE_ENTRY_OVERLAYS[module.packageName] ?? {})
       await stageSwiftPackage(
@@ -456,7 +552,14 @@ export async function prepareMacOS(
   }
 
   await pruneUnexpectedEntries(macosStageRoot, nativeDirectory, expectedNative)
-  await writeNitroUIAppPackage(appPackageDirectory, appleModules, includeDev, config.minimumMacOS)
+  const widgets = await prepareWidgets({
+    root: root,
+    config: config,
+    modules: appleModules,
+    networkingDirectory: getDir('nitro-networking'),
+    envFile: options.envFile,
+  })
+  await writeNitroUIAppPackage(appPackageDirectory, appleModules, includeDev, config.minimumMacOS, widgets)
 
   if (clean) {
     await rm(join(macosStageRoot, 'build'), { recursive: true, force: true })
@@ -470,5 +573,6 @@ export async function prepareMacOS(
     config: config,
     includedModules: appleModules,
     nativeDirectory: nativeDirectory,
+    widgets: widgets,
   }
 }

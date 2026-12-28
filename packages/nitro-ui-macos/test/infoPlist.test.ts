@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCapture } from '#tooling/run'
-import { syncInfoPlist } from '../src/build'
+import { syncInfoPlist, widgetDataLocation } from '../src/build'
 import { notMacOS } from './macosOnly'
 
 const config = { name: 'My App', product: 'MyApp', bundleId: 'com.example.app', version: '1.2.3', buildNumber: '7', minimumMacOS: '13.0' }
@@ -13,7 +13,7 @@ async function readPlist(path: string): Promise<Record<string, unknown>> {
   return JSON.parse(result.stdout) as Record<string, unknown>
 }
 
-async function synced(release: boolean, source?: string): Promise<Record<string, unknown>> {
+async function synced(release: boolean, source?: string, extra: Partial<Parameters<typeof syncInfoPlist>[0]> = {}): Promise<Record<string, unknown>> {
   const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plist-'))
   try {
     let sourcePlist: string | undefined
@@ -22,7 +22,7 @@ async function synced(release: boolean, source?: string): Promise<Record<string,
       await writeFile(sourcePlist, source)
     }
     const destination = join(root, 'Built.plist')
-    await syncInfoPlist({ root: root, config: config, sourcePlist: sourcePlist, plistDestination: destination, hasIcon: true, release: release })
+    await syncInfoPlist({ root: root, config: config, sourcePlist: sourcePlist, plistDestination: destination, hasIcon: true, release: release, ...extra })
     return await readPlist(destination)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -45,6 +45,19 @@ describe('Info.plist', () => {
     expect(plist.NSAppTransportSecurity).toBeUndefined()
     expect(plist.NSBonjourServices).toBeUndefined()
     expect(plist.NSLocalNetworkUsageDescription).toBeUndefined()
+  })
+
+  test.skipIf(notMacOS)("app.json's scheme opens the app, unless the plist has URL types of its own", async () => {
+    const extra = { config: { ...config, scheme: 'myapp' } }
+    expect((await synced(true, undefined, extra)).CFBundleURLTypes).toEqual([{ CFBundleURLName: 'com.example.app', CFBundleURLSchemes: ['myapp'] }])
+    const own = customPlist.replace('</dict></plist>', '<key>CFBundleURLTypes</key><array/></dict></plist>')
+    expect((await synced(true, own, extra)).CFBundleURLTypes).toEqual([])
+    expect((await synced(true)).CFBundleURLTypes).toBeUndefined()
+  })
+
+  test.skipIf(notMacOS)('an app with widgets says where their data is', async () => {
+    const plist = await synced(true, undefined, { widgetData: widgetDataLocation(config, false) })
+    expect(plist).toMatchObject({ NitroUIWidgetData: 'Library/Application Support/com.example.app/NitroWidgets', CFBundleSupportedPlatforms: ['MacOSX'] })
   })
 
   test.skipIf(notMacOS)('Debug may reach and discover dev servers on the local network', async () => {

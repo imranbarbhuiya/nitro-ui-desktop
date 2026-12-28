@@ -51,9 +51,10 @@ export const DEBUG_MODULES = ['nitro-ui-dev'] as const
 
 /**
  * Packages with a nitro.json that the Windows build doesn't link as app modules: the Debug-only dev tools (linked as
- * DEBUG_MODULES instead), and the CLI packages.
+ * DEBUG_MODULES instead), the CLI packages, and the WidgetKit packages, whose JavaScript calls native code only on iOS and
+ * macOS.
  */
-export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-windows'])
+export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-swiftui', 'nitro-ui-widgets', 'nitro-ui-windows'])
 
 // The desktop package keeps its config out of mobile autolinking. Only its staged Windows copy gets a nitro.json.
 function nitroConfigName(packageName: string): string {

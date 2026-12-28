@@ -1,15 +1,16 @@
 import { realpathSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { showNothing, stripAnsi } from '#tooling/toolOutput'
 import { CommandFailedError, run, runCapture, runLines, runQuiet } from '#tooling/run'
-import type { ResolvedMacOSConfig } from './config'
+import { escapeXml, type ResolvedMacOSConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
 import { verifyMacOSToolchain } from './toolchain'
+import { bundleWidgets, WIDGET_PRODUCT, type MacWidgets } from './widgets'
 import { actoolOutput, binaryEditOutput, codesignOutput, compilerDiagnostics } from './toolOutput'
 
 export type BuildArch = 'arm64' | 'x86_64'
@@ -316,11 +317,13 @@ async function addDevServerAccess(plistPath: string, cwd: string): Promise<void>
 
 export async function syncInfoPlist(options: {
   root: string
-  config: Pick<ResolvedMacOSConfig, 'name' | 'product' | 'bundleId' | 'version' | 'buildNumber' | 'minimumMacOS'>
+  config: Pick<ResolvedMacOSConfig, 'name' | 'product' | 'bundleId' | 'version' | 'buildNumber' | 'minimumMacOS' | 'scheme'>
   sourcePlist: string | undefined
   plistDestination: string
   hasIcon: boolean
   release: boolean
+  /** Where the app and its widgets share data. */
+  widgetData?: WidgetData
 }): Promise<void> {
   const { root, config, sourcePlist, plistDestination, hasIcon } = options
   if (sourcePlist !== undefined) {
@@ -356,7 +359,127 @@ export async function syncInfoPlist(options: {
   if (hasIcon) {
     await setPlistString(plistDestination, 'CFBundleIconFile', 'AppIcon', root)
   }
+  if (options.widgetData !== undefined) {
+    await setPlistString(plistDestination, options.widgetData.key, options.widgetData.value, root)
+    // Without it in the app and the extension, macOS doesn't register the extension.
+    await editPlist(plistDestination, '-replace', 'CFBundleSupportedPlatforms', ['-json', '["MacOSX"]'], root)
+  }
+  if (config.scheme !== undefined && (await hasPlistValue(plistDestination, 'CFBundleURLTypes', root)) === false) {
+    const types = [{ CFBundleURLName: config.bundleId, CFBundleURLSchemes: [config.scheme] }]
+    await editPlist(plistDestination, '-insert', 'CFBundleURLTypes', ['-json', JSON.stringify(types)], root)
+  }
   if (options.release === false) await addDevServerAccess(plistDestination, root)
+}
+
+/** The Info.plist key and value that tell native code where the app and its widgets share data. */
+interface WidgetData {
+  key: 'NitroUIAppGroup' | 'NitroUIWidgetData'
+  value: string
+}
+
+/**
+ * macOS opens an App Group's container only to apps its team signed, so other builds share a directory in the app's
+ * Application Support, which the extension's sandbox may read.
+ */
+export function widgetDataLocation(config: Pick<ResolvedMacOSConfig, 'appGroup' | 'bundleId'>, signed: boolean): WidgetData {
+  if (signed && config.appGroup !== undefined) return { key: 'NitroUIAppGroup', value: config.appGroup }
+  return { key: 'NitroUIWidgetData', value: `Library/Application Support/${config.bundleId}/NitroWidgets` }
+}
+
+function plistDocument(body: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+${body}
+</dict>
+</plist>
+`
+}
+
+/** The widget extension's Info.plist. */
+export function widgetInfoPlist(
+  config: Pick<ResolvedMacOSConfig, 'name' | 'bundleId' | 'version' | 'buildNumber' | 'minimumMacOS'>,
+  data: WidgetData,
+): string {
+  const strings: Record<string, string> = {
+    CFBundleDevelopmentRegion: 'en',
+    CFBundleDisplayName: config.name,
+    CFBundleExecutable: WIDGET_PRODUCT,
+    CFBundleIdentifier: `${config.bundleId}.widgets`,
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: WIDGET_PRODUCT,
+    CFBundlePackageType: 'XPC!',
+    CFBundleShortVersionString: config.version,
+    CFBundleVersion: config.buildNumber,
+    LSMinimumSystemVersion: config.minimumMacOS,
+    [data.key]: data.value,
+  }
+  const entries = Object.entries(strings).map(([key, value]) => `  <key>${key}</key>\n  <string>${escapeXml(value)}</string>`)
+  return plistDocument(`${entries.join('\n')}
+  <key>CFBundleSupportedPlatforms</key>
+  <array>
+    <string>MacOSX</string>
+  </array>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.widgetkit-extension</string>
+  </dict>`)
+}
+
+/** The widget extension's entitlements. WidgetKit runs only sandboxed extensions. */
+export function widgetEntitlements(data: WidgetData, networking: boolean): string {
+  const entries = ['  <key>com.apple.security.app-sandbox</key>\n  <true/>']
+  if (networking) entries.push('  <key>com.apple.security.network.client</key>\n  <true/>')
+  const [key, value] = data.key === 'NitroUIAppGroup'
+    ? ['com.apple.security.application-groups', data.value]
+    : ['com.apple.security.temporary-exception.files.home-relative-path.read-only', `/${data.value}/`]
+  entries.push(`  <key>${key}</key>\n  <array>\n    <string>${escapeXml(value)}</string>\n  </array>`)
+  return plistDocument(entries.join('\n'))
+}
+
+/** The app's entitlements with the App Group added, so it can open the container it shares with its widgets. */
+async function addAppGroupEntitlement(options: { root: string; source: string | undefined; appGroup: string; destination: string }): Promise<void> {
+  const { root, source, appGroup, destination } = options
+  await writeFile(destination, source === undefined ? plistDocument('') : await readFile(source, 'utf8'))
+  // plutil reads dots as key path separators unless they are escaped.
+  const key = 'com\\.apple\\.security\\.application-groups'
+  const groups = await readPlistCollection(destination, key, root)
+  if (groups === undefined) await editPlist(destination, '-insert', key, ['-json', JSON.stringify([appGroup])], root)
+  else if (Array.isArray(groups) && groups.includes(appGroup) === false) await editPlist(destination, '-insert', key, ['-string', appGroup, '-append'], root)
+}
+
+/** Puts the built widget extension into the app's PlugIns and signs it, which has to happen before the app is signed. */
+async function installWidgetExtension(options: {
+  root: string
+  config: ResolvedMacOSConfig
+  widgets: MacWidgets
+  data: WidgetData
+  binary: string
+  bundleFile: string
+  bundleDir: string
+  contentsDir: string
+  sdkVersion: string
+  release: boolean
+  identity?: string
+  verbose?: boolean
+}): Promise<void> {
+  const { root, config, data, release, verbose } = options
+  const extension = join(options.contentsDir, 'PlugIns', `${WIDGET_PRODUCT}.appex`)
+  const contents = join(extension, 'Contents')
+  const executable = join(contents, 'MacOS', WIDGET_PRODUCT)
+  await mkdir(dirname(executable), { recursive: true })
+  await mkdir(join(contents, 'Resources'), { recursive: true })
+  await copyFile(options.binary, executable)
+  await stampBuildSdk({ root: root, binary: executable, minimumMacOS: config.minimumMacOS, sdkVersion: options.sdkVersion, verbose: verbose })
+  if (release) await runQuiet(['xcrun', 'strip', '-rSTx', executable], { cwd: root, verbose: verbose, filter: binaryEditOutput })
+  await chmod(executable, 0o755)
+  await copyFile(options.bundleFile, join(contents, 'Resources', basename(options.bundleFile)))
+  await writeFile(join(contents, 'Info.plist'), widgetInfoPlist(config, data))
+  const entitlements = join(options.bundleDir, 'widgets.entitlements')
+  await writeFile(entitlements, widgetEntitlements(data, options.widgets.networking))
+  await signAppBundle({ root: root, appBundlePath: extension, identity: options.identity, entitlementsPath: entitlements, verbose: verbose })
 }
 
 /** Stamps the active macOS SDK version onto the binary so AppKit uses its current appearance (e.g. Liquid Glass). */
@@ -379,10 +502,14 @@ async function signAppBundle(options: {
   appBundlePath: string
   identity?: string
   entitlementsPath?: string
+  /** The app holds an extension that is already signed, with its own entitlements. */
+  hasExtension?: boolean
   verbose?: boolean
 }): Promise<void> {
   const { root, appBundlePath, identity, entitlementsPath, verbose } = options
-  const args = ['codesign', '--force', '--deep']
+  const args = ['codesign', '--force']
+  // --deep would sign the extension again with the app's entitlements.
+  if (options.hasExtension !== true) args.push('--deep')
   if (identity !== undefined) {
     args.push('--options', 'runtime', '--timestamp')
   }
@@ -413,8 +540,9 @@ function isAppSource(file: string, root: string): boolean {
  * Runs `swift build` showing one progress line instead of its output. On success it prints only warnings in the app's own
  * sources; on failure it prints every error. Either way the full output is saved to `.nitro/macos/logs/build-<configuration>.log`.
  */
-async function runSwiftBuild(command: string[], root: string, configuration: BuildConfiguration): Promise<void> {
-  const label = `Compiling native code (${configuration})`
+async function runSwiftBuild(command: string[], root: string, configuration: BuildConfiguration, part?: 'widgets'): Promise<void> {
+  const subject = part === undefined ? 'native code' : 'the widget extension'
+  const label = `Compiling ${subject} (${configuration})`
   const interactive = process.stdout.isTTY === true
   const started = performance.now()
   // Without a terminal, a progress line can't be redrawn, so CI logs get one line up front instead.
@@ -429,7 +557,7 @@ async function runSwiftBuild(command: string[], root: string, configuration: Bui
   })
   if (interactive) process.stdout.write('\r\u001B[2K')
 
-  const logPath = join(root, '.nitro/macos/logs', `build-${configuration}.log`)
+  const logPath = join(root, '.nitro/macos/logs', `build-${part === undefined ? '' : `${part}-`}${configuration}.log`)
   await mkdir(join(root, '.nitro/macos/logs'), { recursive: true })
   await writeFile(logPath, `${stripAnsi(output)}\n`)
 
@@ -440,7 +568,7 @@ async function runSwiftBuild(command: string[], root: string, configuration: Bui
     console.error(`\nFull compiler output: ${displayPath(logPath)}`)
     throw new CommandFailedError(command, status)
   }
-  console.log(`Compiled native code (${configuration}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
+  console.log(`Compiled ${subject} (${configuration}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
   const warnings = diagnostics.filter(
     (diagnostic) => diagnostic.severity === 'warning' && diagnostic.file !== undefined && isAppSource(diagnostic.file, root),
   )
@@ -467,8 +595,8 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const arch = options.arch ?? defaultArch()
 
   const toolchain = await verifyMacOSToolchain(root)
-  const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false })
-  const { config, nativeDirectory } = prepared
+  const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false, envFile: options.envFile })
+  const { config, nativeDirectory, widgets } = prepared
   const bundleInputs = await resolveBundleInputs(root, config)
 
   const macosDir = join(root, 'macos')
@@ -573,6 +701,12 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     } else {
       await runSwiftBuild(swiftBuildArgs, root, configuration)
     }
+    if (widgets !== undefined) {
+      const widgetBuildArgs = [...swiftBaseArgs, ...(options.jobs === undefined ? [] : ['-j', String(options.jobs)]), '--product', WIDGET_PRODUCT]
+      if (release) widgetBuildArgs.push('-Xlinker', '-dead_strip')
+      if (verbose === true) await run(widgetBuildArgs, { cwd: root, verbose: verbose })
+      else await runSwiftBuild(widgetBuildArgs, root, configuration, 'widgets')
+    }
   } catch (error) {
     if ((error instanceof CommandFailedError) === false) throw error
     const thirdParty = prepared.includedModules.filter((module) => module.overlay === false && module.packageName !== 'nitro-ui-desktop')
@@ -614,6 +748,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   await chmod(executablePath, 0o755)
 
   await copyFile(bundleFile, join(resourcesDir, bundleResourceName))
+  const widgetData = widgets === undefined ? undefined : widgetDataLocation(config, options.signIdentity !== undefined)
   const hasIcon = await installAppIcon({ root: root, iconSource: bundleInputs.icon, resourcesDir: resourcesDir, verbose: verbose })
   await syncInfoPlist({
     root: root,
@@ -622,6 +757,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     plistDestination: join(contentsDir, 'Info.plist'),
     hasIcon: hasIcon,
     release: release,
+    widgetData: widgetData,
   })
   await compileAssetCatalogIfNonEmpty({
     root: root,
@@ -631,11 +767,33 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     verbose: verbose,
   })
 
+  let entitlements = bundleInputs.entitlements
+  if (widgets !== undefined && widgetData !== undefined) {
+    if (widgetData.key === 'NitroUIAppGroup') {
+      entitlements = join(bundleDir, 'app.entitlements')
+      await addAppGroupEntitlement({ root: root, source: bundleInputs.entitlements, appGroup: widgetData.value, destination: entitlements })
+    }
+    await installWidgetExtension({
+      root: root,
+      config: config,
+      widgets: widgets,
+      data: widgetData,
+      binary: join(binPathResult.stdout.trim(), WIDGET_PRODUCT),
+      bundleFile: await bundleWidgets({ root: root, config: config, release: release, directory: bundleDir, envFile: options.envFile }),
+      bundleDir: bundleDir,
+      contentsDir: contentsDir,
+      sdkVersion: toolchain.sdkVersion,
+      release: release,
+      identity: options.signIdentity,
+      verbose: verbose,
+    })
+  }
   await signAppBundle({
     root: root,
     appBundlePath: appBundlePath,
     identity: options.signIdentity,
-    entitlementsPath: bundleInputs.entitlements,
+    entitlementsPath: entitlements,
+    hasExtension: widgets !== undefined,
     verbose: verbose,
   })
 

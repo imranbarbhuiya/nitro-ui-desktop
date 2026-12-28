@@ -61,6 +61,7 @@ Debug shortcuts inside the running app: `Cmd+R` reloads JS, `Cmd+D` (or `m` in t
 - Importing `nitro-ui-desktop` is safe on iOS and Android. Guard AppKit controls and macOS-only calls with `isMacOS()`. `isDesktopSupported()` also returns true on Windows.
 - Guard JS imports/calls to native modules that `prepare` skips on macOS using `Platform.OS`.
 - Check `isLiquidGlassSupported` from `nitro-ui-glass` before assuming Liquid Glass rendering (macOS 26+, interactive on macOS 27+).
+- `widgets/*.widget.tsx` files (`nitro-ui-widgets`) become a WidgetKit extension in the `.app`; no Xcode target is needed. Call `Widgets.setData` in the app and `Widgets.getData` in the widget. Rebuild with `bun run macos` after changing a widget. Set `appGroup` in `macos/config.json` only for a sandboxed app.
 
 ## Key requirements and limitations
 
