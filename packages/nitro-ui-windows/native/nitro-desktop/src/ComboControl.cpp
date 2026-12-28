@@ -11,6 +11,10 @@ struct ComboParts : ControlParts {
   primitives::Selector::SelectionChanged_revoker changed;
   controls::ComboBox::DropDownOpened_revoker opened;
   mux::FrameworkElement::Loaded_revoker comboLoaded;
+  /** What the ComboBox's list has. */
+  std::vector<std::string> listed;
+  /** An Escape that is not for the ComboBox is on its way up from the text box. */
+  bool escaping = false;
 };
 } // namespace
 
@@ -24,10 +28,12 @@ HybridDesktopComboBox::HybridDesktopComboBox() {
   parts->text = std::make_shared<ControlledText>(ControlledText::Listener{
       with([](HybridDesktopComboBox& self, const std::string& text) {
         self._typed = true;
+        self._unsent = text;
         self._synced = false;
         self.change(text);
         // Without completion WinUI does not follow the typing, and would complete the text once the list closes.
-        if (!self._completes) self.select(text);
+        const auto& field = partsOf<ComboParts>(self).text;
+        if (!self._completes && field->box()) self.select(field->text());
       }),
       with([](HybridDesktopComboBox& self) { self.endEditing(); }),
       [owner = handlerOwner()](winrt::Windows::System::VirtualKey key) {
@@ -39,13 +45,19 @@ HybridDesktopComboBox::HybridDesktopComboBox() {
           combo.endEditing();
           return false;
         }
+        if (key == winrt::Windows::System::VirtualKey::Escape) {
+          // The ComboBox would go back to a selection of its own, which JS may have taken away since.
+          partsOf<ComboParts>(combo).escaping = !combo.revert();
+          return true;
+        }
         if (key != winrt::Windows::System::VirtualKey::Enter) return false;
         // Enter in the open list picks the highlighted item.
         if (partsOf<ComboParts>(combo).combo.IsDropDownOpen()) return false;
-        combo._typed = false;
-        combo.submit();
+        if (!combo._unsent) combo._unsent = partsOf<ComboParts>(combo).text->text();
+        combo.endEditing();
         return true;
       },
+      with([](HybridDesktopComboBox& self) { self.adoptText(); }),
   });
   const auto combo = parts->combo;
   combo.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
@@ -58,13 +70,16 @@ HybridDesktopComboBox::HybridDesktopComboBox() {
     }
   }));
   // Closing the list takes the selection for the value, whatever the text box says by then.
-  parts->opened = combo.DropDownOpened(winrt::auto_revoke, handler(*this, [](HybridDesktopComboBox& self, auto&&) {
-    if (const auto& text = partsOf<ComboParts>(self).text; text->box()) self.apply([&] { self.select(text->text()); });
-  }));
+  parts->opened = combo.DropDownOpened(winrt::auto_revoke, handler(*this, [](HybridDesktopComboBox& self, auto&&) { self.adoptText(); }));
   parts->comboLoaded = combo.Loaded(winrt::auto_revoke, handler(*this, [](HybridDesktopComboBox& self, auto&&) {
     self.attachText();
     self.applyInteraction();
   }));
+  // Kept from the ComboBox only: above it, such an Escape is a key like any other, which closes a sheet.
+  const mux::Input::KeyEventHandler passEscape = handler(*this, [](HybridDesktopComboBox& self, const mux::Input::KeyRoutedEventArgs& args) {
+    if (std::exchange(partsOf<ComboParts>(self).escaping, false)) args.Handled(false);
+  });
+  native().surface.AddHandler(mux::UIElement::KeyDownEvent(), winrt::box_value(passEscape), true);
   parts->content = combo;
   _minWidth = 160;
   mount(parts);
@@ -106,26 +121,58 @@ void HybridDesktopComboBox::select(const std::string& text) {
   });
 }
 
+void HybridDesktopComboBox::clearSelection() {
+  const auto combo = partsOf<ComboParts>(*this).combo;
+  // Only another selection makes WinUI forget the item it last found for the text. This one writes itself into the text box.
+  combo.SelectedItem(winrt::box_value(L"\u200b"));
+  combo.SelectedItem(nullptr);
+}
+
+void HybridDesktopComboBox::adoptText(const std::function<void()>& change) {
+  auto& parts = partsOf<ComboParts>(*this);
+  const auto box = parts.text->box();
+  if (!box || parts.text->isComposing()) {
+    if (change) apply(change);
+    return;
+  }
+  const auto text = parts.text->text();
+  const auto start = box.SelectionStart();
+  const auto length = box.SelectionLength();
+  apply([&] {
+    clearSelection();
+    if (change) change();
+    parts.text->expect(text);
+    select(text);
+    parts.text->write(text);
+    box.Select(start, length);
+  });
+}
+
 void HybridDesktopComboBox::showValue() {
   // The ComboBox is not done with a choice from its list while it reports it.
   if (_reporting) return;
+  _committed = _value;
   auto& parts = partsOf<ComboParts>(*this);
   const bool editable = parts.combo.IsEditable();
   apply([&] {
-    // A value that is no item shows as the placeholder of a ComboBox without a text box.
-    const auto& hint = !editable && !_value.empty() && indexOf(_value) < 0 ? _value : _placeholder.value_or("");
-    parts.combo.PlaceholderText(renderer::toHString(hint));
+    showPlaceholder();
     if (!editable || !parts.text->box()) return select(_value);
     if (_synced && parts.text->text() == _value) return;
     // WinUI remembers only text that it writes itself. It takes any other for the start of an item, and completes it, when
     // the text box gets the focus.
-    parts.combo.SelectedItem(nullptr);
-    parts.text->write("");
+    clearSelection();
     parts.text->expect(_value);
     select(_value);
     parts.text->write(_value);
     _synced = true;
   });
+}
+
+void HybridDesktopComboBox::showPlaceholder() {
+  const auto combo = partsOf<ComboParts>(*this).combo;
+  // A value that is no item shows as the placeholder of a ComboBox without a text box.
+  const bool hidden = !combo.IsEditable() && !_value.empty() && indexOf(_value) < 0;
+  combo.PlaceholderText(renderer::toHString(hidden ? _value : _placeholder.value_or("")));
 }
 
 void HybridDesktopComboBox::change(const std::string& text) {
@@ -139,32 +186,65 @@ void HybridDesktopComboBox::pick(const std::string& item) {
   _typed = false;
   _synced = false;
   if (_disabled || item == _value) return;
+  _unsent = item;
   proposeInEvent([&] { if (const auto listener = _onValueChange) listener->callSync(item); }, [](ControlView& self) {
     auto& combo = static_cast<HybridDesktopComboBox&>(self);
+    if (std::exchange(combo._itemsChanged, false)) combo.fill();
     if (!combo._typed) combo.showValue();
   });
 }
 
 void HybridDesktopComboBox::endEditing() {
-  if (std::exchange(_typed, false)) submit();
+  _typed = false;
+  if (const auto text = std::exchange(_unsent, std::nullopt)) submit(*text);
   showValue();
 }
 
-void HybridDesktopComboBox::submit() {
-  if (_disabled) return;
-  const auto text = partsOf<ComboParts>(*this).text->text();
+bool HybridDesktopComboBox::revert() {
+  auto& parts = partsOf<ComboParts>(*this);
+  if (!_typed && !parts.combo.IsDropDownOpen()) return false;
+  const auto text = _committed;
+  if (std::exchange(_typed, false)) _unsent.reset();
+  _synced = false;
+  apply([&] { parts.combo.IsDropDownOpen(false); });
+  parts.text->write(text);
+  adoptText();
   change(text);
+  return true;
+}
+
+void HybridDesktopComboBox::submit(const std::string& text) {
+  if (_disabled) return;
   if (const auto listener = _onSubmit) listener->callSync(text);
 }
 
 void HybridDesktopComboBox::setItems(const std::vector<std::string>& items) {
   if (items == _items) return;
   _items = items;
+  // The ComboBox is not done with a choice from its list while it reports it.
+  if (_reporting) _itemsChanged = true;
+  else fill();
+}
+
+void HybridDesktopComboBox::fill() {
   auto& parts = partsOf<ComboParts>(*this);
-  apply([&] {
+  adoptText([&] {
+    // Only what changed: the text box loses the focus when the list is cleared.
     const auto list = parts.combo.Items();
-    list.Clear();
-    for (const auto& item : items) list.Append(winrt::box_value(renderer::toHString(item)));
+    const auto old = std::exchange(parts.listed, _items);
+    auto next = old.begin();
+    uint32_t index = 0;
+    for (const auto& item : _items) {
+      const auto kept = std::find(next, old.end(), item);
+      if (kept == old.end()) {
+        list.InsertAt(index, winrt::box_value(renderer::toHString(item)));
+      } else {
+        for (; next != kept; ++next) list.RemoveAt(index);
+        ++next;
+      }
+      ++index;
+    }
+    for (; next != old.end(); ++next) list.RemoveAt(index);
   });
   _synced = false;
   // While the user types, the text box keeps their text.
@@ -174,6 +254,7 @@ void HybridDesktopComboBox::setItems(const std::vector<std::string>& items) {
 
 void HybridDesktopComboBox::setValue(const std::string& value) {
   valueSet();
+  if (value != _value) _synced = false;
   _value = value;
   auto& parts = partsOf<ComboParts>(*this);
   parts.text->setValue(value);
@@ -183,7 +264,7 @@ void HybridDesktopComboBox::setValue(const std::string& value) {
 
 void HybridDesktopComboBox::setPlaceholder(const std::optional<std::string>& placeholder) {
   _placeholder = placeholder;
-  showValue();
+  showPlaceholder();
 }
 
 void HybridDesktopComboBox::setCompletes(bool completes) {
@@ -198,10 +279,17 @@ void HybridDesktopComboBox::setEditable(bool editable) {
 }
 
 void HybridDesktopComboBox::applyEnabled() {
-  const auto& combo = partsOf<ComboParts>(*this).combo;
-  combo.IsEnabled(!_disabled);
+  const auto& parts = partsOf<ComboParts>(*this);
+  parts.combo.IsEnabled(!_disabled);
   // WinUI shows nothing in a disabled text field whose text is no item.
-  combo.IsEditable(_editable && !_disabled);
+  const bool editable = _editable && !_disabled;
+  if (!editable) {
+    // The ComboBox empties the text box, which is no change of the user's.
+    parts.text->detach();
+    _typed = false;
+    _unsent.reset();
+  }
+  parts.combo.IsEditable(editable);
   attachText();
   showValue();
 }

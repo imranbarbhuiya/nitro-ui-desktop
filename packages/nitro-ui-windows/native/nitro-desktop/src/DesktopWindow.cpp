@@ -404,7 +404,7 @@ app::WindowDrag::WindowDrag(const mux::UIElement& element) {
   _lost = element.PointerCaptureLost(winrt::auto_revoke, end);
 }
 
-app::WindowDrag::~WindowDrag() {
+void app::WindowDrag::end() {
   forward(std::exchange(*_moving, nullptr), WM_LBUTTONUP, 0);
 }
 

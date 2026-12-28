@@ -26,12 +26,16 @@ public:
     std::function<void()> ended;
     /** A key was pressed. Returns whether it was used. */
     std::function<bool(winrt::Windows::System::VirtualKey)> key;
+    /** The window is no longer the active one. The text box has its focus back once the window is. */
+    std::function<void()> paused = nullptr;
   };
 
   explicit ControlledText(Listener listener) : _listener(std::move(listener)) {}
 
   /** Starts with `box`, which shows the value from now on. */
   void attach(const controls::TextBox& box);
+  /** Leaves the text box alone from now on. */
+  void detach();
   const controls::TextBox& box() const {
     return _box;
   }
@@ -46,6 +50,10 @@ public:
     _known = text;
   }
   bool isEditing() const;
+  /** An input method is composing text, which a write would end. */
+  bool isComposing() const {
+    return _composing;
+  }
   std::string text() const;
 
 private:

@@ -1,6 +1,7 @@
 #include "Controls.hpp"
 #include "SheetHost.hpp"
 #include <NitroDesktop/HybridDesktopButton.hpp>
+#include <algorithm>
 #include <vector>
 #include <winrt/Windows.System.h>
 
@@ -40,10 +41,10 @@ HybridDesktopButton::HybridDesktopButton() {
 
 void HybridDesktopButton::rebuild() {
   auto& parts = partsOf<ButtonParts>(*this);
+  parts.enter.revoke();
   if (_role == DesktopButtonRole::TOGGLE) {
     primitives::ToggleButton toggle;
     parts.click.revoke();
-    parts.enter.revoke();
     parts.checked = toggle.Checked(winrt::auto_revoke, userHandler(*this, [](HybridDesktopButton& self, auto&&) { self.toggled(); }));
     parts.unchecked = toggle.Unchecked(winrt::auto_revoke, userHandler(*this, [](HybridDesktopButton& self, auto&&) { self.toggled(); }));
     parts.toggle = toggle;
@@ -77,25 +78,6 @@ void HybridDesktopButton::rebuild() {
     if (_variant == DesktopButtonVariant::DEFAULT || _variant == DesktopButtonVariant::DESTRUCTIVE) {
       button.Style(mux::Application::Current().Resources().Lookup(winrt::box_value(L"AccentButtonStyle")).as<mux::Style>());
     }
-    if (_variant == DesktopButtonVariant::DEFAULT) {
-      // Enter presses it from anywhere in the window where no other control takes the key.
-      mux::Input::KeyboardAccelerator enter;
-      enter.Key(winrt::Windows::System::VirtualKey::Enter);
-      button.KeyboardAcceleratorPlacementMode(mux::Input::KeyboardAcceleratorPlacementMode::Hidden);
-      // The window asks every accelerator, also those under a sheet, and the first one that matches ends that.
-      parts.enter = enter.Invoked(winrt::auto_revoke, handler(*this, [](HybridDesktopButton& self, const mux::Input::KeyboardAcceleratorInvokedEventArgs& args) {
-        args.Handled(true);
-        auto& buttons = defaultButtons();
-        std::erase_if(buttons, [](const auto& weak) { return weak.expired(); });
-        for (const auto& weak : Owners(buttons)) {
-          const auto owner = weak.lock();
-          const auto view = owner ? owner->lock() : nullptr;
-          if (view && static_cast<HybridDesktopButton&>(*view).pressAsDefault(self)) return;
-        }
-      }));
-      button.KeyboardAccelerators().Append(enter);
-      defaultButtons().push_back(handlerOwner());
-    }
     if (_variant == DesktopButtonVariant::DESTRUCTIVE) {
       button.Resources(colorResources({
           {L"AccentButtonBackground", kDestructive},
@@ -115,6 +97,26 @@ void HybridDesktopButton::rebuild() {
           {L"ButtonBorderBrushDisabled", kClear},
       }));
     }
+  }
+  if (_variant == DesktopButtonVariant::DEFAULT) {
+    // Enter presses it from anywhere in the window where no other control takes the key.
+    mux::Input::KeyboardAccelerator enter;
+    enter.Key(winrt::Windows::System::VirtualKey::Enter);
+    parts.content.KeyboardAcceleratorPlacementMode(mux::Input::KeyboardAcceleratorPlacementMode::Hidden);
+    // The window asks every accelerator, also those of hidden screens and under a sheet, and the first one ends that.
+    parts.enter = enter.Invoked(winrt::auto_revoke, handler(*this, [](HybridDesktopButton& self, const mux::Input::KeyboardAcceleratorInvokedEventArgs& args) {
+      args.Handled(true);
+      auto& buttons = defaultButtons();
+      std::erase_if(buttons, [](const auto& weak) { return weak.expired(); });
+      for (const auto& weak : Owners(buttons)) {
+        const auto owner = weak.lock();
+        const auto view = owner ? owner->lock() : nullptr;
+        if (view && static_cast<HybridDesktopButton&>(*view).pressAsDefault(self)) return;
+      }
+    }));
+    parts.content.KeyboardAccelerators().Append(enter);
+    auto& buttons = defaultButtons();
+    if (std::none_of(buttons.begin(), buttons.end(), [&](const auto& weak) { return weak.lock() == handlerOwner(); })) buttons.push_back(handlerOwner());
   }
   parts.content.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
   parts.content.VerticalAlignment(mux::VerticalAlignment::Stretch);
@@ -223,9 +225,10 @@ void HybridDesktopButton::toggled() {
 
 bool HybridDesktopButton::pressAsDefault(HybridDesktopButton& other) {
   const auto& parts = partsOf<ButtonParts>(*this);
-  if (parts.toggle || _variant != DesktopButtonVariant::DEFAULT || _disabled || !getIsUserInteractionEnabled() || !parts.content.IsLoaded() ||
+  if (_variant != DesktopButtonVariant::DEFAULT || _disabled || !getIsUserInteractionEnabled() || !renderer::SheetHost::isShown(parts.content) ||
       parts.content.XamlRoot() != partsOf<ButtonParts>(other).content.XamlRoot() || renderer::SheetHost::covered(parts.content)) return false;
-  press();
+  if (parts.toggle) parts.toggle.IsChecked(!_pressed);
+  else press();
   return true;
 }
 

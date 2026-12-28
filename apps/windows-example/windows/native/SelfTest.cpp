@@ -17703,13 +17703,19 @@ private:
               const auto before = probeString("desktopControls.log").size();
               AppHost::after(300, [window] { postKey(inputSite(window()), VK_RETURN); });
               expectControlLog("Enter presses the default button of the sheet, not the one under it", before, "pressed=In the sheet|", [this, window, usable, presenting, blocked, done] {
-                const auto dismissing = actInJs("desktopControlsSheet", {0});
-                waitUntil(usable, [this, window, presenting, dismissing, blocked, done](bool back) {
-                  record("desktop controls: a sheet blocks the toolbar while it is shown", presenting.empty() && dismissing.empty() && blocked && back,
-                         presenting + dismissing + (blocked ? "" : "not blocked") + (back ? "" : ", still blocked"));
+                selftest::controls::textBox(window(), L"Sheet combo").Focus(FocusState::Keyboard);
+                AppHost::after(kLateReport, [window] { postKey(inputSite(window()), VK_ESCAPE); });
+                waitUntil(usable, [this, window, presenting, blocked, done](bool back) {
+                  record("desktop controls: a sheet blocks the toolbar until Escape in its combo box closes it", presenting.empty() && blocked && back,
+                         presenting + (blocked ? "" : "not blocked") + (back ? "" : ", still blocked"));
                   const auto before = probeString("desktopControls.log").size();
-                  postKey(inputSite(window()), VK_RETURN);
-                  expectControlLog("Enter presses the window's default button once the sheet is gone", before, "pressed=Under the sheet|", done);
+                  // The sheet's closing animation.
+                  AppHost::after(500, [window] {
+                    // The focus is back on the sidebar button, which takes Enter for itself.
+                    selftest::controls::named<Controls::Button>(window(), L"Under the sheet").Focus(FocusState::Keyboard);
+                    postKey(inputSite(window()), VK_RETURN);
+                  });
+                  expectControlLog("the window's buttons take Enter again once the sheet is gone", before, "pressed=Under the sheet|", done);
                 });
               });
             });
@@ -17820,6 +17826,32 @@ private:
           });
         }, window);
       };
+      const auto rightClick = [=, this](Done next) {
+        const auto slider = test::named<Controls::Slider>(window, L"Held slider");
+        const auto at = screenPoint(slider, window, {static_cast<float>(slider.ActualWidth() * 0.3), static_cast<float>(slider.ActualHeight() / 2)});
+        sendMouse({{at, 0, {}}, {at, MOUSEEVENTF_RIGHTDOWN, {}}, {at, MOUSEEVENTF_RIGHTUP, {}}}, [=, this](Injection injection) {
+          injected("desktop controls: a right-click on a slider", injection);
+          next();
+        }, window);
+      };
+      const auto send = [window](std::function<void(HWND)> keys) -> Step {
+        return [=](Done next) {
+          keys(inputSite(window));
+          AppHost::after(2 * kLateReport, next);
+        };
+      };
+      /** The log since `mark`. */
+      const auto start = std::make_shared<size_t>(0);
+      const auto mark = [=](Done next) {
+        *start = log().size();
+        next();
+      };
+      const auto since = [=] { return log().substr(std::min(*start, log().size())); };
+      const auto setTime = [=](Done next) {
+        const auto picker = test::find<Controls::TimePicker>(test::named(window, L"Edge time"), [](auto&&) { return true; });
+        picker.Time(std::chrono::hours(9) + std::chrono::minutes(30));
+        next();
+      };
       const auto picture = [this, window](Done next) { checkEdgePictures(window, next); };
       const auto run = std::make_shared<std::vector<Step>>(std::vector<Step>{
           types("a combo box keeps text that is no item, and submits it once", L"Free combo", L"Something", "Something", "free=\"Something\"|sent=Something|"),
@@ -17834,11 +17866,62 @@ private:
           }, [=] {
             postKey(inputSite(window), VK_UP);
             postKey(inputSite(window), VK_RETURN);
-          }, "free=\"Notes\"|"),
+          }, "free=\"Notes\"|sent=Notes|"),
           same("and closes with the item chosen", [=] {
             const auto combo = test::named<Controls::ComboBox>(window, L"Free combo");
             return text(L"Free combo") + (combo.IsDropDownOpen() ? " open" : " closed");
           }, "Notes closed"),
+          keys("and submits the item no second time when the focus leaves", [] {}, [=] { postKey(inputSite(window), VK_TAB); }, ""),
+          keys("Enter submits a combo box's text", [=] {
+            focus(L"Free combo");
+            postText(inputSite(window), L"Later");
+          }, [=] { postKey(inputSite(window), VK_RETURN); }, "sent=Later|"),
+          send([](HWND site) { postText(site, L"More"); }),
+          same("which the next typing replaces", [=] { return text(L"Free combo"); }, "More"),
+          mark,
+          send([](HWND site) { postKey(site, VK_ESCAPE); }),
+          same("Escape goes back to the submitted text", [=] { return text(L"Free combo") + " " + since(); }, "Later free=\"Later\"|"),
+          mark,
+          send([](HWND site) { postKey(site, VK_ESCAPE); }),
+          send([](HWND site) { postKey(site, VK_TAB); }),
+          same("a second Escape and leaving change nothing", [=] { return text(L"Free combo") + " " + since(); }, "Later "),
+          [=](Done next) {
+            focus(L"Free combo");
+            test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
+            AppHost::after(2 * kLateReport, next);
+          },
+          send([](HWND site) { postKey(site, VK_DOWN); }),
+          send([](HWND site) { postKey(site, VK_ESCAPE); }),
+          same("Escape closes the list and keeps the text", [=] {
+            return text(L"Free combo") + (test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen() ? " open" : " closed");
+          }, "Later closed"),
+          types("a combo box whose items follow the typing keeps the text", L"Plain combo", L"e", "e", "plain=\"e\"|"),
+          [=](Done next) {
+            focus(L"Plain combo");
+            AppHost::after(kLateReport, next);
+          },
+          send([](HWND site) { postText(site, L"no"); }),
+          send([](HWND site) { postText(site, L"te"); }),
+          same("and can be typed in further", [=] { return text(L"Plain combo") + (test::textBox(window, L"Plain combo").FocusState() == FocusState::Unfocused ? " unfocused" : ""); }, "note"),
+          types("also when no item is left", L"Plain combo", L"Cal x", "Cal x", "plain=\"Cal x\"|"),
+          types("and when the items are back", L"Plain combo", L"\b", "", "plain=\"\"|"),
+          [=](Done next) {
+            focus(L"Plain combo");
+            AppHost::after(kLateReport, next);
+          },
+          send([](HWND site) { postText(site, L"Rem"); }),
+          mark,
+          act("desktopControlsEdgeDisable", 1),
+          same("a combo box disabled while it is typed in keeps the text", [=] {
+            const auto combo = test::named<Controls::ComboBox>(window, L"Plain combo");
+            return std::string(combo.IsEnabled() ? "enabled " : "disabled ") + winrt::to_string(combo.PlaceholderText());
+          }, "disabled Rem"),
+          act("desktopControlsEdgeDisable", 0),
+          same("and shows it once it is enabled, without a report", [=] {
+            const bool enabled = test::named<Controls::ComboBox>(window, L"Plain combo").IsEnabled();
+            return enabled ? text(L"Plain combo") + since() : std::string("disabled");
+          }, "Rem"),
+          types("and can be typed in", L"Plain combo", L"Not", "Not", "plain=\"Not\"|"),
           same("UI Automation reads a slider whose ticks begin at 5", [=] { return format("%.0f of %.0f to %.0f", range(L"Tick slider").Value(), range(L"Tick slider").Minimum(), range(L"Tick slider").Maximum()); }, "5 of 5 to 45"),
           keys("an arrow key moves such a slider to its next tick", [=] { test::named<Controls::Slider>(window, L"Tick slider").Focus(FocusState::Keyboard); },
                [=] { postKey(inputSite(window), VK_RIGHT); }, "ticks=15|"),
@@ -17846,6 +17929,12 @@ private:
           keys("a key moves a slider that is not continuous", [=] { test::named<Controls::Slider>(window, L"Held slider").Focus(FocusState::Keyboard); },
                [=] { postKey(inputSite(window), VK_RIGHT); }, "held=51|"),
           drag,
+          rightClick,
+          keys("a key still moves it after a right-click", [=] {
+            range(L"Held slider").SetValue(20);
+            test::named<Controls::Slider>(window, L"Held slider").Focus(FocusState::Keyboard);
+          }, [=] { postKey(inputSite(window), VK_RIGHT); }, "held=21|"),
+          keys("Enter presses a default toggle, not the hidden default button before it", [] {}, [=] { postKey(inputSite(window), VK_RETURN); }, "pressed=edge|"),
           keys("UI Automation sets a stepper", [] {}, [=] { range(L"Single stepper").SetValue(42); }, "single=42|"),
           same("and reads it", [=] { return format("%.0f", range(L"Single stepper").Value()); }, "42"),
           keys("a held key moves a stepper without `autorepeat` once", [=] {
@@ -17861,6 +17950,11 @@ private:
           same("a date after the last day allowed shows as that day", days, "5/10 5/10; in April"),
           act("desktopControlsLastDay", 0),
           same("and as itself once it is allowed", days, "5/15 5/15; in May"),
+          act("desktopControlsLastDay", 10),
+          same("and as the last day again", days, "5/10 5/10; in April"),
+          setTime,
+          act("desktopControlsLastDay", 0),
+          same("a time chosen meanwhile is on the day shown", days, "5/10 5/15; in May"),
           same("the Tab key leaves out controls that take no input", tabStops, ""),
           act("desktopControlsIdle", 0),
           same("and stops at them again once they do", tabStops, "search radio"),

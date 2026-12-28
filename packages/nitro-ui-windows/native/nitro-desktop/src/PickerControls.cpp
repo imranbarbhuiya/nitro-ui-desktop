@@ -106,7 +106,8 @@ void HybridDesktopDatePicker::rebuild() {
     parts.calendarChanged = parts.calendar.SelectedDatesChanged(
         winrt::auto_revoke, userHandler(*this, [](HybridDesktopDatePicker& self, const controls::CalendarViewSelectedDatesChangedEventArgs& args) {
           // A click on the selected day takes the selection away.
-          self.change(args.AddedDates().Size() > 0 ? joined(fromDateTime(args.AddedDates().GetAt(0)), self._timestampMs) : self._timestampMs);
+          const double shown = self.limited(self._timestampMs);
+          self.change(args.AddedDates().Size() > 0 ? joined(fromDateTime(args.AddedDates().GetAt(0)), shown) : shown);
         }));
     panel.Children().Append(parts.calendar);
   } else if (_mode != DatePickerMode::TIME) {
@@ -114,7 +115,8 @@ void HybridDesktopDatePicker::rebuild() {
     parts.fieldChanged = parts.field.DateChanged(
         winrt::auto_revoke, userHandler(*this, [](HybridDesktopDatePicker& self, const controls::CalendarDatePickerDateChangedEventArgs& args) {
           const auto date = args.NewDate();
-          self.change(date ? joined(fromDateTime(date.Value()), self._timestampMs) : self._timestampMs);
+          const double shown = self.limited(self._timestampMs);
+          self.change(date ? joined(fromDateTime(date.Value()), shown) : shown);
         }));
     panel.Children().Append(parts.field);
   }
@@ -122,7 +124,7 @@ void HybridDesktopDatePicker::rebuild() {
     parts.time = controls::TimePicker();
     parts.time.MinWidth(0);
     parts.timeChanged = parts.time.TimeChanged(winrt::auto_revoke, userHandler(*this, [](HybridDesktopDatePicker& self, const controls::TimePickerValueChangedEventArgs& args) {
-      auto local = toLocal(self._timestampMs);
+      auto local = toLocal(self.limited(self._timestampMs));
       const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(args.NewTime()).count();
       local.wHour = static_cast<WORD>(minutes / 60);
       local.wMinute = static_cast<WORD>(minutes % 60);
@@ -207,7 +209,7 @@ void HybridDesktopDatePicker::showValue() {
 void HybridDesktopDatePicker::change(double timestampMs) {
   const double next = std::round(limited(timestampMs));
   // The calendar refuses a change of its dates while it reports one.
-  proposeInEvent([&] { if (const auto listener = _onValueChange; listener && next != _timestampMs) listener->callSync(next); },
+  proposeInEvent([&] { if (const auto listener = _onValueChange; listener && next != std::round(limited(_timestampMs))) listener->callSync(next); },
                  [](ControlView& self) { static_cast<HybridDesktopDatePicker&>(self).update(); });
 }
 

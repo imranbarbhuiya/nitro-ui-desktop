@@ -76,6 +76,7 @@ struct ToolbarParts : ControlParts {
   void detach() {
     const auto window = std::exchange(hwnd, nullptr);
     if (!window) return;
+    if (drag) drag->end();
     if (!IsWindow(window)) {
       ownTitles().erase(window);
       return;

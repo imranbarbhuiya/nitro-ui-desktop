@@ -69,10 +69,22 @@ HybridDesktopSlider::HybridDesktopSlider() {
   const auto slider = parts->slider;
   slider.IsThumbToolTipEnabled(false);
   slider.VerticalAlignment(mux::VerticalAlignment::Center);
-  parts->changed = slider.ValueChanged(winrt::auto_revoke, userHandler(*this, [](HybridDesktopSlider& self, auto&&) { self.valueChanged(); }));
+  parts->changed = slider.ValueChanged(winrt::auto_revoke, handler(*this, [](HybridDesktopSlider& self, const primitives::RangeBaseValueChangedEventArgs& args) {
+    const auto& parts = partsOf<SliderParts>(self);
+    // WinUI tells screen readers the slider's own value.
+    if (const auto peer = *parts.origin != 0 ? peers::FrameworkElementAutomationPeer::FromElement(parts.slider) : nullptr) {
+      peer.RaisePropertyChangedEvent(mux::Automation::RangeValuePatternIdentifiers::ValueProperty(), winrt::box_value(args.OldValue() + *parts.origin),
+                                     winrt::box_value(args.NewValue() + *parts.origin));
+    }
+    if (!self.isApplying()) self.valueChanged();
+  }));
   // The slider marks its pointer events handled.
   slider.AddHandler(mux::UIElement::PointerPressedEvent(),
-                    winrt::box_value(mux::Input::PointerEventHandler(handler(*this, [](HybridDesktopSlider& self, auto&&) { self._dragging = true; }))), true);
+                    winrt::box_value(mux::Input::PointerEventHandler(handler(*this, [](HybridDesktopSlider& self, const mux::Input::PointerRoutedEventArgs& args) {
+                      // The slider holds the pointer for the left button only.
+                      if (args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) self._dragging = true;
+                    }))),
+                    true);
   slider.AddHandler(mux::UIElement::PointerCaptureLostEvent(), winrt::box_value(mux::Input::PointerEventHandler(handler(*this, [](HybridDesktopSlider& self, auto&&) {
                       self._dragging = false;
                       self.report();

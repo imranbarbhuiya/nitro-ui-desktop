@@ -45,6 +45,12 @@ protected:
 private:
   void attachText();
   void showValue();
+  void showPlaceholder();
+  void fill();
+  /** Makes WinUI forget the selection and the text it last searched for. The text box must be written after this. */
+  void clearSelection();
+  /** Makes the text in the text box, as it is, the ComboBox's own. `change` is made to its items meanwhile. */
+  void adoptText(const std::function<void()>& change = nullptr);
   /** The index of the item that reads `text`, or -1. */
   int32_t indexOf(const std::string& text) const;
   /** Selects the item that reads `text`, or the text itself where it is no item. */
@@ -53,10 +59,18 @@ private:
   void change(const std::string& text);
   /** The user chose `item` from the list. */
   void pick(const std::string& item);
-  void submit();
+  void submit(const std::string& text);
   void endEditing();
-  /** The user typed since the text was last submitted. */
+  /** Escape: closes the list and takes back what the user typed. False if there is neither. */
+  bool revert();
+  /** The user is typing: the text box keeps their text. */
   bool _typed = false;
+  /** What the user typed or chose since they last submitted, which JS may not have made the value yet. */
+  std::optional<std::string> _unsent;
+  /** New items came while the ComboBox reported a choice. */
+  bool _itemsChanged = false;
+  /** The value last shown outside of typing. */
+  std::string _committed;
   /** The ComboBox's own idea of its text is the value. */
   bool _synced = false;
 

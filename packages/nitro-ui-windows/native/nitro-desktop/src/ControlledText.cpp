@@ -42,7 +42,10 @@ void ControlledText::attach(const controls::TextBox& box) {
   }));
   _lost = box.LostFocus(winrt::auto_revoke, on(weak, [](ControlledText& self, auto&&) {
     // The text box of a window that is no longer active loses its focus event, but not its focus.
-    if (self.isEditing()) return;
+    if (self.isEditing()) {
+      if (self._listener.paused) self._listener.paused();
+      return;
+    }
     self._deferred = false;
     if (self._listener.ended) self._listener.ended();
     self.showValue();
@@ -53,6 +56,16 @@ void ControlledText::attach(const controls::TextBox& box) {
   }));
   if (_value) showValue();
   else _known = text();
+}
+
+void ControlledText::detach() {
+  _changed.revoke();
+  _started.revoke();
+  _composed.revoke();
+  _lost.revoke();
+  _keyDown.revoke();
+  _box = nullptr;
+  _composing = _deferred = false;
 }
 
 bool ControlledText::isEditing() const {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Activity, useEffect, useState } from 'react'
 import {
   Button, Checkbox, ColorWell, ComboBox, createDesktopWindow, DatePicker, PopUpButton, ProgressIndicator, RadioGroup, SearchField,
   SegmentedControl, Slider, SourceList, Stepper, Switch, WindowToolbar,
@@ -161,6 +161,7 @@ interface EdgeSettings {
   /** The last day the date pickers allow. */
   lastDay: number | undefined
   idle: boolean
+  disabled: boolean
 }
 
 let edges: DesktopWindow | undefined
@@ -170,7 +171,7 @@ const evening = new Date(2026, 4, 15, 18, 45).getTime()
 /** Props and input that the first window leaves out. */
 function EdgeScene() {
   const theme = useExampleTheme()
-  const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true })
+  const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true, disabled: false })
   const [values, setValues] = useState({ free: '', plain: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
   const set = <Key extends keyof typeof values>(key: Key) => (value: (typeof values)[Key]) => {
     state.log += `${key}=${JSON.stringify(value)}|`
@@ -181,6 +182,7 @@ function EdgeScene() {
     return () => { changeEdges = undefined }
   }, [])
   useEffect(() => { state.settings = JSON.stringify(settings) }, [settings])
+  const press = (name: string) => () => { state.log += `pressed=${name}|` }
   const items = ['Calendar', 'Notes', 'Reminders']
   const search: ToolbarItemConfig = { id: 'find', kind: 'search', label: 'Edge find', searchValue: '' }
   const row = { flexDirection: 'row', gap: 12, alignItems: 'center' } as const
@@ -196,8 +198,12 @@ function EdgeScene() {
       <View layout={{ flex: 1, padding: 16, gap: 14 }}>
         <View layout={row}>
           <ComboBox items={items} value={values.free} accessibilityLabel="Free combo" onValueChange={set('free')} onSubmit={(text) => { state.log += `sent=${text}|` }} layout={{ width: 160 }} />
-          <ComboBox items={items} value={values.plain} completes={false} accessibilityLabel="Plain combo" onValueChange={set('plain')} layout={{ width: 160 }} />
-          <Button title="Edge button" />
+          <ComboBox
+            items={items.filter((item) => item.toLowerCase().includes(values.plain.toLowerCase()))} value={values.plain} completes={false} disabled={settings.disabled}
+            accessibilityLabel="Plain combo" onValueChange={set('plain')} layout={{ width: 160 }}
+          />
+          <Activity mode="hidden"><Button title="Hidden default" variant="default" onPress={press('hidden')} /></Activity>
+          <Button title="Edge button" role="toggle" variant="default" onPressedChange={press('edge')} />
         </View>
         <View layout={row}>
           <Slider value={values.ticks} min={5} max={45} tickMarks={5} allowsTickMarkValuesOnly accessibilityLabel="Tick slider" onValueChange={set('ticks')} layout={{ width: 200 }} />
@@ -259,11 +265,12 @@ function Folders() {
   return <SplitText text="Folder list" button="Under the sheet" />
 }
 
-function SplitText({ text, button }: { text: string; button?: string }) {
+function SplitText({ text, button, sheet = false }: { text: string; button?: string; sheet?: boolean }) {
   const theme = useExampleTheme()
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, padding: 20 }}>
       <Text color={theme.textStrong}>{text}</Text>
+      {sheet ? <ComboBox items={['Notes']} value="Kept" accessibilityLabel="Sheet combo" /> : null}
       {button ? <Button title={button} variant="default" onPress={() => { state.log += `pressed=${button}|` }} /> : null}
     </View>
   )
@@ -294,7 +301,7 @@ export const desktopControlActions = {
     if (shown === 0) return sheet?.dismiss(false, () => { sheet = undefined })
     if (!splitController) throw new Error('missing split scene')
     sheet = new ViewController()
-    renderRoot(<SplitText text="A sheet" button={shown === 2 ? 'In the sheet' : undefined} />, sheet)
+    renderRoot(<SplitText text="A sheet" sheet button={shown === 2 ? 'In the sheet' : undefined} />, sheet)
     splitController.present(sheet, false, () => {})
   },
   desktopControlsEdges() {
@@ -303,6 +310,7 @@ export const desktopControlActions = {
   },
   desktopControlsEdgeToolbar(toolbar = 0) { edge({ toolbar }) },
   desktopControlsLastDay(day = 0) { edge({ lastDay: day === 0 ? undefined : new Date(2026, 4, day, 12).getTime() }) },
+  desktopControlsEdgeDisable(disabled = 1) { edge({ disabled: disabled === 1 }) },
   desktopControlsIdle(idle = 1) { edge({ idle: idle === 1 }) },
   desktopControlsClose() {
     edges?.destroy()

@@ -1007,6 +1007,18 @@ bool SheetHost::inWindow(const mux::UIElement& element) {
   return hostOf(element) != nullptr;
 }
 
+bool SheetHost::isShown(const mux::UIElement& element) {
+  if (!inWindow(element)) {
+    return false;
+  }
+  for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (auto ui = node.try_as<mux::UIElement>(); ui != nullptr && ui.Visibility() == mux::Visibility::Collapsed) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool SheetHost::requestDismissTopmost(const controls::Grid& host) {
   const auto list = sheets();
   for (auto it = list.rbegin(); it != list.rend(); ++it) {

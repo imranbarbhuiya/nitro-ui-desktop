@@ -188,7 +188,13 @@ inline std::vector<Check> checks() {
       flyout.Hide();
     };
   };
-  const auto swatch = [](HWND window) { return winrt::to_string(xaml::Automation::AutomationProperties::GetItemStatus(named<xc::Button>(window, L"Test color"))); };
+  const auto swatch = [](HWND window) {
+    const auto well = named<xc::Button>(window, L"Test color");
+    const auto picked = well.Flyout().as<xc::Flyout>().Content().as<xc::ColorPicker>().Color();
+    char hex[16];
+    std::snprintf(hex, sizeof(hex), "#%02X%02X%02X", picked.R, picked.G, picked.B);
+    return winrt::to_string(xaml::Automation::AutomationProperties::GetItemStatus(well)) + " " + hex;
+  };
   const auto expandProjects = [](std::wstring name) { return [name](HWND window) { activate(named<xc::Button>(window, name)); }; };
   const auto rowCount = [](HWND window) { return std::to_string(named<xc::ListView>(window, L"Test sources").Items().Size()); };
   return {
@@ -217,7 +223,7 @@ inline std::vector<Check> checks() {
       {"date picker's time", nullptr, "", date, "5/16 10:30", pickTime(14, 45), "date=" + inMay(16, 14, 45) + "|"},
       {"calendar", clickDay("5/20"), "\"graphical\":" + inMay(20, 10, 30), [](HWND window) { return selectedDays(window, L"Test calendar"); }, "5/20;", clickDay("5/22"),
        "graphical=" + inMay(22, 10, 30) + "|"},
-      {"color well", color({255, 255, 0, 0}), "\"color\":4278190335", swatch, "#FF0000FF", color({255, 0, 255, 0}), "color=16711935"},
+      {"color well", color({255, 255, 0, 0}), "\"color\":4278190335", swatch, "#FF0000FF #FF0000", color({255, 0, 255, 0}), "color=16711935"},
       {"source list's selection", [](HWND window) { named<xc::ListView>(window, L"Test sources").SelectedIndex(2); }, "\"source\":\"flagged\"", listIndex, "2",
        [](HWND window) { named<xc::ListView>(window, L"Test sources").SelectedIndex(3); }, "source=\"projects\""},
       {"source list's groups", expandProjects(L"Collapse Projects"), "\"expanded\":[]", rowCount, "5", nullptr, ""},

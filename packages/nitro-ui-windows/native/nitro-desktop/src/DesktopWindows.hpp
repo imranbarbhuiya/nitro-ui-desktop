@@ -18,10 +18,13 @@ void bringDesktopWindowsToFront(HWND main, HWND owner);
 class WindowDrag {
 public:
   explicit WindowDrag(const renderer::mux::UIElement& element);
-  /** Ends a drag that is still on, whose release this would no longer hear of. */
-  ~WindowDrag();
+  ~WindowDrag() {
+    end();
+  }
   WindowDrag(const WindowDrag&) = delete;
   WindowDrag& operator=(const WindowDrag&) = delete;
+  /** Ends a drag that is still on, before the element leaves the window and hears nothing of the release. */
+  void end();
 
 private:
   static void forward(HWND hwnd, UINT message, WPARAM keys);

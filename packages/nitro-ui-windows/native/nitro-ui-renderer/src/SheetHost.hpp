@@ -100,6 +100,8 @@ public:
   static bool covered(const mux::UIElement& element);
   /** Whether `element` is in the visual tree of a window's content (an element taken out may keep its XamlRoot). */
   static bool inWindow(const mux::UIElement& element);
+  /** `inWindow`, and neither the element nor an ancestor is collapsed. */
+  static bool isShown(const mux::UIElement& element);
   /** Sheets open now, transitions still running, and of those the ones that animate. For tests. */
   static size_t openCount();
   static size_t transitionCount();
