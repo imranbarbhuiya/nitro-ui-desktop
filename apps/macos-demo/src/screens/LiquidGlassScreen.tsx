@@ -1,13 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Button,
-  PopUpButton,
-  SegmentedControl,
-  Slider,
-  Switch,
-  type SegmentedSegment,
-  type SelectOption,
-} from 'nitro-ui-desktop'
+import { isMacOS } from 'nitro-ui-desktop'
 import {
   isLiquidGlassSupported,
   LiquidGlassContainerView,
@@ -24,7 +16,22 @@ import {
   type ViewRef,
 } from 'nitro-ui-renderer'
 import { Card, SectionHeading } from '../components/DemoPrimitives'
+import {
+  Button,
+  PopUpButton,
+  SegmentedControl,
+  Slider,
+  Switch,
+  type SegmentedSegment,
+  type SelectOption,
+} from '../controls'
 import type { DemoTheme } from '../theme'
+
+/** `nitro-ui-glass` draws Liquid Glass on macOS and acrylic on Windows. */
+export const glassScreenTitle = isMacOS() ? 'Liquid Glass' : 'Glass'
+
+/** Glass shapes that come close merge on macOS only: Windows has no material that does. */
+const canMerge = isMacOS()
 
 interface TintOption {
   id: string
@@ -242,11 +249,13 @@ export function LiquidGlassScreen({
   return (
     <View layout={{ flex: 1, padding: 22, gap: 14 }}>
       <SectionHeading
-        title="Liquid Glass"
+        title={glassScreenTitle}
         subtitle={
-          isLiquidGlassSupported
-            ? 'Drag the lens across fine typography and color stripes to inspect live refraction and merging.'
-            : 'Liquid Glass is unavailable on this macOS version; rendering standard fallback views.'
+          !isLiquidGlassSupported
+            ? 'Liquid Glass is unavailable on this macOS version; rendering standard fallback views.'
+            : canMerge
+              ? 'Drag the lens across fine typography and color stripes to inspect live refraction and merging.'
+              : 'Drag the lens across fine typography and color stripes to inspect the live acrylic material.'
         }
         theme={theme}
         rightSlot={
@@ -434,7 +443,7 @@ export function LiquidGlassScreen({
                 Target Lens
               </Text>
               <Text fontSize={11} color={glassTextSecondary}>
-                {`Merge ${Math.round(spacing)}pt`}
+                {canMerge ? `Merge ${Math.round(spacing)}pt` : 'Acrylic'}
               </Text>
             </View>
           </LiquidGlassView>
@@ -548,7 +557,7 @@ export function LiquidGlassScreen({
         </LiquidGlassContainerView>
       </View>
 
-      {/* Native AppKit Controls Bar for Liquid Glass parameters */}
+      {/* Controls for the glass parameters */}
       <Card theme={theme} padding={14} gap={10}>
         <View layout={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -605,20 +614,22 @@ export function LiquidGlassScreen({
             />
           </View>
 
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
-            <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
-              {`Merge (${Math.round(spacing)}pt)`}
-            </Text>
-            <Slider
-              value={spacing}
-              min={0}
-              max={80}
-              onValueChange={(next) => {
-                setSpacing(Math.round(next))
-              }}
-              layout={{ flex: 1 }}
-            />
-          </View>
+          {canMerge ? (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
+              <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
+                {`Merge (${Math.round(spacing)}pt)`}
+              </Text>
+              <Slider
+                value={spacing}
+                min={0}
+                max={80}
+                onValueChange={(next) => {
+                  setSpacing(Math.round(next))
+                }}
+                layout={{ flex: 1 }}
+              />
+            </View>
+          ) : null}
 
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>

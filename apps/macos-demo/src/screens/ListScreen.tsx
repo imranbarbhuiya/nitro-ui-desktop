@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Button, ProgressIndicator } from 'nitro-ui-desktop'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isMacOS } from 'nitro-ui-desktop'
 import {
   Image,
   List,
@@ -8,9 +8,12 @@ import {
   View,
   type ListItem,
   type ListRenderers,
+  type ScrollEvent,
 } from 'nitro-ui-renderer'
 import { MetricTile, SectionHeading } from '../components/DemoPrimitives'
-import { getNativeListMetrics, type NativeListMetrics } from '../host'
+import { ListMetrics } from '../components/ListMetrics'
+import { Button } from '../controls'
+import { formatCount } from '../format'
 import type { DemoTheme } from '../theme'
 import { getProceduralAvatarPool } from '../utils/avatars'
 
@@ -180,16 +183,11 @@ export function ListScreen({
   }
   const [measuredFps, setMeasuredFps] = useState<number>(0)
   const [rafUnavailable, setRafUnavailable] = useState<boolean>(false)
-  const [nativeMetrics, setNativeMetrics] = useState<NativeListMetrics>({
-    totalItems: TOTAL_MESSAGES,
-    activeCells: 0,
-    pooledCells: 0,
-    liveCells: 0,
-    scrollOffsetY: 0,
-    maxScrollOffsetY: 0,
-    firstVisibleRow: 0,
-    lastVisibleRow: 0,
-  })
+  const scrollOffset = useRef(0)
+  const readScrollOffset = useCallback(() => scrollOffset.current, [])
+  const recordScroll = useCallback((event: ScrollEvent) => {
+    scrollOffset.current = event.contentOffset.y
+  }, [])
 
   // Measure live FPS via requestAnimationFrame (gracefully handle display-asleep CVDisplayLink errors).
   useEffect(() => {
@@ -233,18 +231,6 @@ export function ListScreen({
       if (rafId !== 0) {
         cancelAnimationFrame(rafId)
       }
-    }
-  }, [])
-
-  // Poll live native cell counts & scroll offset.
-  useEffect(() => {
-    const sample = () => {
-      setNativeMetrics(getNativeListMetrics())
-    }
-    sample()
-    const timer = setInterval(sample, 160)
-    return () => {
-      clearInterval(timer)
     }
   }, [])
 
@@ -324,11 +310,6 @@ export function ListScreen({
     [avatars, theme],
   )
 
-  const progressPct =
-    nativeMetrics.maxScrollOffsetY > 0
-      ? Math.min(100, Math.max(0, Math.round((nativeMetrics.scrollOffsetY / nativeMetrics.maxScrollOffsetY) * 100)))
-      : 0
-
   const isFiltered = searchQuery.trim() !== ''
 
   return (
@@ -337,8 +318,8 @@ export function ListScreen({
         title="Inbox"
         subtitle={
           isFiltered
-            ? `Showing ${itemCount.toLocaleString()} matching messages for "${searchQuery.trim()}".`
-            : 'Sample mail inbox with 100,000 messages. Use the toolbar search field to filter.'
+            ? `Showing ${formatCount(itemCount)} matching messages for "${searchQuery.trim()}".`
+            : `Sample mail inbox with 100,000 messages. Use the ${isMacOS() ? 'toolbar' : 'sidebar'} search field to filter.`
         }
         theme={theme}
         rightSlot={
@@ -379,41 +360,7 @@ export function ListScreen({
           theme={theme}
           accentColor={rafUnavailable ? theme.textSecondary : theme.success}
         />
-        <MetricTile
-          label="Live Cells"
-          value={String(nativeMetrics.liveCells)}
-          detail={`${nativeMetrics.activeCells} active · ${nativeMetrics.pooledCells} pooled`}
-          theme={theme}
-          accentColor={theme.accent}
-        />
-        <MetricTile
-          label="Visible Rows"
-          value={
-            nativeMetrics.firstVisibleRow >= 0
-              ? `${nativeMetrics.firstVisibleRow + 1}–${nativeMetrics.lastVisibleRow + 1}`
-              : '--'
-          }
-          detail={`of ${nativeMetrics.totalItems.toLocaleString()}`}
-          theme={theme}
-        />
-        <View
-          style={{
-            background: theme.cardBg,
-            cornerRadius: 10,
-            borderColor: theme.cardBorder,
-          }}
-          layout={{ flex: 1, paddingVertical: 11, paddingHorizontal: 14, gap: 6, borderWidth: 1, justifyContent: 'center' }}
-        >
-          <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text fontSize={11} fontWeight="medium" color={theme.textTertiary}>
-              Scroll Position
-            </Text>
-            <Text fontSize={12} fontWeight="bold" color={theme.textPrimary}>
-              {`${progressPct}%`}
-            </Text>
-          </View>
-          <ProgressIndicator variant="bar" value={progressPct} min={0} max={100} size="small" />
-        </View>
+        <ListMetrics theme={theme} itemCount={itemCount} readScrollOffset={readScrollOffset} />
       </View>
 
       <View
@@ -427,6 +374,7 @@ export function ListScreen({
         <List
           dataSource={dataSource}
           renderers={renderers}
+          onScroll={recordScroll}
           anchorItem={anchor}
           estimatedItemSize={76}
           contentPadding={{ top: 2, bottom: 8 }}

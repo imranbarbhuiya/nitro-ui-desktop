@@ -1,6 +1,6 @@
 # NitroUI Desktop Lab
 
-Demo app built on NitroUI, showcasing the native macOS AppKit target (`nitro-ui-renderer`, `nitro-ui-navigation`, `nitro-ui-glass`, and `nitro-ui-desktop`) in a standalone desktop demo app (`dev.parbez.nitrodesktoplab`).
+Demo app built on NitroUI, showcasing the native macOS AppKit target (`nitro-ui-renderer`, `nitro-ui-navigation`, `nitro-ui-glass`, and `nitro-ui-desktop`) in a standalone desktop demo app (`dev.parbez.nitrodesktoplab`). The same `src/` also builds for Windows with four of the screens: see [Windows](#windows).
 
 ## Navigation & Chrome
 
@@ -35,6 +35,19 @@ Optional environment variables when running the built `.app` directly with `NITR
 - `NITRO_DEMO_HEADLESS=1`: runs with `.accessory` activation policy to avoid stealing focus.
 - `NITRO_DEMO_FAST=1`: compresses tour pacing for quick verification.
 
+## Windows
+
+On Windows the app has the Inbox, Glass, Composer and Desktop screens, from the same screen files. The macOS app's Overview and Controls screens are galleries of AppKit controls, so they are left out. Files ending in `.windows.tsx` replace the ones without it:
+
+- `src/App.windows.tsx`: the split view with a drawn sidebar and search field, and a View menu with `Ctrl+1` to `Ctrl+4`.
+- `src/controls.windows.tsx`: the button, segmented control, switch, slider, progress bar and pop-up button that the screens use, drawn with NitroUI views.
+- `src/components/ListMetrics.windows.tsx`: the Inbox's figures from JavaScript instead of the macOS app's native host.
+
+Run from `apps/macos-demo`, with the [Windows toolchain](../../packages/nitro-ui-windows/README.md):
+
+- `bun run windows`: build Debug and launch.
+- `bun run windows:build:release`: build `windows/build/Release/NitroUIDesktopLab.exe`.
+
 ## Website captures
 
 The images of the app on nitrodesktop.com are captures of this app, not drawings. Refresh them on a Mac when a release changes how the app or a control looks:
@@ -55,3 +68,14 @@ What the capture run saves:
 - `control-window-toolbar-*` is the top strip of a 900-point-wide window on the Inbox screen, because the toolbar belongs to the window frame. Pop-up buttons, combo boxes and color wells are captured closed: their menus and pickers are separate windows.
 
 The window is rendered in-process by Core Animation from its own layer tree (`CARenderer`), which keeps Liquid Glass, the sidebar material and glass bezels; nothing is recorded from the screen. The window's corners come from AppKit's private `NSWindow._cornerMask`, and the run fails if a future macOS drops it. The captures use the accent color of the Mac they are made on, and readouts such as the Inbox's measured FPS show what that Mac measured.
+
+### Windows captures
+
+In a signed-in desktop session on Windows, at 100% display scale:
+
+```powershell
+bun run windows:build:release
+powershell -ExecutionPolicy Bypass -File scripts\captures-windows.ps1 -Out C:\captures
+```
+
+The script opens the app, presses its sidebar and appearance buttons through UI Automation, and saves each screen as a 1200x800 PNG plus `capture-info.json`. Then convert them in `site/` with `bun scripts/captures.ts <dir> --windows`, on any computer.

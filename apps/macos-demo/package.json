@@ -12,7 +12,12 @@
     "run:release": "nitro-ui-macos run --release",
     "package": "nitro-ui-macos package",
     "demo": "NITRO_DEMO_AUTOPILOT=1 nitro-ui-macos run --release --attach",
-    "captures": "bun scripts/captures.ts"
+    "captures": "bun scripts/captures.ts",
+    "windows": "nitro-ui-windows run",
+    "windows:start": "nitro-ui-windows start",
+    "windows:build": "nitro-ui-windows build",
+    "windows:build:release": "nitro-ui-windows build --release",
+    "windows:package": "nitro-ui-windows package"
   },
   "dependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
@@ -23,6 +28,7 @@
     "nitro-ui-navigation": "0.8.0",
     "nitro-ui-renderer": "0.8.0",
     "nitro-ui-runtime": "0.8.0",
+    "nitro-ui-windows": "workspace:*",
     "react": "19.3.0"
   },
   "devDependencies": {
