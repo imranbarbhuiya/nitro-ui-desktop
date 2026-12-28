@@ -11,6 +11,7 @@ import { desktopInteractionActions } from './desktopInteractionTests'
 import { desktopMenuActions } from './desktopMenuTests'
 import { desktopPopupActions } from './desktopPopupTests'
 import { desktopWindowActions } from './desktopWindowTests'
+import { intlChecks, intlTimings } from './intlTests'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
@@ -122,6 +123,8 @@ export function installSelfTestProbe(controller: ViewController): void {
           passed: frame.width > 0 && frame.height > 0,
           detail: `${frame.width}x${frame.height}`,
         },
+        ...intlChecks(),
+        { name: 'Intl: microseconds per call', passed: true, detail: intlTimings() },
       ],
       appearanceEvents: [...appearanceEvents],
       colorScheme: colorScheme,

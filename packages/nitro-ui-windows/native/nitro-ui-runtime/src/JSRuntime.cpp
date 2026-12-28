@@ -19,10 +19,11 @@ namespace margelo::nitro::runtime {
 namespace jsi = facebook::jsi;
 
 static std::unique_ptr<facebook::hermes::HermesRuntime> createHermesRuntime() {
-  // Same as upstream, minus `withIntl(true)`: Intl is compiled out (HERMES_ENABLE_INTL=OFF).
+  // Same as upstream.
   auto config = ::hermes::vm::RuntimeConfig::Builder()
                     .withES6BlockScoping(true)
                     .withES6Proxy(true)
+                    .withIntl(true)
                     .withEnableGenerator(true)
                     .withEnableAsyncGenerators(true)
                     .withMicrotaskQueue(true)

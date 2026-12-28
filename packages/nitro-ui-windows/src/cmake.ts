@@ -5,7 +5,7 @@ import { cmakeQuote, toCMakePath } from './paths'
 
 /**
  * The CMake project `prepare` writes to `.nitro/windows/CMakeLists.txt`, encoding the configuration known to build and run on Windows:
- * Hermes with Android's option set minus Intl, the static VM and JSI, Starlight built static, nitro-core with Windows
+ * Hermes with Android's option set and an Intl of our own, the static VM and JSI, Starlight built static, nitro-core with Windows
  * platform files, and nitrogen's C++ output plus generated stubs, all compiled by clang's GNU driver for
  * `x86_64-pc-windows-msvc` or `aarch64-pc-windows-msvc` (the toolchain file says which) and linked by lld against the
  * MSVC STL and the Windows SDK.
@@ -179,9 +179,10 @@ set(NITRO_BUNDLE_FILE "" CACHE FILEPATH "main.js (Debug) or main.hbc (Release), 
 set(NITRO_FRAMEWORK_SOURCE "" CACHE FILEPATH "The Static Hermes framework unit (Release), compiled into the executable")
 
 # ---------------------------------------------------------------------------- Hermes
-# Android's option set, except: Intl is off (it only builds on Apple and Android at this Hermes), JSI is static (a
-# shared jsi.dll would have to export every JSI symbol), no JIT or Boost.Context, and no host compilers: the prebuilt
-# nitro-hermes-windows64 hermesc and shermes are imported instead.
+# Android's option set, except: JSI is static (a shared jsi.dll would have to export every JSI symbol), no JIT or
+# Boost.Context, and no host compilers: the prebuilt nitro-hermes-windows64 hermesc and shermes are imported instead.
+# Hermes' own Intl option stops CMake on anything but Apple and Android. So it stays off, and what it would do is done here:
+# the definition, and the backend (on Windows' ICU), compiled as a part of the target Hermes' other backends link.
 set(HERMES_ENABLE_NAPI OFF CACHE BOOL "" FORCE)
 set(HERMES_ENABLE_TOOLS OFF CACHE BOOL "" FORCE)
 set(HERMES_ENABLE_TEST_SUITE OFF CACHE BOOL "" FORCE)
@@ -207,7 +208,11 @@ set(NITRO_C_FLAGS_DEBUG "\${CMAKE_C_FLAGS_DEBUG}")
 set(NITRO_CXX_FLAGS_DEBUG "\${CMAKE_CXX_FLAGS_DEBUG}")
 string(APPEND CMAKE_C_FLAGS_DEBUG " -O3 -DNDEBUG")
 string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O3 -DNDEBUG")
+add_compile_definitions(HERMES_ENABLE_INTL)
 add_subdirectory("\${NITRO_HERMES}/hermes" hermes EXCLUDE_FROM_ALL)
+target_sources(hermesBCP47Parser_obj PRIVATE "\${NITRO_WINDOWS}/nitro-hermes/src/PlatformIntlWindows.cpp")
+target_link_libraries(hermesBCP47Parser_obj hermesPublic_obj)
+target_link_libraries(hermesvm_a PUBLIC hermesBCP47Parser_obj icu)
 set(CMAKE_C_FLAGS_DEBUG "\${NITRO_C_FLAGS_DEBUG}")
 set(CMAKE_CXX_FLAGS_DEBUG "\${NITRO_CXX_FLAGS_DEBUG}")
 
@@ -414,7 +419,9 @@ if(NITRO_SYMBOLS_DIRECTORY AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
   set_target_properties(${APP_TARGET} PROPERTIES PDB_OUTPUT_DIRECTORY "\${NITRO_SYMBOLS_PATH}")
   target_link_options(${APP_TARGET} PRIVATE "LINKER:-debug" "LINKER:-pdbaltpath:%_PDB%" "LINKER:-opt:ref" "LINKER:-opt:icf")
 endif()
-target_link_libraries(${APP_TARGET} PRIVATE NitroUIRuntimeWindows ${moduleTargets.join(' ')} NitroWindowsUI NitroWindowsAppRuntimeBootstrap CoreMessaging WindowsApp)
+# Windows' ICU is loaded when JS first formats something with Intl, not at every launch.
+target_link_options(${APP_TARGET} PRIVATE "LINKER:-delayload:icu.dll")
+target_link_libraries(${APP_TARGET} PRIVATE delayimp NitroUIRuntimeWindows ${moduleTargets.join(' ')} NitroWindowsUI NitroWindowsAppRuntimeBootstrap CoreMessaging WindowsApp)
 # The bootstrapper DLL goes next to the executable, by its own rule like the bundle below.
 set(NITRO_BOOTSTRAP_DLL "\${NITRO_BOOTSTRAP}/runtimes/win-\${NITRO_WINDOWS_ARCH}/native/Microsoft.WindowsAppRuntime.Bootstrap.dll")
 set(NITRO_BOOTSTRAP_COPY "\${NITRO_APP_OUTPUT_DIRECTORY}/Microsoft.WindowsAppRuntime.Bootstrap.dll")

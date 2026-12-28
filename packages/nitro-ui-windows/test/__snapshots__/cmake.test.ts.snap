@@ -18,11 +18,12 @@ set(NITRO_WINDOWS_SDK_VERSION "10.0.26100.0")
 "
 `;
 
-exports[`cmakeLists builds Hermes static, without Intl, and -O3 even in Debug 1`] = `
+exports[`cmakeLists builds Hermes static, with Intl on Windows' ICU, and -O3 even in Debug 1`] = `
 "# ---------------------------------------------------------------------------- Hermes
-# Android's option set, except: Intl is off (it only builds on Apple and Android at this Hermes), JSI is static (a
-# shared jsi.dll would have to export every JSI symbol), no JIT or Boost.Context, and no host compilers: the prebuilt
-# nitro-hermes-windows64 hermesc and shermes are imported instead.
+# Android's option set, except: JSI is static (a shared jsi.dll would have to export every JSI symbol), no JIT or
+# Boost.Context, and no host compilers: the prebuilt nitro-hermes-windows64 hermesc and shermes are imported instead.
+# Hermes' own Intl option stops CMake on anything but Apple and Android. So it stays off, and what it would do is done here:
+# the definition, and the backend (on Windows' ICU), compiled as a part of the target Hermes' other backends link.
 set(HERMES_ENABLE_NAPI OFF CACHE BOOL "" FORCE)
 set(HERMES_ENABLE_TOOLS OFF CACHE BOOL "" FORCE)
 set(HERMES_ENABLE_TEST_SUITE OFF CACHE BOOL "" FORCE)
@@ -48,9 +49,39 @@ set(NITRO_C_FLAGS_DEBUG "\${CMAKE_C_FLAGS_DEBUG}")
 set(NITRO_CXX_FLAGS_DEBUG "\${CMAKE_CXX_FLAGS_DEBUG}")
 string(APPEND CMAKE_C_FLAGS_DEBUG " -O3 -DNDEBUG")
 string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O3 -DNDEBUG")
+add_compile_definitions(HERMES_ENABLE_INTL)
 add_subdirectory("\${NITRO_HERMES}/hermes" hermes EXCLUDE_FROM_ALL)
+target_sources(hermesBCP47Parser_obj PRIVATE "\${NITRO_WINDOWS}/nitro-hermes/src/PlatformIntlWindows.cpp")
+target_link_libraries(hermesBCP47Parser_obj hermesPublic_obj)
+target_link_libraries(hermesvm_a PUBLIC hermesBCP47Parser_obj icu)
 set(CMAKE_C_FLAGS_DEBUG "\${NITRO_C_FLAGS_DEBUG}")
 set(CMAKE_CXX_FLAGS_DEBUG "\${NITRO_CXX_FLAGS_DEBUG}")"
+`;
+
+exports[`the Debug-only dev tools are built, linked and announced to the app in one Debug section 1`] = `
+"# ---------------------------------------------------------------------------- Debug only
+# NitroUI's dev tools (the dev bundle loader, error sheet and dev menu): built, linked and registered in Debug only, so
+# no Release build contains them. The build type is compared the way $<CONFIG:Debug> compares it, ignoring case, and
+# the app's sources see NITRO_WINDOWS_DEV_TOOLS exactly when this section is on, so what they include is always built.
+string(TOLOWER "\${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)
+if(NITRO_BUILD_TYPE STREQUAL "debug")
+  target_compile_definitions(NitroWindowsApp PRIVATE NITRO_WINDOWS_DEV_TOOLS)
+  nitro_windows_module(NitroUIDev "NitroUIDev")
+  target_include_directories(NitroUIDev PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/include")
+  add_library(NitroWindowsDevUI STATIC
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevErrors.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevHttp.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevSession.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevUI.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/HybridDev.cpp")
+  add_dependencies(NitroWindowsDevUI NitroWinComponent)
+  target_include_directories(NitroWindowsDevUI PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/src")
+  # The dev loader downloads bundles through the WinHTTP session and request policy fetch uses.
+  target_include_directories(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-networking/src")
+  target_precompile_headers(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
+  target_link_libraries(NitroWindowsDevUI PUBLIC NitroWindowsUI NitroUIDev winhttp)
+  target_link_libraries(NitroWindowsApp PRIVATE NitroUIDev NitroWindowsDevUI)
+endif()"
 `;
 
 exports[`generated sources register every module once 1`] = `
@@ -112,30 +143,4 @@ BEGIN
   END
 END
 "
-`;
-
-exports[`the Debug-only dev tools are built, linked and announced to the app in one Debug section 1`] = `
-"# ---------------------------------------------------------------------------- Debug only
-# NitroUI's dev tools (the dev bundle loader, error sheet and dev menu): built, linked and registered in Debug only, so
-# no Release build contains them. The build type is compared the way $<CONFIG:Debug> compares it, ignoring case, and
-# the app's sources see NITRO_WINDOWS_DEV_TOOLS exactly when this section is on, so what they include is always built.
-string(TOLOWER "\${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)
-if(NITRO_BUILD_TYPE STREQUAL "debug")
-  target_compile_definitions(NitroWindowsApp PRIVATE NITRO_WINDOWS_DEV_TOOLS)
-  nitro_windows_module(NitroUIDev "NitroUIDev")
-  target_include_directories(NitroUIDev PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/include")
-  add_library(NitroWindowsDevUI STATIC
-    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevErrors.cpp"
-    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevHttp.cpp"
-    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevSession.cpp"
-    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevUI.cpp"
-    "\${NITRO_WINDOWS}/nitro-ui-dev/src/HybridDev.cpp")
-  add_dependencies(NitroWindowsDevUI NitroWinComponent)
-  target_include_directories(NitroWindowsDevUI PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/src")
-  # The dev loader downloads bundles through the WinHTTP session and request policy fetch uses.
-  target_include_directories(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-networking/src")
-  target_precompile_headers(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
-  target_link_libraries(NitroWindowsDevUI PUBLIC NitroWindowsUI NitroUIDev winhttp)
-  target_link_libraries(NitroWindowsApp PRIVATE NitroUIDev NitroWindowsDevUI)
-endif()"
 `;

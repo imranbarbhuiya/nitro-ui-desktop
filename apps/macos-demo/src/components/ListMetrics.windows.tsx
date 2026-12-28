@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import type { ListMetricsProps } from './ListMetrics'
-import { formatCount } from '../format'
 import { MetricTile } from './DemoPrimitives'
 
 /** What the list reports to JavaScript: this target has no native host that reads the list view, as the macOS app has. */
@@ -19,12 +18,12 @@ export function ListMetrics({ theme, itemCount, readScrollOffset }: ListMetricsP
     <>
       <MetricTile
         label="Rows"
-        value={formatCount(itemCount)}
+        value={itemCount.toLocaleString()}
         detail="Recycled as they scroll"
         theme={theme}
         accentColor={theme.accent}
       />
-      <MetricTile label="Scroll Offset" value={`${formatCount(offset)} px`} detail="From the top of the list" theme={theme} />
+      <MetricTile label="Scroll Offset" value={`${offset.toLocaleString()} px`} detail="From the top of the list" theme={theme} />
     </>
   )
 }

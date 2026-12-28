@@ -77,7 +77,7 @@ Totals: 298 `works`, 50 `Windows equivalent`, 21 `no-op by design`.
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| `JSRuntime` | `Windows equivalent` | `native/nitro-ui-runtime`: Hermes (static VM, no Intl) with the Static Hermes framework unit compiled into Release executables |
+| `JSRuntime` | `Windows equivalent` | `native/nitro-ui-runtime`: Hermes (static VM, `Intl` on Windows' own ICU) with the Static Hermes framework unit compiled into Release executables |
 | App host | `Windows equivalent` | `native/host/main.cpp`: a WinUI 3 app (`Application` and `Window` in code, `XamlControlsResources`) that tears the runtime down on the UI thread. `build` makes it unpackaged, finding the installed Windows App Runtime through the bootstrapper; `package` lays it out self-contained (the runtime next to the executable, its classes in the executable's manifest, its resources merged into `resources.pri`) as a zip, or as an MSIX that registers the runtime's classes itself. The host takes the runtime from its own folder when the executable's manifest registers the runtime's classes, from the package when it has package identity, and through the bootstrapper otherwise; a self-contained or packaged app whose runtime DLL does not load exits with `NITRO_RUNTIME_ERROR` instead of falling back to the installed runtime |
 | JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch`, `Headers`, `AbortController` and `ReadableStream` come from `nitro-networking` (below) |
 
