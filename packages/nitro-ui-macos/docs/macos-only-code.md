@@ -214,3 +214,57 @@ export async function openLink(href: string) {
 ```
 
 macOS apps built with `nitro-ui-macos` are not sandboxed, so schemes like `ssh:`, `smb:`, or `vnc:` start their handler apps with your user's full privileges. Validate links that come from users, the network, or other untrusted sources before passing them to `Linking.openURL`, as above.
+
+## Widgets
+
+Widgets written with [`nitro-ui-widgets`](https://www.npmjs.com/package/nitro-ui-widgets) work on macOS from the same `*.widget.tsx` files as on iOS. `build` turns them into a WidgetKit extension inside the `.app`, so there is no Xcode target to add.
+
+1. Run `bun add nitro-ui-widgets`, at the NitroUI version you use.
+2. Put each widget in its own `widgets/<name>.widget.tsx` file, and give the directory a `tsconfig.json` with the widgets' own JSX:
+
+   ```json
+   {
+     "extends": "nitro-ui-cli/tsconfig.json",
+     "compilerOptions": { "jsxImportSource": "nitro-ui-widgets" },
+     "include": ["."]
+   }
+   ```
+
+3. Run `bun run macos`, then add the widget from the widget gallery: right-click the desktop on macOS 14 or newer and choose Edit Widgets, or open Notification Center on macOS 13.
+
+```tsx
+import { Column, defineWidget, Text, Widgets } from 'nitro-ui-widgets'
+
+export default defineWidget<{ count: number }>({
+  kind: 'counter',
+  displayName: 'Counter',
+  description: 'The current count.',
+  families: ['small', 'medium'],
+  placeholder: { count: 0 },
+  timeline() {
+    const stored = Widgets.getData('counter')
+    const count = typeof stored === 'number' ? stored : 0
+    return { entries: [{ date: new Date(), data: { count: count } }], refresh: 'never' }
+  },
+  render({ count }) {
+    return (
+      <Column alignment="start" spacing={4}>
+        <Text variant="caption" color="secondary">Count</Text>
+        <Text size={40} weight="bold">{`${count}`}</Text>
+      </Column>
+    )
+  },
+})
+```
+
+In the app, `Widgets.setData('counter', 3)` stores the data and reloads the widget.
+
+What differs from iOS:
+
+- **Sizes.** macOS shows `small`, `medium`, `large`, and, from macOS 14, `extraLarge`. A widget with only `accessory` families is left out, with a warning.
+- **Shared data.** Without any setup, the app stores it in `~/Library/Application Support/<bundleId>/NitroWidgets/`, and the build lets the widget read that folder and no other. Widgets can't write there: call `setData` and `removeData` in the app.
+- **App Groups.** A sandboxed app, such as one for the Mac App Store, needs an App Group instead. Set [`appGroup`](configuration.md#appgroup). macOS opens a group only to apps signed by its team, so only `package --sign` uses it.
+- **Links.** `scheme` in `app.json` also registers the URL scheme on macOS, unless your `Info.plist` has `CFBundleURLTypes` already.
+- **Changes.** Fast Refresh doesn't reach widgets. Run `bun run macos` again after you change one.
+
+A widget that uses `fetch` gets network access. Widgets can't import packages that need the app's UI, such as `nitro-ui-renderer` or `nitro-links`; the build stops and names them. On Windows, `Widgets` does nothing.

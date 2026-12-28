@@ -9,6 +9,9 @@ export const binaryEditOutput = withoutLines(
   /\bwarning: changes being made to the file will invalidate the code signature in: /,
 )
 
+/** The app's tsconfig sets React's JSX runtime and widgets have their own, which the bundler reports each time. */
+export const widgetBundlerOutput = withoutLines(/\[CONFIGURATION_FIELD_CONFLICT\].*jsxImportSource/)
+
 const hdiutilNoise = withoutLines(
   /^created: /,
   // macOS 26+ prefers `diskutil image create from`, which older hosts don't have.

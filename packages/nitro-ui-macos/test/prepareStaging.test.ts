@@ -6,6 +6,7 @@ import { assertInsideStage, linkPath } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { packageRoot } from '../src/packageDirectory'
 import { prepareMacOS } from '../src/prepare'
+import { notMacOS } from './macosOnly'
 
 let root: string
 
@@ -68,6 +69,42 @@ describe('prepare staging', () => {
       expect(manifest).toContain('.product(name: "NitroLinks", package: "app-nitrolinks")')
     } finally {
       await rm(join(root, 'node_modules'), { recursive: true, force: true })
+      await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app' }))
+    }
+  }, 60_000)
+
+  test.skipIf(notMacOS)('stages the widget packages and links only the modules widgets import', async () => {
+    await mkdir(join(root, 'node_modules'), { recursive: true })
+    for (const name of ['nitro-links', 'nitro-ui-widgets']) await symlink(packageDirectory(name, [packageRoot()]), join(root, 'node_modules', name))
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app', dependencies: { 'nitro-links': '0.8.0', 'nitro-ui-widgets': '0.8.0' } }))
+    await mkdir(join(root, 'widgets'))
+    await writeFile(join(root, 'widgets/steps.widget.tsx'), `import { defineWidget, Text } from 'nitro-ui-widgets'
+export default defineWidget<number>({
+  kind: 'steps', displayName: 'Steps', description: 'Steps today.', families: ['small'], placeholder: 0,
+  timeline: () => ({ entries: [], refresh: 'never' }),
+  render: (steps) => <Text>{String(steps)}</Text>,
+})
+`)
+    const sources = join(root, '.nitro/macos/NitroUIApp/Sources')
+    try {
+      const { widgets } = await prepareMacOS(root, { quiet: true })
+      expect(widgets?.modules.map((module) => module.packageName)).toEqual(['nitro-ui-widgets'])
+      expect(widgets?.networking).toBe(false)
+      const native = join(root, '.nitro/macos/native')
+      expect(await readlink(join(native, 'app-nitrowidgets/ios/HybridWidgets.swift'))).toBe(resolve(import.meta.dir, '../native/nitro-ui-widgets/ios/HybridWidgets.swift'))
+      expect(await readFile(join(native, 'nitro-ui-swiftui/Package.swift'), 'utf8')).toContain('.macOS(.v13)')
+      expect(await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')).toContain('.executable(name: "NitroUIWidgets"')
+      const registration = await readFile(join(sources, 'NitroUIWidgetsCxx/NitroUIWidgetsCxx.cpp'), 'utf8')
+      expect(registration).toContain('margelo::nitro::widgets::registerHybridClasses()')
+      expect(registration).not.toContain('NitroLinks')
+
+      await rm(join(root, 'widgets'), { recursive: true })
+      expect((await prepareMacOS(root, { quiet: true })).widgets).toBeUndefined()
+      expect(await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')).not.toContain('NitroUIWidgets')
+      expect(await readdir(sources)).not.toContain('NitroUIWidgets')
+    } finally {
+      await rm(join(root, 'node_modules'), { recursive: true, force: true })
+      await rm(join(root, 'widgets'), { recursive: true, force: true })
       await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app' }))
     }
   }, 60_000)

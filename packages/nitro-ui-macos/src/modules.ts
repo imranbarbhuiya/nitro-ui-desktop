@@ -34,11 +34,13 @@ const FRAMEWORK_PACKAGES = new Set([
   'nitro-ui-renderer',
   'nitro-ui-navigation',
   'nitro-ui-runtime',
+  // nitro-ui-widgets brings it along, and only the widget extension links it.
+  'nitro-ui-swiftui',
   'nitro-ui-macos',
 ])
 
 /** Optional upstream packages whose Mac native sources are supplied by nitro-ui-macos overlays. */
-const OVERLAY_MODULES = new Set(['nitro-ui-glass'])
+const OVERLAY_MODULES = new Set(['nitro-ui-glass', 'nitro-ui-widgets'])
 
 /**
  * Mac replacements for top-level directories of upstream native modules, by package name and entry, relative to

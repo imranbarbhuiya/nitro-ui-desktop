@@ -4,6 +4,8 @@ Native macOS (AppKit) gallery and self-test app for `nitro-ui-macos` and `nitro-
 
 See [PARITY.md](../../packages/nitro-ui-macos/PARITY.md) for the complete NitroUI spec parity matrix and [the shipped guides](../../packages/nitro-ui-macos/docs/getting-started.md) for user documentation.
 
+`widgets/counter.widget.tsx` is a widget that shows the Counter screen's count. After `bun run run`, add it from the widget gallery.
+
 ## Commands
 
 Run from this directory (`apps/macos-example`) or with `bun run --cwd apps/macos-example <script>`:

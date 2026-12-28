@@ -6,6 +6,7 @@ import { Application, renderRoot, ViewController, Window } from 'nitro-ui-render
 import { App } from './App'
 import { installAppStateChecks } from './checks/appStateChecks'
 import { setHostWindow } from './checks/hostContext'
+import { installWidgetChecks } from './checks/widgetChecks'
 
 Application.registerRoot((scene) => {
   const controller = new ViewController()
@@ -13,6 +14,7 @@ Application.registerRoot((scene) => {
   const window = new Window(scene, controller)
   setHostWindow(window, controller)
   installAppStateChecks(scene, window)
+  installWidgetChecks()
   renderRoot(createElement(App), controller)
   return window
 })

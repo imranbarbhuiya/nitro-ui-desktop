@@ -10,6 +10,7 @@ import {
   compilerDiagnostics,
   hdiutilOutput,
   staplerOutput,
+  widgetBundlerOutput,
 } from '../src/toolOutput'
 import { notMacOS } from './macosOnly'
 
@@ -50,6 +51,12 @@ describe('tool output filters', () => {
     const strip = '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/strip: warning: changes being made to the file will invalidate the code signature in: /tmp/App.app/Contents/MacOS/App\n'
     expect(binaryEditOutput(strip)).toBe('')
     expect(binaryEditOutput(`${vtool}vtool error: unknown platform\n`)).toBe('vtool error: unknown platform')
+  })
+
+  test('the widget bundler hides only the JSX runtime conflict', () => {
+    const conflict = '[CONFIGURATION_FIELD_CONFLICT] compilerOptions.jsxImportSource is overridden'
+    expect(widgetBundlerOutput(`${conflict}\n`)).toBe('')
+    expect(widgetBundlerOutput(`${conflict}\n[UNRESOLVED_IMPORT] x\n`)).toBe('[UNRESOLVED_IMPORT] x')
   })
 
   test('hdiutil and stapler hide their success lines', () => {

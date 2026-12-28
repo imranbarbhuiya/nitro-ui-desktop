@@ -99,6 +99,14 @@ describe('inlinePlatform (macOS)', () => {
     ])
   })
 
+  test('widget packages read Platform as iOS, where they check for WidgetKit and SwiftUI', () => {
+    const isIOS = (path: string) => iosModules.some((pattern) => pattern.test(path))
+    expect(isIOS('/app/node_modules/nitro-ui-widgets/src/index.ts')).toBe(true)
+    expect(isIOS('/app/node_modules/nitro-ui-swiftui/src/components.ts')).toBe(true)
+    expect(isIOS('/app/widgets/steps.widget.tsx')).toBe(false)
+    expect(isIOS('/app/node_modules/nitro-ui-core/src/index.ts')).toBe(false)
+  })
+
   test('inlines Platform.OS and Platform.select with macOS preference and iOS fallback', async () => {
     const { code, value } = await bundleAndEval({
       platform: 'ios',

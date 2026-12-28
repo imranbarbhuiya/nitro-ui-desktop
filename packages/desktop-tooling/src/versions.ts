@@ -25,6 +25,7 @@ const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
   'nitro-ui-harness',
   'nitro-ui-layout-starlight',
   'nitro-ui-layout-yoga',
+  'nitro-ui-widgets',
 ] as const
 
 const versionManifestSchema = z.object({

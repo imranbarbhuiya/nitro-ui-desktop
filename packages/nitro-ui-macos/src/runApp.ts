@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { constants } from 'node:os'
-import { displayPath, fileExists } from '#tooling/files'
+import { dirname, join } from 'node:path'
+import { directoryExists, displayPath, fileExists } from '#tooling/files'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { appExecutablePath, appOutputPath, resetAppOutput, streamAppLogs } from './appLogs'
 import { buildMacOS, type BuildArch } from './build'
 import { isMacOSDevServer } from './devServerMarker'
 import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
+import { WIDGET_PRODUCT } from './widgets'
 
 interface RunAppOptions {
   root: string
@@ -210,6 +212,22 @@ export async function lastBuild(root: string, release: boolean): Promise<{ confi
   return { config: config, executablePath: executablePath }
 }
 
+const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+
+/**
+ * Tells macOS about the build's widget extension, so the widget gallery lists it. macOS finds extensions by itself only
+ * in apps that Finder or LaunchServices opened.
+ */
+async function registerWidgets(root: string, executablePath: string): Promise<void> {
+  const extension = join(dirname(executablePath), '../PlugIns', `${WIDGET_PRODUCT}.appex`)
+  if ((await directoryExists(extension)) === false) return
+  // The extension only registers once LaunchServices knows its app.
+  for (const command of [[LSREGISTER, '-f', dirname(dirname(dirname(executablePath)))], ['pluginkit', '-a', extension]]) {
+    const result = await runCapture(command, { cwd: root })
+    if (result.exitCode !== 0) console.warn(`Could not register the app's widgets: ${result.stderr.trim() || result.stdout.trim()}`)
+  }
+}
+
 export async function runMacOS(options: RunAppOptions): Promise<void> {
   const { root, release, arch, jobs, scratchPath, skipBuild, buildOnly, serverURL, noDevServer, verbose } = options
   const buildOptions = { root: root, release: release, arch: arch, jobs: jobs, scratchPath: scratchPath, envFile: options.envFile, verbose: verbose }
@@ -242,6 +260,7 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
   })
 
   await stopRunningApp(root, config)
+  await registerWidgets(root, executablePath)
   if (options.attach === true) {
     const exitCode = await launchAttached(args, root, executablePath)
     if (exitCode !== 0) process.exitCode = exitCode

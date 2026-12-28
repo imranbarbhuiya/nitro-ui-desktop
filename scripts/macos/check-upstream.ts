@@ -26,6 +26,8 @@ const UPSTREAM_PACKAGES = [
   'nitro-ui-layout',
   'nitro-ui-layout-starlight',
   'nitro-ui-harness',
+  'nitro-ui-swiftui',
+  'nitro-ui-widgets',
 ] as const
 
 /** What `nitro-ui-macos test` calls or relies on: the host's options, how it finds files, and how the app side launches and reloads. */
@@ -342,6 +344,10 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
     case 'nitro-ui-dev':
     case 'nitro-ui-glass':
       return relFile.startsWith('nitrogen/generated/')
+    case 'nitro-ui-swiftui':
+    case 'nitro-ui-widgets':
+      // prepare links all of these, except the files the Mac overlay replaces.
+      return relFile.startsWith('nitrogen/generated/') || relFile.startsWith('ios/') || relFile.startsWith('extension/')
     default:
       return false
   }
@@ -370,7 +376,7 @@ function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
 
 async function buildMacCounterpartIndex(): Promise<Map<string, Map<string, string[]>>> {
   const index = new Map<string, Map<string, string[]>>()
-  for (const pkgName of ['nitro-ui-core', 'nitro-links', 'nitro-ui-runtime', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-ui-dev', 'nitro-ui-glass']) {
+  for (const pkgName of ['nitro-ui-core', 'nitro-links', 'nitro-ui-runtime', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-ui-dev', 'nitro-ui-glass', 'nitro-ui-swiftui', 'nitro-ui-widgets']) {
     const dir = join(macNativeRoot, pkgName)
     const files = await listAllFiles(dir)
     const byBase = new Map<string, string[]>()

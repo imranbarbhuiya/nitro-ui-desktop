@@ -39,7 +39,8 @@ Both configurations run the same steps:
 4. Run `swift build` for your app's product.
 5. Copy the executable into `Contents/MacOS/` and stamp it with the macOS SDK version using `xcrun vtool`. macOS 26 and newer use that version to decide whether the app gets the current appearance, including Liquid Glass.
 6. Install the [app icon](#app-icon), write [`Info.plist`](#infoplist-and-entitlements), and compile the asset catalog with `xcrun actool` when it contains images.
-7. Sign the bundle. `build` signs ad hoc; [`package --sign`](#code-signing-and-notarization) signs with your identity.
+7. For an app with [widgets](macos-only-code.md#widgets), compile and sign the widget extension in `Contents/PlugIns/`.
+8. Sign the bundle. `build` signs ad hoc; [`package --sign`](#code-signing-and-notarization) signs with your identity.
 
 Each build replaces the previous `.app` at the same path.
 
@@ -90,7 +91,7 @@ Every build copies `macos/Info.plist`, or the file set in [`infoPlist`](configur
 | `LSMinimumSystemVersion` | `minimumMacOS` |
 | `CFBundleIconFile` | `"AppIcon"`, when an icon was installed |
 
-Change these values in `macos/config.json`, not in `Info.plist`; a build overwrites them. Add every other key, such as URL schemes, document types, and usage descriptions, directly to `macos/Info.plist`. For example, to receive `myapp://` links with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app):
+Change these values in `macos/config.json`, not in `Info.plist`; a build overwrites them. For one URL scheme, set [`scheme`](configuration.md#appjson) in `app.json`. Add every other key, such as document types and usage descriptions, directly to `macos/Info.plist`. For example, these entries let the app receive `myapp://` links with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app):
 
 ```xml
 <key>CFBundleURLTypes</key>
@@ -170,7 +171,7 @@ With `--sign` and `--notarize`, `package` runs four steps, first on the app and 
 
 | Step | Runs |
 | --- | --- |
-| 1. Sign the app | `codesign --force --deep --options runtime --timestamp --sign <identity>` on the app, with `--entitlements` when an entitlements file exists |
+| 1. Sign the app | `codesign --force --deep --options runtime --timestamp --sign <identity>` on the app, with `--entitlements` when an entitlements file exists. An app with widgets has its extension signed first, and then no `--deep` |
 | | `codesign --verify --deep --strict` |
 | 2. Notarize the app | `ditto -c -k --keepParent` to zip the signed app |
 | | `xcrun notarytool submit <zip> --keychain-profile <profile> --wait` |
