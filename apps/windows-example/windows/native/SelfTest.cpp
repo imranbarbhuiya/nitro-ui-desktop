@@ -19242,7 +19242,43 @@ private:
     for (const auto& check : report.checks) {
       record("js: " + check.name, check.passed, check.detail);
     }
+    checkRegion();
     done();
+  }
+
+  /** The user's language, and a time zone that changes while the app runs. */
+  void checkRegion() {
+    jsi::Runtime& rt = AppHost::runtime()->runtime();
+    const auto create = [&](const jsi::Object& owner, const char* name) { return owner.getPropertyAsFunction(rt, name).callAsConstructor(rt).getObject(rt); };
+    const auto resolved = [&] {
+      const auto format = create(rt.global().getPropertyAsObject(rt, "Intl"), "DateTimeFormat");
+      return format.getPropertyAsFunction(rt, "resolvedOptions").callWithThis(rt, format).getObject(rt);
+    }();
+    const auto locale = resolved.getProperty(rt, "locale").getString(rt).utf8(rt);
+    wchar_t windows[LOCALE_NAME_MAX_LENGTH] = {};
+    GetUserDefaultLocaleName(windows, LOCALE_NAME_MAX_LENGTH);
+    record("js: Intl: the default locale is the one Windows formats with", !locale.empty() && winrt::to_string(windows).starts_with(locale), locale + ", Windows has " + winrt::to_string(windows));
+
+    const auto offset = [&] {
+      const auto now = create(rt.global(), "Date");
+      return now.getPropertyAsFunction(rt, "getTimezoneOffset").callWithThis(rt, now).getNumber();
+    };
+    // The C runtime takes TZ over Windows' own time zone.
+    const auto change = [](const char* zone) {
+      _putenv_s("TZ", zone);
+      EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM) -> BOOL {
+        wchar_t name[32] = {};
+        GetClassNameW(window, name, 32);
+        if (std::wstring_view(name) == L"NitroUITimeZone") SendMessageW(window, WM_TIMECHANGE, 0, 0);
+        return TRUE;
+      }, 0);
+    };
+    const double before = offset();
+    change("XST-11");
+    const double changed = offset();
+    change("");
+    const double after = offset();
+    record("js: Date follows a time zone that changes while the app runs", changed == -660 && after == before, format("%.0f, %.0f, %.0f", before, changed, after));
   }
 
   void finish() {

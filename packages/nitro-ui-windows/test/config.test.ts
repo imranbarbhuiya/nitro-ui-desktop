@@ -46,7 +46,7 @@ describe('windowsConfigSchema', () => {
     expect(issues({ ...valid, publisher: 'CN=Example, O=Example Corp' })).toBe('')
     expect(issues({ ...valid, version: '1.2.3.4.5' })).toContain('version')
     expect(issues({ ...valid, version: '70000' })).toContain('version')
-    expect(issues({ ...valid, minimumWindows: '10.0.17134.0' })).toContain('10.0.17763.0 or newer')
+    expect(issues({ ...valid, minimumWindows: '10.0.17134.0' })).toContain('10.0.19041.0 or newer')
     expect(issues({ ...valid, minimumWindows: '11' })).toContain('minimumWindows')
   })
 

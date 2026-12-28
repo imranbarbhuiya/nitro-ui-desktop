@@ -5,9 +5,9 @@ import { displayPath, isMissingFile } from '#tooling/files'
 import { isPublisher, PUBLISHER_FORMAT } from './distinguishedName'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
-/** The oldest Windows the template supports: Windows 10 2004 (build 19041), the Windows App SDK's own minimum for WinUI 3. */
-export const DEFAULT_MINIMUM_WINDOWS = '10.0.19041.0'
-const OLDEST_MINIMUM_WINDOWS_BUILD = 17763
+/** Windows 10 2004, the oldest Windows with all that the runtime needs: `Intl` uses its ICU. */
+const OLDEST_MINIMUM_WINDOWS_BUILD = 19041
+export const DEFAULT_MINIMUM_WINDOWS = `10.0.${OLDEST_MINIMUM_WINDOWS_BUILD}.0`
 
 /** One line per problem, such as `  appId: ...`. */
 export function formatIssues(error: z.ZodError): string {
@@ -89,7 +89,7 @@ export const windowsConfigSchema = z.strictObject({
     if (parsed === undefined) {
       ctx.addIssue({ code: 'custom', message: `minimumWindows must be a version like "${DEFAULT_MINIMUM_WINDOWS}"` })
     } else if (parsed.build < OLDEST_MINIMUM_WINDOWS_BUILD) {
-      ctx.addIssue({ code: 'custom', message: `minimumWindows must be 10.0.${OLDEST_MINIMUM_WINDOWS_BUILD}.0 or newer (the Windows App SDK's minimum)` })
+      ctx.addIssue({ code: 'custom', message: `minimumWindows must be 10.0.${OLDEST_MINIMUM_WINDOWS_BUILD}.0 or newer (Windows 10 2004)` })
     }
   }),
   /** The Windows App SDK release the app builds against. nitro-ui-windows supports exactly one. */

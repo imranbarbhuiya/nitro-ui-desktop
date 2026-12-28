@@ -19,10 +19,11 @@ namespace margelo::nitro::runtime {
 namespace jsi = facebook::jsi;
 
 static std::unique_ptr<facebook::hermes::HermesRuntime> createHermesRuntime() {
-  // Same as upstream, minus `withIntl(true)`: Intl is compiled out (HERMES_ENABLE_INTL=OFF).
+  // Same as upstream.
   auto config = ::hermes::vm::RuntimeConfig::Builder()
                     .withES6BlockScoping(true)
                     .withES6Proxy(true)
+                    .withIntl(true)
                     .withEnableGenerator(true)
                     .withEnableAsyncGenerators(true)
                     .withMicrotaskQueue(true)
@@ -59,9 +60,29 @@ JSRuntime::JSRuntime(const std::function<void()>& registerHybridClasses)
     _dispatcher->invalidate();
     throw;
   }
+  // Windows tells top-level windows only, shown or not.
+  static const wchar_t* const timeWindowClass = [] {
+    WNDCLASSW description{};
+    description.lpfnWndProc = timeWindowProc;
+    description.hInstance = GetModuleHandleW(nullptr);
+    description.lpszClassName = L"NitroUITimeZone";
+    RegisterClassW(&description);
+    return description.lpszClassName;
+  }();
+  _timeWindow = CreateWindowExW(0, timeWindowClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (_timeWindow != nullptr) SetWindowLongPtrW(_timeWindow, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+}
+
+LRESULT CALLBACK JSRuntime::timeWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+  // Hermes remembers the time zone's offsets, and the C runtime the time zone.
+  if (auto* self = reinterpret_cast<JSRuntime*>(GetWindowLongPtrW(window, GWLP_USERDATA)); self != nullptr && message == WM_TIMECHANGE) {
+    self->_runtime->resetTimezoneCache();
+  }
+  return DefWindowProcW(window, message, wParam, lParam);
 }
 
 JSRuntime::~JSRuntime() {
+  if (_timeWindow != nullptr) DestroyWindow(_timeWindow);
   if (_dispatcher != nullptr) {
     _dispatcher->invalidate();
   }

@@ -1081,6 +1081,13 @@ RuntimeSource runtimeSource() {
 }
 
 int runApp() {
+  // Hermes' Intl calls it, and Windows has it since the oldest version supported.
+  if (const HMODULE icu = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_AS_DATAFILE)) {
+    FreeLibrary(icu);
+  } else {
+    std::fprintf(stderr, "NITRO_WINDOWS_ERROR: this version of Windows is too old. The app needs Windows 10 version 2004 (build 19041) or later.\n");
+    return 1;
+  }
   const RuntimeSource source = runtimeSource();
   const bool bootstrapped = source == RuntimeSource::Installed;
   if (bootstrapped) {

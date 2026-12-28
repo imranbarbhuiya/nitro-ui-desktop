@@ -13,7 +13,6 @@ import {
 import { MetricTile, SectionHeading } from '../components/DemoPrimitives'
 import { ListMetrics } from '../components/ListMetrics'
 import { Button } from '../controls'
-import { formatCount } from '../format'
 import type { DemoTheme } from '../theme'
 import { getProceduralAvatarPool } from '../utils/avatars'
 
@@ -318,7 +317,7 @@ export function ListScreen({
         title="Inbox"
         subtitle={
           isFiltered
-            ? `Showing ${formatCount(itemCount)} matching messages for "${searchQuery.trim()}".`
+            ? `Showing ${itemCount.toLocaleString()} matching messages for "${searchQuery.trim()}".`
             : `Sample mail inbox with 100,000 messages. Use the ${isMacOS() ? 'toolbar' : 'sidebar'} search field to filter.`
         }
         theme={theme}

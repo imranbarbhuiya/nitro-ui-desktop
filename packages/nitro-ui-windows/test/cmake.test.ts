@@ -30,7 +30,7 @@ describe('toolchainFile', () => {
 })
 
 describe('cmakeLists', () => {
-  test('builds Hermes static, without Intl, and -O3 even in Debug', () => {
+  test("builds Hermes static, with Intl on Windows' ICU, and -O3 even in Debug", () => {
     expect(block(project, '# ---------------------------------------------------------------------------- Hermes')).toMatchSnapshot()
   })
 
