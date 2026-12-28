@@ -102,7 +102,7 @@
     },
     "packages/nitro-ui-desktop": {
       "name": "nitro-ui-desktop",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "dependencies": {
         "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
         "nitro-ui-core": "0.8.0",
@@ -114,8 +114,8 @@
         "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
       },
       "peerDependencies": {
-        "nitro-ui-macos": "0.0.13",
-        "nitro-ui-windows": "0.0.13",
+        "nitro-ui-macos": "0.0.14",
+        "nitro-ui-windows": "0.0.14",
       },
       "optionalPeers": [
         "nitro-ui-macos",
@@ -124,7 +124,7 @@
     },
     "packages/nitro-ui-macos": {
       "name": "nitro-ui-macos",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "bin": {
         "nitro-ui-macos": "src/bin.js",
       },
@@ -157,7 +157,7 @@
     },
     "packages/nitro-ui-windows": {
       "name": "nitro-ui-windows",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "bin": {
         "nitro-ui-windows": "src/bin.js",
       },
