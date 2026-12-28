@@ -810,6 +810,18 @@ SharedPixels blank(uint32_t width, uint32_t height, bool alpha, double red, doub
   return pixels;
 }
 
+SharedPixels drawn(uint32_t width, uint32_t height, const std::function<void(ID2D1DeviceContext5&)>& draw) {
+  ComScope com;
+  auto factory = wic();
+  auto target = emptyWicBitmap(*factory, width, height);
+  auto context = drawingInto(*target);
+  context->BeginDraw();
+  context->Clear(D2D1::ColorF(0, 0, 0, 0));
+  draw(*context);
+  endDraw(*context);
+  return copyPixels(*factory, *target);
+}
+
 SharedPixels scaled(const Pixels& pixels, uint32_t width, uint32_t height) {
   checkSize(width, height);
   ComScope com;

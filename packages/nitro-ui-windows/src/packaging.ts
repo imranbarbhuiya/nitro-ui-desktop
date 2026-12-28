@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
@@ -8,6 +7,7 @@ import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
+import { comClassId } from './comClassId'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
 import { devEnvironmentCachePath, STAGE_DIRECTORY } from './prepare'
@@ -147,15 +147,6 @@ const EXTENSION_NAMESPACES = {
 
 /** The newest Windows release the generated package manifest says it was tested on. */
 export const MAX_VERSION_TESTED = '10.0.26100.0'
-
-// The app's COM servers must keep the same CLSIDs across updates and architecture changes.
-function comClassId(purpose: 'NitroDesktop.Toast' | 'NitroUI.Widgets', appId: string, publisher: string): string {
-  const bytes = createHash('sha256').update(`${purpose}\0${appId}\0${publisher}`).digest()
-  bytes[6] = (bytes.readUInt8(6) & 0x0f) | 0x80 // UUIDv8
-  bytes[8] = (bytes.readUInt8(8) & 0x3f) | 0x80
-  const hex = bytes.toString('hex', 0, 16).toUpperCase()
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
 
 /** The `windows.activatableClass.proxyStub` extensions of a `package.appxfragment`, as they are written there. */
 export function parseProxyStubs(xml: string): string[] {

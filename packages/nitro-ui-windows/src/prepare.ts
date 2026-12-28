@@ -6,6 +6,7 @@ import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
 import { hostArch, manifestArch, stageSuffix, type WindowsArch } from './arch'
+import { comClassId } from './comClassId'
 import { appManifestFileName, cmakeLists, modulesSource, resourceScript, toolchainFile, toolchainFileName } from './cmake'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { handWrittenClasses } from './implementations'
@@ -283,7 +284,7 @@ export async function prepareWindows(
   const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace, debugOnly: module.debugOnly }))
   await writeChanged(
     join(generated, 'NitroWindowsModules.cpp'),
-    modulesSource(cmakeModules, { appId: config.appId, displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
+    modulesSource(cmakeModules, { appId: config.appId, displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION, widgets: { classId: comClassId('NitroUI.Widgets', config.appId, config.publisher), declarations: widgets } }),
   )
   // The app's own native sources (windows/native/**/*.cpp), compiled into the executable.
   const appNative = join(root, APP_NATIVE_DIRECTORY)

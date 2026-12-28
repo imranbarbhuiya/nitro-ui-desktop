@@ -8,11 +8,14 @@
 #include <NitroUIRenderer/PixelFormat.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+struct ID2D1DeviceContext5;
 
 namespace margelo::nitro::renderer::images {
 
@@ -133,6 +136,8 @@ std::vector<uint8_t> encode(const Pixels& pixels, ImageFormat format, double qua
 double checkedQuality(const std::optional<double>& quality);
 
 SharedPixels blank(uint32_t width, uint32_t height, bool alpha, double red, double green, double blue, double opacity);
+/** What `draw` draws with Direct2D, from transparent. One unit is one pixel until `draw` sets a transform. */
+SharedPixels drawn(uint32_t width, uint32_t height, const std::function<void(ID2D1DeviceContext5&)>& draw);
 SharedPixels scaled(const Pixels& pixels, uint32_t width, uint32_t height);
 /** Rotated by `degrees` clockwise into its bounding box, which is transparent around it. */
 SharedPixels rotated(const Pixels& pixels, double degrees);
