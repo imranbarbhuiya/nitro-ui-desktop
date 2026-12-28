@@ -208,8 +208,13 @@ void ViewAttachmentState::installDrag() {
     startDrag(weak, args, *state->dragSource, ++state->dragState->sourceGeneration);
   });
   drag->completed = element.DropCompleted(winrt::auto_revoke, [weak](const auto&, const mux::DropCompletedEventArgs& args) {
-    if (auto state = active(weak); state && std::exchange(state->dragState->dragging, false)) {
-      emit(state->onDragEnd, args.DropResult() == Operation::Copy);
+    const auto state = active(weak);
+    if (!state) return;
+    if (std::exchange(state->dragState->dragging, false)) emit(state->onDragEnd, args.DropResult() == Operation::Copy);
+    try {
+      state->settleHover();
+    } catch (...) {
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   });
   // A nested drop target handles the event first. Still observe it to clear a parent's old hover.

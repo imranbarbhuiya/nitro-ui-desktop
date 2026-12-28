@@ -1,4 +1,5 @@
 #include "Attachment.hpp"
+#include "NativeWindow.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <winrt/Windows.System.h>
@@ -180,6 +181,19 @@ bool acceptsPointer(const mux::FrameworkElement& element) {
 }
 
 } // namespace
+
+// WinUI sends no pointer events during a drag, and may not send PointerExited after one that ends outside the view.
+void ViewAttachmentState::settleHover() {
+  const auto target = view.lock();
+  if (!target || detached || !pointerState || !pointerState->hovering) return;
+  const auto& element = target->native().element;
+  const auto hwnd = renderer::windowForRoot(element.XamlRoot());
+  POINT cursor{};
+  if (!hwnd || !GetCursorPos(&cursor) || !ScreenToClient(hwnd, &cursor)) return;
+  const auto scale = static_cast<float>(element.XamlRoot().RasterizationScale());
+  const auto point = element.TransformToVisual(nullptr).Inverse().TransformPoint({cursor.x / scale, cursor.y / scale});
+  if (point.X < 0 || point.Y < 0 || point.X >= element.ActualWidth() || point.Y >= element.ActualHeight()) hover(*this, point, false);
+}
 
 void ViewAttachmentState::installPointer() {
   const auto target = view.lock();
