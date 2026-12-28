@@ -123,7 +123,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
   NitroUISwiftUI: { directory: 'nitro-ui-swiftui', sources: ['DateLabel.cpp', 'HybridSwiftUITree.cpp', 'SymbolGlyphs.cpp', 'TreePicture.cpp'], libraries: ['d2d1', 'dwrite', 'icu'] },
   NitroWidgets: {
     directory: 'nitro-ui-widgets',
-    sources: ['HybridWidgetProvider.cpp', 'HybridWidgets.cpp', 'ReloadSignal.cpp', 'TapAreas.cpp', 'WidgetBoard.cpp', 'WidgetHost.cpp', 'WidgetStore.cpp'],
+    sources: ['AppOpening.cpp', 'HybridWidgetProvider.cpp', 'HybridWidgets.cpp', 'ReloadSignal.cpp', 'TapAreas.cpp', 'WidgetBoard.cpp', 'WidgetHost.cpp', 'WidgetStore.cpp'],
     libraries: ['ole32', 'shell32', 'user32'],
   },
   // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.

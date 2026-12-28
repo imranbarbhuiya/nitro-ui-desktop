@@ -527,6 +527,8 @@ ${widgets}`
 /** The app's widgets, and the class ID its MSIX registers their provider with. */
 export interface ProvidedWidgets {
   classId: string
+  /** The URL scheme that opens the app, from app.json. */
+  scheme: string | undefined
   declarations: readonly WidgetDeclaration[]
 }
 
@@ -552,6 +554,10 @@ ${body}
 
   const wchar_t* providerClassId() {
     return ${cppWideString(`{${widgets.classId}}`)};
+  }
+
+  const char* urlScheme() {
+    return ${JSON.stringify(widgets.scheme ?? '')};
   }
 }
 `

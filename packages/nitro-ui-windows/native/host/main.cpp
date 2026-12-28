@@ -11,6 +11,7 @@
 //                        remembers the server.
 //   <App>.exe -NitroUINoDevServer YES   (Debug) runs main.js next to the exe instead.
 //   <App>.exe -NitroUIWidgetProvider   serves the app's widgets to the Widgets Board, without a window. Windows starts it.
+//   <App>.exe -NitroUIWidgetOpen [url]   opens the app from a widget, in the copy that runs if there is one.
 //   <App>.exe -NitroUIWidgetPreview <directory>   draws the app's widgets into PNG files there and exits.
 //   <App>.exe --probe    runs a built-in script that checks the runtime without a window, prints NITRO_PROBE_RESULT and exits.
 //
@@ -39,6 +40,7 @@
 #include <NitroDesktop/AppHostHooks.hpp>
 #endif
 #if defined(NITRO_WINDOWS_WIDGETS)
+#include <NitroWidgets/AppOpening.hpp>
 #include <NitroWidgets/WidgetHost.hpp>
 #endif
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
@@ -358,6 +360,9 @@ struct Host {
       consoleTornDown = CreateEventW(nullptr, TRUE, FALSE, nullptr);
       SetConsoleCtrlHandler(onConsoleControl, TRUE);
     }
+#if defined(NITRO_WINDOWS_WIDGETS)
+    margelo::nitro::widgets::receiveOpens([this](const std::string& url) { openFromWidget(url); });
+#endif
 #if defined(NITRO_WINDOWS_DESKTOP)
     margelo::nitro::desktop::app::prepare([this] {
       if (!closing && !shutDown) startRuntime();
@@ -376,6 +381,23 @@ struct Host {
     startRuntime();
 #endif
   }
+
+#if defined(NITRO_WINDOWS_WIDGETS)
+  /** A click on one of the app's widgets while the app runs. */
+  void openFromWidget(const std::string& url) {
+    if (closing || shutDown) return;
+#if defined(NITRO_WINDOWS_DESKTOP)
+    margelo::nitro::desktop::app::open(url);
+#else
+    if (window) {
+      const HWND hwnd = window->native().hwnd;
+      ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+      SetForegroundWindow(hwnd);
+    }
+    if (!url.empty()) renderer::HybridApplication::openURL(url);
+#endif
+  }
+#endif
 
   void startRuntime() {
     // requestAnimationFrame ticks on CompositionTarget::Rendering.
@@ -1233,6 +1255,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       return runWidgets(std::filesystem::absolute(__wargv[index + 1]));
     }
   }
+  if (margelo::nitro::widgets::handToRunningApp()) return 0;
 #endif
   consoleAttached = attachParentConsole();
   SetConsoleOutputCP(CP_UTF8);

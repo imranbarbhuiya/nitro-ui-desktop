@@ -135,7 +135,7 @@ A click opens the app. To open a screen, set `scheme` in `app.json`, and give th
 
 Read the link in the app with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app), or with `useWindowScene()`, whose `initialURLs` and `addOnOpenURLListener` also work on iOS.
 
-Windows starts the app again for every link, even while it is running. To handle the link in the open window instead, use [`requestSingleInstanceLock`](desktop-apis/app.md).
+If the app is already open, a click brings its window to the front and gives it the link. On Windows, a link opened from anywhere else, such as a browser, starts another copy unless the app uses [`requestSingleInstanceLock`](desktop-apis/app.md).
 
 ## Where the data is stored
 

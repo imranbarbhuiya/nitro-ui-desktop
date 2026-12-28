@@ -170,6 +170,7 @@ describe('generated sources', () => {
     const withWidgets = [...modules, { lib: 'NitroWidgets', namespace: 'widgets' }]
     const widgets = {
       classId: '11111111-2222-3333-4444-555555555555',
+      scheme: 'myapp',
       declarations: [
         { kind: 'focus', displayName: 'Focus', description: 'Streak.', families: ['small', 'large'] as const, background: '#14161B' },
         { kind: 'steps', displayName: 'Steps', description: 'Steps.', families: ['medium'] as const },
@@ -179,6 +180,8 @@ describe('generated sources', () => {
     expect(source).toContain('{"focus", "#14161B", true, false, true},')
     expect(source).toContain('{"steps", nullptr, false, true, false},')
     expect(source).toContain('return L"{11111111-2222-3333-4444-555555555555}";')
+    expect(source).toContain('return "myapp";')
+    expect(modulesSource(withWidgets, { ...app, widgets: { ...widgets, scheme: undefined } })).toContain('return "";')
     expect(modulesSource(withWidgets, { ...app, widgets: { ...widgets, declarations: [] } })).toContain('return {};')
     expect(modulesSource(modules, { ...app, widgets: widgets })).not.toContain('NitroWidgets')
     expect(() => modulesSource(withWidgets, app)).toThrow('its widgets were not read')

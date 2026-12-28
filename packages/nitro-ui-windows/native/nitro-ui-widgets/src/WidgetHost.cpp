@@ -4,6 +4,7 @@
 #include "WidgetStore.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUISwiftUI/HybridSwiftUITree.hpp>
+#include <NitroWidgets/AppOpening.hpp>
 #include <NitroWidgets/DeclaredWidgets.hpp>
 #include <NitroWidgets/HybridWidgetProvider.hpp>
 #include <NitroWidgets/WidgetHost.hpp>
@@ -377,23 +378,21 @@ private:
   std::map<std::wstring, std::pair<std::string, std::string>> _sent;
 };
 
-void openFromWidget(const winrt::hstring& data) {
+void openFromWidget(const winrt::hstring& data) try {
   winrt::Windows::Data::Json::JsonObject values;
-  if (winrt::Windows::Data::Json::JsonObject::TryParse(data, values) && values.HasKey(L"url")) {
-    const auto url = renderer::toUtf8(values.GetNamedString(L"url"));
-    auto opening = windows::shell::openUrl(url, windows::shell::UrlApi::Linking);
-    opening.addOnResolvedListener([url](bool opened) {
-      if (!opened) report("No app opened a widget's link: " + url);
-    });
-    opening.addOnRejectedListener([](const std::exception_ptr& error) { report("Could not open a widget's link: " + message(error)); });
+  std::string url;
+  if (winrt::Windows::Data::Json::JsonObject::TryParse(data, values) && values.HasKey(L"url")) url = renderer::toUtf8(values.GetNamedString(L"url"));
+  if (url.empty() || opensThisApp(url)) {
+    openApp(url);
     return;
   }
-  wchar_t id[APPLICATION_USER_MODEL_ID_MAX_LENGTH];
-  UINT32 length = static_cast<UINT32>(std::size(id));
-  winrt::check_win32(GetCurrentApplicationUserModelId(&length, id));
-  const std::wstring app = std::wstring(L"shell:AppsFolder\\") + id;
-  const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", app.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-  if (result <= 32) report("Could not open the app from a widget (error " + std::to_string(result) + ").");
+  auto opening = windows::shell::openUrl(url, windows::shell::UrlApi::Linking);
+  opening.addOnResolvedListener([url](bool opened) {
+    if (!opened) report("No app opened a widget's link: " + url);
+  });
+  opening.addOnRejectedListener([](const std::exception_ptr& error) { report("Could not open a widget's link: " + message(error)); });
+} catch (...) {
+  report("Could not open the app from a widget: " + message(std::current_exception()));
 }
 
 /** Set while the provider serves. UI thread. */
