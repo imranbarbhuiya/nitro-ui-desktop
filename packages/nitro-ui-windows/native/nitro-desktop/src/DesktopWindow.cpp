@@ -409,8 +409,10 @@ void app::WindowDrag::end() {
 }
 
 void app::WindowDrag::forward(HWND hwnd, UINT message, WPARAM keys) {
+  // Screen coordinates, though these messages carry client ones otherwise: with "Show window contents while dragging" off,
+  // the move loop of Windows Server 2025 (seen on build 26100) takes them as the pointer's place on the screen.
   POINT point{};
-  if (!hwnd || !GetCursorPos(&point) || !ScreenToClient(hwnd, &point)) return;
+  if (!hwnd || !GetCursorPos(&point)) return;
   PostMessageW(hwnd, message, keys, MAKELPARAM(point.x, point.y));
 }
 
