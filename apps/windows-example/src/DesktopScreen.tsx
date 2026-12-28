@@ -6,6 +6,8 @@ import {
 } from 'nitro-ui-desktop'
 import { useNavigation } from 'nitro-ui-navigation'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { Widgets } from 'nitro-ui-widgets'
+import { accents, initialFocus, isFocusData, type Accent } from './focusData'
 import { useExampleTheme } from './theme'
 
 /** Visited tabs stay mounted. Leave the desktop as we found it when switching away. */
@@ -37,7 +39,7 @@ function DesktopTools() {
       </View>
       <ScrollView key={system ? 'system' : 'windows'} layout={{ flex: 1 }}>
         <ScrollViewContent layout={{ paddingRight: 12, paddingBottom: 12, gap: 12 }}>
-          {system ? <><Files /><SystemTools /></> : <><WindowDemo /><DragDemo /></>}
+          {system ? <><FocusWidget /><Files /><SystemTools /></> : <><WindowDemo /><DragDemo /></>}
         </ScrollViewContent>
       </ScrollView>
     </View>
@@ -240,6 +242,41 @@ function Files() {
 }
 
 const shortcut = 'Ctrl+Shift+F9'
+
+const sessionMinutes = 25
+const accentNames = Object.keys(accents) as Accent[]
+
+/** Shares its data with `widgets/focus.widget.tsx`. */
+function FocusWidget() {
+  const [data, setData] = useState(() => {
+    const stored = Widgets.getData('focus')
+    return isFocusData(stored) ? stored : initialFocus
+  })
+  useEffect(() => {
+    Widgets.setData('focus', data)
+  }, [data])
+
+  function toggleSession() {
+    if (data.endsAt === null) return setData({ ...data, endsAt: Date.now() + sessionMinutes * 60_000 })
+    const level = Number(data.days.at(-1))
+    setData({
+      ...data,
+      endsAt: null,
+      today: data.today + sessionMinutes,
+      streak: level === 0 ? data.streak + 1 : data.streak,
+      days: `${data.days.slice(0, -1)}${Math.min(4, level + 3)}`,
+    })
+  }
+  return (
+    <Card title="Focus widget">
+      <Actions>
+        <Button label={data.endsAt === null ? 'Start session' : 'Finish session'} primary onPress={toggleSession} />
+        <Button label={`Color: ${data.accent}`} onPress={() => setData({ ...data, accent: accentNames[(accentNames.indexOf(data.accent) + 1) % accentNames.length] ?? 'green' })} />
+      </Actions>
+      <Detail>{`${data.streak} day streak, ${data.today} minutes today. Install the MSIX package, then add Focus from the Widgets Board (Win+W).`}</Detail>
+    </Card>
+  )
+}
 
 function SystemTools() {
   const tray = useRef<DesktopTray | undefined>(undefined)

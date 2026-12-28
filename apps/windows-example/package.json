@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p widgets",
     "build": "nitro-ui-windows build",
     "build:release": "nitro-ui-windows build --release",
     "run": "nitro-ui-windows run",
