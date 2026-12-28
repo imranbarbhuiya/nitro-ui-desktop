@@ -15030,25 +15030,56 @@ private:
 
   /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
   void checkOuterPan(const std::string& device, bool mouse, Done next) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
     const std::string before = probeString("nesting.outerPan");
     const std::string name = "nesting: a " + device + " drag sideways inside a vertical scroll view pans the view around it";
     const auto start = pointIn(*nestingLine(), 0.2, 0.5);
     const POINT end{start.x + pixels(120), start.y};
-    const auto then = [this, name, before](Done next) {
+    // The pointer events the outer view's element sees, for the detail of a failure: when, which pointer, and where.
+    auto events = std::make_shared<std::string>();
+    const auto element = nestingOuter()->native().element;
+    const auto tracer = [events](const char* kind) {
+      return winrt::box_value(xaml::Input::PointerEventHandler([events, kind](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
+        const auto point = args.GetCurrentPoint(nullptr);
+        *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(), point.Position().X,
+                          point.Position().Y, args.IsGenerated() ? ", generated" : "");
+      }));
+    };
+    const std::vector<std::pair<xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers{
+        {xaml::UIElement::PointerPressedEvent(), tracer("pressed")},
+        {xaml::UIElement::PointerMovedEvent(), tracer("moved")},
+        {xaml::UIElement::PointerReleasedEvent(), tracer("released")},
+        {xaml::UIElement::PointerCaptureLostEvent(), tracer("captureLost")},
+        {xaml::UIElement::PointerCanceledEvent(), tracer("canceled")}};
+    for (const auto& [event, handler] : handlers) {
+      element.AddHandler(event, handler, true);
+    }
+    const auto finish = [element, handlers, next] {
+      for (const auto& [event, handler] : handlers) {
+        element.RemoveHandler(event, handler);
+      }
+      next();
+    };
+    const auto then = [this, name, before, events](Done next) {
       waitUntil([before] {
         const auto states = appended("nesting.outerPan", before);
         return states.ends_with("ended") || states.ends_with("cancelled") || states.ends_with("failed");
       },
-                [this, next, name, before](bool met) {
+                [this, next, name, before, events](bool met) {
                   const auto states = appended("nesting.outerPan", before);
-                  record(name, met && states.starts_with("began,changed") && states.ends_with("ended"), format("pan states \"%s\"", states.c_str()) + waited(met));
+                  const bool passed = met && states.starts_with("began,changed") && states.ends_with("ended");
+                  std::string sent;
+                  for (const double time : _injection.sent) {
+                    sent += format("%.0f ", time);
+                  }
+                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *events) + waited(met));
                   next();
                 });
     };
     if (mouse) {
-      mouseStep(name, mouseDrag(start, end, 12), next, then);
+      mouseStep(name, mouseDrag(start, end, 12), finish, then);
     } else {
-      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), next, then);
+      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), finish, then);
     }
   }
 
@@ -17656,16 +17687,33 @@ private:
     const auto from = screenPoint(toolbar, window, {static_cast<float>(toolbar.ActualWidth() / 2), static_cast<float>(toolbar.ActualHeight() / 2)});
     RECT start{};
     GetWindowRect(window, &start);
-    sendMouse(slowDrag(from, {from.x + 60, from.y + 40}), [this, window, name, start, done](Injection injection) {
+    // The window follows the pointer until Windows' move loop hears of the release, which a busy machine tells it late:
+    // the button goes up once the loop runs, and the pointer goes back once it ended.
+    const auto moving = [window] {
+      GUITHREADINFO info{sizeof(GUITHREADINFO)};
+      return GetGUIThreadInfo(GetWindowThreadProcessId(window, nullptr), &info) && (info.flags & GUI_INMOVESIZE) != 0;
+    };
+    auto frames = slowDrag(from, {from.x + 60, from.y + 40});
+    const auto released = std::find_if(frames.begin(), frames.end(), [](const MouseFrame& frame) { return frame.buttons == MOUSEEVENTF_LEFTUP; });
+    auto loop = std::make_shared<std::string>("never started");
+    released->until = [moving, loop] {
+      if (moving()) *loop = "never ended";
+      return moving();
+    };
+    frames.back().until = [moving, loop] {
+      if (!moving() && *loop == "never ended") *loop = "ended";
+      return !moving();
+    };
+    sendMouse(std::move(frames), [this, window, name, start, loop, done](Injection injection) {
       if (!injected(name, injection)) return done();
       waitUntilFor(2000, [window, start] {
         RECT now{};
         GetWindowRect(window, &now);
         return now.left - start.left == 60 && now.top - start.top == 40;
-      }, [this, window, name, start, done](bool met) {
+      }, [this, window, name, start, loop, done](bool met) {
         RECT now{};
         GetWindowRect(window, &now);
-        record(name, met, format("moved by %ld, %ld", now.left - start.left, now.top - start.top));
+        record(name, met, format("moved by %ld, %ld; the move loop %s", now.left - start.left, now.top - start.top, loop->c_str()));
         SetWindowPos(window, nullptr, start.left, start.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         done();
       });
