@@ -44,7 +44,7 @@ The menu takes the same [`MenuItem`](menus.md#items) arrays as the menu bar. On 
 
 ## Icons and titles
 
-Pass an icon source in the options or set it later. Windows uses a generic application icon by default. The Windows shell must be running to add an icon.
+Pass an icon source in the options or set it later. Windows uses the [app icon](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#app-icon) by default. The Windows shell must be running to add an icon.
 
 ```ts
 const tray = new DesktopTray({ tooltip: 'Focus timer' })

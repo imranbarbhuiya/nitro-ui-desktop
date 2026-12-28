@@ -39,6 +39,7 @@ struct ViewAttachmentState : std::enable_shared_from_this<ViewAttachmentState> {
   std::optional<Callback<void()>> onDragStart;
 
   void installPointer();
+  void settleHover();
   bool ownsPress(const winrt::Microsoft::UI::Xaml::DependencyObject& source) const;
   void updateCursor(CursorStyle style);
   void updateTooltip();

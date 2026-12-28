@@ -103,6 +103,8 @@ export const windowsConfigSchema = z.strictObject({
     include: z.array(z.string().min(1)).default([]),
     exclude: z.array(z.string().min(1)).default([]),
   }).prefault({}),
+  /** The app's icon relative to the app root: a square .png of at least 256×256, or an .ico. */
+  icon: z.string().min(1).optional(),
   /** Entry file relative to the app root (falls back to app.json `entry`, then `src/index.tsx`). */
   entry: z.string().min(1).optional(),
 })

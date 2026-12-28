@@ -4,7 +4,7 @@
 // each result line; test-server/server.ts serves the endpoints, on loopback only.
 import { Networking, WebSocket } from 'nitro-networking'
 import { probeState } from '../probeState'
-import { BASE, configureTestServer, WS_BASE } from './testServer'
+import { BASE, configureTestServer, RAW_HEADERS_BASE, WS_BASE } from './testServer'
 
 type Check = {
   name: string
@@ -312,6 +312,21 @@ const checks: Check[] = [
       const redirected = await fetchWithin(`${BASE}/redirect/1#part`, 5000)
       const detail = `direct: ${direct.url}; redirected: ${redirected.url} (redirected ${redirected.redirected})`
       if (direct.url !== `${BASE}/get#part` || redirected.url !== `${BASE}/get#part` || !redirected.redirected) throw new Error(detail)
+      return detail
+    },
+  },
+  {
+    name: 'a GET whose reused connection the server just closed is sent again, and a POST is not',
+    run: async () => {
+      const url = `${RAW_HEADERS_BASE}/once`
+      const read = async (path: string, init?: FetchInit) => (await fetchWithin(path, 10000, init)).text()
+      const gets: string[] = []
+      for (let index = 0; index < 4; index++) gets.push(await read(url).catch(messageOf))
+      const before = Number(await read(`${url}/posts`))
+      const post = await rejectionMessage(read(url, { method: 'POST', body: 'x' }))
+      const posts = Number(await read(`${url}/posts`)) - before
+      const detail = `GETs: ${gets.join(', ')}; POST: ${post}, which the server got ${posts} time(s)`
+      if (gets.some((text) => text !== 'ok') || !post.includes('connection was lost') || posts !== 1) throw new Error(detail)
       return detail
     },
   },

@@ -416,7 +416,25 @@ const server = Bun.serve<SocketData>({
 })
 
 // Serves responses whose headers Bun.serve rewrites, such as a 304 that keeps its Content-Length.
+// Windows: /once answers one request on each connection and closes the connection on the next, as a server does whose
+// idle timeout runs out just as a request arrives. /once/posts says how many POSTs it got.
+const answered = new WeakSet<object>()
+let posts = 0
 const rawHeaders = createServer((request, response) => {
+  if (request.url === '/once') {
+    if (request.method === 'POST') posts++
+    if (answered.has(request.socket)) {
+      request.socket.destroy()
+      return
+    }
+    answered.add(request.socket)
+    response.end('ok')
+    return
+  }
+  if (request.url === '/once/posts') {
+    response.end(String(posts))
+    return
+  }
   if (request.url === '/not-modified') {
     response.writeHead(304, { 'Content-Length': '1000000' })
     response.end()

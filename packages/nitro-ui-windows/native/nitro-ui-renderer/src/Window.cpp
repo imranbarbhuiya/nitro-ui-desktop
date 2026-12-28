@@ -68,9 +68,20 @@ std::shared_ptr<NativeWindow> findWindow(HWND hwnd) {
   return nullptr;
 }
 
+/** The parts of the window XAML doesn't theme: the background behind the content and the title bar. */
+void paintTheme(NativeWindow& native, bool dark) {
+  if (!native.transparentBackground) {
+    native.host.Background(toBrush(dark ? static_cast<double>(0x202020ffu) : static_cast<double>(0xf3f3f3ffu)));
+  }
+  BOOL darkTitleBar = dark ? TRUE : FALSE;
+  DwmSetWindowAttribute(native.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+}
+
 void applyTheme(NativeWindow& native) {
   const bool dark = currentThemeOverride.value_or(systemPrefersDark());
   native.host.RequestedTheme(dark ? mux::ElementTheme::Dark : mux::ElementTheme::Light);
+  // A window that opens in the system's theme raises no ActualThemeChanged.
+  paintTheme(native, dark);
 }
 
 bool onUIThread() {
@@ -351,6 +362,18 @@ void HybridWindow::setThemeOverride(std::optional<bool> dark) {
   }
 }
 
+/** Gives the window the executable's icon, which `icon` in windows/config.json sets. WinUI shows a generic one otherwise. */
+static void useAppIcon(HWND hwnd) {
+  const auto load = [hwnd](int width, int height) {
+    const UINT dpi = GetDpiForWindow(hwnd);
+    // Shared: Windows loads each size once and frees it with the process.
+    return LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetricsForDpi(width, dpi), GetSystemMetricsForDpi(height, dpi),
+                      LR_SHARED);
+  };
+  if (const auto titleBar = load(SM_CXSMICON, SM_CYSMICON)) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(titleBar));
+  if (const auto taskbar = load(SM_CXICON, SM_CYICON)) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(taskbar));
+}
+
 HybridWindow::HybridWindow(const std::shared_ptr<HybridViewControllerSpec>& rootViewController) : HybridWindow(nullptr, rootViewController) {}
 
 HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, const std::shared_ptr<HybridViewControllerSpec>& rootViewController)
@@ -374,6 +397,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   _native->window = window;
   _native->host = host;
   _native->hwnd = windowHandle(window);
+  useAppIcon(_native->hwnd);
   // An event can close the window and release its last owner while XAML is still delivering callbacks.
   _native->owner.set(this);
   std::weak_ptr<NativeWindow> weak = _native;
@@ -407,11 +431,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       return;
     }
     const bool dark = native->host.ActualTheme() == mux::ElementTheme::Dark;
-    if (!native->transparentBackground) {
-      native->host.Background(toBrush(dark ? static_cast<double>(0x202020ffu) : static_cast<double>(0xf3f3f3ffu)));
-    }
-    BOOL darkTitleBar = dark ? TRUE : FALSE;
-    DwmSetWindowAttribute(native->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+    paintTheme(*native, dark);
     WinContext::setDark(dark);
   });
   // Key listeners see a key before the focused control does (a tunneling event), and a match takes it. While a text
@@ -480,6 +500,8 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       return;
     }
     native->closed = true;
+    // XAML removes the content before the window goes, which would show an empty black window for a few frames.
+    ShowWindow(native->hwnd, SW_HIDE);
     removeWindow(native);
     // After this handler: the listeners unmount the views of the window XAML is closing. The teardown the host queues
     // below runs after them. They don't keep the window, whose native side goes with it.

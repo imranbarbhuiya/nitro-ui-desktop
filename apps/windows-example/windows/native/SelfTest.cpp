@@ -27,6 +27,7 @@
 #include "SheetHost.hpp"
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
+#include <dwmapi.h>
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopMenu.hpp>
@@ -1634,6 +1635,24 @@ private:
   }
 
   void checkAppearance(Done done) {
+    if (const auto window = AppHost::rootWindow()) {
+      BOOL darkTitleBar = FALSE;
+      const auto read = DwmGetWindowAttribute(window->native().hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+      record("appearance: the title bar opens in the system theme", SUCCEEDED(read) && (darkTitleBar != FALSE) == _darkAtLaunch,
+             format("title bar %s, app %s", darkTitleBar ? "dark" : "light", _darkAtLaunch ? "dark" : "light"));
+      const auto icon = [window](WPARAM kind) { return reinterpret_cast<HICON>(SendMessageW(window->native().hwnd, WM_GETICON, kind, 0)); };
+      ICONINFO info{};
+      BITMAP picture{};
+      const bool found = icon(ICON_SMALL) && icon(ICON_BIG) && GetIconInfo(icon(ICON_BIG), &info);
+      if (found) {
+        GetObjectW(info.hbmColor, sizeof(picture), &picture);
+        DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+      }
+      const int expected = GetSystemMetricsForDpi(SM_CXICON, GetDpiForWindow(window->native().hwnd));
+      record("appearance: the window has the icon from windows/config.json", found && picture.bmWidth == expected,
+             format("%ld px, expected %d", picture.bmWidth, expected));
+    }
     const bool target = !WinContext::isDark();
     const size_t eventsBefore = readJsReport().appearanceEvents.size();
     const std::string expected = target ? "dark" : "light";
@@ -3386,54 +3405,86 @@ private:
                 });
   }
 
-  /**
-   The speed (points per second) a drag along y of `distance` pixels over frames 1..moves (frame 0 the press) had over
-   the 100 ms up to frame `last`, from when the frames went out: what the pan's velocity samples.
-   */
-  static double sentSpeed(const std::vector<double>& sent, LONG distance, int moves, int last) {
-    const auto at = [&](int frame) { return static_cast<double>(std::lround(static_cast<double>(distance) * frame / moves)) / scale(); };
-    int first = last;
-    while (first > 0 && sent[last] - sent[first - 1] <= 100) {
-      --first;
+  /** Where the fingers on a view were in each input frame, by the pointer timestamps the pan's velocity uses. */
+  struct FingerTrace {
+    struct Frame {
+      uint32_t id = 0;
+      double time = 0, y = 0;
+    };
+    std::map<uint32_t, double> fingers;
+    std::vector<Frame> frames;
+    double lifted = 0;
+
+    void moved(uint32_t finger, const winrt::Microsoft::UI::Input::PointerPoint& point) {
+      fingers[finger] = point.Position().Y;
+      double y = 0;
+      for (const auto& [_, position] : fingers) y += position / static_cast<double>(fingers.size());
+      const double time = static_cast<double>(point.Timestamp()) / 1000;
+      if (frames.empty() || frames.back().id != point.FrameId()) frames.push_back({point.FrameId()});
+      frames.back().time = std::max(frames.back().time, time);
+      frames.back().y = y;
     }
-    if (first == last) {
-      first = last - 1;
+
+    /** The speed (points per second) over the 100 ms up to frame `last`, or since the frame before it if that is longer ago. */
+    double speed(size_t last) const {
+      size_t first = last - 1;
+      while (first > 0 && frames[last].time - frames[first - 1].time <= 100) --first;
+      return (frames[last].y - frames[first].y) / ((frames[last].time - frames[first].time) / 1000);
     }
-    return (at(last) - at(first)) / ((sent[last] - sent[first]) / 1000);
-  }
+  };
 
   void checkPanTwoFingers(Done done) {
     // Two fingers on the (moved) puck drag it 60 points down: numberOfTouches is 2, the translation is the centroid's,
     // and the velocity is the fingers' speed (both fingers move in each frame; the pan samples the centroid per frame).
+    // A busy machine can stamp the frames closer together than they were sent, so the speed comes from the timestamps.
+    using winrt::Microsoft::UI::Xaml::UIElement;
     const std::string before = probeString("gestures.pan");
     auto* puck = gesturePuck();
-    constexpr int kMoves = 16;
     const LONG distance = pixels(60);
     const std::string name = "gestures: a two-finger drag pans the puck with numberOfTouches 2, at the fingers' speed";
-    gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*puck, 0.3, 0.5), pointIn(*puck, 0.7, 0.5)}, {0, distance}, 0, kMoves),
-                [this, done] { checkPanTwoFingersRest(done); }, [this, name, before, distance](Done next) {
-                  const auto sent = _injection.sent;
-                  waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, next, name, before, distance, sent](bool met) {
-                    double fastest = 0;
-                    for (int frame = 1; frame <= kMoves && frame < static_cast<int>(sent.size()); ++frame) {
-                      fastest = std::max(fastest, sentSpeed(sent, distance, kMoves, frame));
+    const auto trace = std::make_shared<FingerTrace>();
+    const auto element = puck->native().element;
+    const auto observe = winrt::box_value(winrt::Microsoft::UI::Xaml::Input::PointerEventHandler(
+        [trace](auto&&, const winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs& args) {
+          if (args.IsGenerated()) return;
+          const auto point = args.GetCurrentPoint(nullptr);
+          if (point.IsInContact()) trace->moved(args.Pointer().PointerId(), point);
+          else trace->lifted = static_cast<double>(point.Timestamp()) / 1000;
+        }));
+    const std::array events{UIElement::PointerPressedEvent(), UIElement::PointerMovedEvent(), UIElement::PointerReleasedEvent()};
+    for (const auto& event : events) element.AddHandler(event, observe, true);
+    const auto finish = [this, done, element, events, observe] {
+      for (const auto& event : events) element.RemoveHandler(event, observe);
+      checkPanTwoFingersRest(done);
+    };
+    gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*puck, 0.3, 0.5), pointIn(*puck, 0.7, 0.5)}, {0, distance}, 0, 16),
+                finish, [this, name, before, trace](Done next) {
+                  const double sentFor = _injection.sent.back() - _injection.sent.front();
+                  waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, next, name, before, trace, sentFor](bool met) {
+                    const auto& frames = trace->frames;
+                    if (frames.size() < 3) {
+                      record(name, false, format("%zu input frames reached the puck", frames.size()) + waited(met));
+                      return next();
                     }
-                    const double end = sent.size() > kMoves ? sentSpeed(sent, distance, kMoves, kMoves) : 0;
+                    double fastest = 0;
+                    for (size_t frame = 1; frame < frames.size(); ++frame) fastest = std::max(fastest, trace->speed(frame));
+                    const double end = trace->speed(frames.size() - 1);
                     const double endSpeed = probeNumber("gestures.panEndSpeed");
                     const double topSpeed = probeNumber("gestures.panSpeed");
-                    // Fingers that rest 100 ms or more before lifting end at speed 0 (Gestures.cpp, kRestMicroseconds): a
-                    // slow runner can delay the lift that long. The timestamps the pan sees are not the send times, so
-                    // close to 100 ms either outcome is right.
-                    const double rest = sent.size() > kMoves + 1 ? sent[kMoves + 1] - sent[kMoves] : 0;
-                    const bool keptSpeed = std::abs(endSpeed - end) <= 0.2 * end;
-                    const bool endOk = rest > 110 ? endSpeed == 0 : rest >= 90 ? keptSpeed || endSpeed == 0 : keptSpeed;
+                    // Fingers that rest 100 ms before lifting end at speed 0 (Gestures.cpp, kRestMicroseconds). A slow
+                    // runner can delay the lift that long.
+                    const double rest = trace->lifted - frames.back().time;
+                    const bool endOk = rest > 100 ? endSpeed == 0 : std::abs(endSpeed - end) <= 0.2 * end;
+                    // The timestamps are in the units and at the pace of the injection, give or take a slow runner's jitter.
+                    const double tracedFor = trace->lifted - frames.front().time;
+                    const bool paced = std::abs(tracedFor - sentFor) <= 100 + 0.25 * sentFor;
                     record(name,
                            met && probeNumber("gestures.panTouches") == 2 && closeTo(probeNumber("gestures.panX"), 0) && closeTo(probeNumber("gestures.panY"), 60) &&
-                               endOk && topSpeed <= 1.2 * fastest,
+                               endOk && paced && topSpeed <= 1.2 * fastest,
                            format("states \"%s\", most touches %.0f, translation %.1f, %.1f; speed at the end %.0f pt/s (the fingers' %.0f, lifted %.0f ms "
-                                  "after the last move), top speed %.0f (the fingers' %.0f)",
+                                  "after the last move), top speed %.0f (the fingers' %.0f); %zu frames over %.0f ms, sent over %.0f ms",
                                   appended("gestures.pan", before).c_str(), probeNumber("gestures.panTouches"), probeNumber("gestures.panX"),
-                                  probeNumber("gestures.panY"), endSpeed, end, rest, topSpeed, fastest) +
+                                  probeNumber("gestures.panY"), endSpeed, end, rest, topSpeed, fastest, frames.size(), tracedFor, sentFor) +
                                waited(met));
                     next();
                   });
@@ -17908,7 +17959,15 @@ private:
         const auto drag = probeString("desktopInteraction.drag");
         const auto text = probeString("desktopInteraction.dropped");
         record(name, finished && drag == "start+-copy" && text == "payload", drag + " text=" + text + waited(finished));
-        next();
+        const auto left = [] {
+          const auto hover = probeString("desktopInteraction.hover");
+          return hover.starts_with("+") && hover.ends_with("-");
+        };
+        waitUntil(left, [this, next](bool ended) {
+          record("desktop interaction: a drag that ends outside its view ends the view's hover", ended,
+                 probeString("desktopInteraction.hover") + probeString("desktopInteraction.hoverPoints") + waited(ended));
+          next();
+        });
       });
     }, child);
   }

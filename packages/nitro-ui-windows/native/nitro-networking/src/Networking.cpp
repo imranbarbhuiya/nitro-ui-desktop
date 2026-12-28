@@ -22,6 +22,8 @@ namespace detail {
   constexpr size_t kStreamBufferLimit = 1024 * 1024;
   constexpr size_t kReadSize = 64 * 1024;
   constexpr int kMaxRedirects = 20;
+  /** Several open connections can have been closed at once, so each resend may meet another. */
+  constexpr int kMaxResends = 5;
   /** URLSession's default `timeoutIntervalForRequest`: connecting, sending, and each wait for data. */
   constexpr int kTimeoutMilliseconds = 60'000;
   /** The largest body kept whole (a response read as a whole, a FormData file): upstream's Android limit (ResponseBytes.kt). */
@@ -64,6 +66,16 @@ namespace detail {
       return next;
     }
   };
+
+  /** Whether sending a request twice does no more than sending it once (RFC 9110, 9.2.1). */
+  bool isSafe(RequestMethod method) {
+    return method == RequestMethod::GET || method == RequestMethod::HEAD || method == RequestMethod::OPTIONS;
+  }
+
+  /** WinHTTP says when a request opens a connection, and nothing when it uses one kept open from an earlier request. */
+  void CALLBACK noteConnecting(HINTERNET, DWORD_PTR connecting, DWORD, void*, DWORD) {
+    *reinterpret_cast<std::atomic<bool>*>(connecting) = true;
+  }
 
   const wchar_t* methodName(RequestMethod method) {
     switch (method) {
@@ -363,6 +375,8 @@ namespace detail {
   private:
     enum class Mode { None, Bulk, Stream };
 
+    /** Whether the current request opened a connection (noteConnecting). Outlives the request's handle. */
+    std::atomic<bool> _connecting = false;
     AbortableHandle _request;
     HINTERNET _connect = nullptr;
     std::atomic<bool> _headSettled{false};
@@ -445,6 +459,7 @@ namespace detail {
     /** Sends `request` to `target`, following redirects, until a final response head; the body is then ready to read. */
     std::optional<Failure> exchange(std::string target, RequestData request, Head& into) {
       int redirects = 0;
+      int resends = 0;
       bool crossedOrigin = false;
       for (;;) {
         const std::wstring wideUrl = widen(target);
@@ -471,11 +486,17 @@ namespace detail {
         const bool sent = _request.run([&](HINTERNET handle) {
           return WinHttpSendRequest(handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0, const_cast<uint8_t*>(body), size, size, 0);
         });
-        if (!sent) {
-          return Failure{GetLastError(), {}};
-        }
-        if (!_request.run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); })) {
-          return Failure{GetLastError(), {}};
+        if (!sent || !_request.run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); })) {
+          const DWORD error = GetLastError();
+          // The server can close an open connection just as a request is sent on it, which says nothing about the server:
+          // browsers and URLSession send it again. WinHTTP reports a reset as a connection error, and an orderly close
+          // with no answer as an invalid response.
+          const bool closed = !_connecting && (error == ERROR_WINHTTP_CONNECTION_ERROR || error == ERROR_WINHTTP_INVALID_SERVER_RESPONSE);
+          if (closed && resends < kMaxResends && isSafe(request.method)) {
+            ++resends;
+            continue;
+          }
+          return Failure{closed ? ERROR_WINHTTP_CONNECTION_ERROR : error, {}};
         }
         HINTERNET handle = _request.get();
         if (handle == nullptr) {
@@ -535,6 +556,12 @@ namespace detail {
       }
       DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
       if (!WinHttpSetOption(handle, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never))) {
+        return Failure{GetLastError(), {}};
+      }
+      _connecting = false;
+      auto connecting = reinterpret_cast<DWORD_PTR>(&_connecting);
+      if (!WinHttpSetOption(handle, WINHTTP_OPTION_CONTEXT_VALUE, &connecting, sizeof(connecting)) ||
+          WinHttpSetStatusCallback(handle, noteConnecting, WINHTTP_CALLBACK_FLAG_CONNECT_TO_SERVER, 0) == WINHTTP_INVALID_STATUS_CALLBACK) {
         return Failure{GetLastError(), {}};
       }
       if (!WinHttpSetTimeouts(handle, 0, kTimeoutMilliseconds, kTimeoutMilliseconds, kTimeoutMilliseconds)) {
