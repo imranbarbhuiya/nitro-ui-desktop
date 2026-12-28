@@ -203,6 +203,11 @@ describe('generated sources', () => {
     expect(resourceScript({ executableName: 'My App', displayName: 'My "Ünïcode" App', version: '1.2.3.4' })).toMatchSnapshot()
   })
 
+  test('puts the app icon first and names its contents, so a new picture rebuilds it', () => {
+    const script = resourceScript({ executableName: 'App', displayName: 'App', version: '1.0.0.0', icon: { path: 'C:\\app\\app.ico', hash: 'abc123' } })
+    expect(script).toContain('// abc123\n1 ICON "C:\\\\app\\\\app.ico"\n')
+  })
+
   test('quote resource strings', () => {
     expect(rcString('C:\\a "b"')).toBe('"C:\\\\a ""b"""')
   })

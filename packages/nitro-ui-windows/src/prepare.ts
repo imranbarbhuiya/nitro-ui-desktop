@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
@@ -6,6 +7,7 @@ import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
 import { hostArch, manifestArch, stageSuffix, type WindowsArch } from './arch'
+import { readAppIcon } from './appIcon'
 import { comClassId } from './comClassId'
 import { appManifestFileName, cmakeLists, modulesSource, resourceScript, toolchainFile, toolchainFileName } from './cmake'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
@@ -297,9 +299,17 @@ export async function prepareWindows(
   // One per architecture, as the executable's manifest names its architecture.
   await writeChanged(join(generated, appManifestFileName('x64')), manifestForArch(manifest, 'x64'))
   await writeChanged(join(generated, appManifestFileName('arm64')), manifestForArch(manifest, 'arm64'))
+  const icon = config.icon === undefined ? undefined : await readAppIcon(root, config.icon)
+  const iconPath = join(generated, 'app.ico')
+  if (icon !== undefined) await writeFile(iconPath, icon.ico)
   await writeChanged(
     join(generated, 'app.rc'),
-    resourceScript({ executableName: config.name, displayName: config.displayName, version: config.version }),
+    resourceScript({
+      executableName: config.name,
+      displayName: config.displayName,
+      version: config.version,
+      icon: icon && { path: iconPath, hash: createHash('sha256').update(icon.ico).digest('hex') },
+    }),
   )
   const coreVersion = resolved.get('nitro-ui-core')?.version ?? '0.0.0'
   await writeChanged(join(stageRoot, 'CMakeLists.txt'), cmakeLists({ executableName: config.name, coreVersion: coreVersion, modules: cmakeModules }))
@@ -308,6 +318,7 @@ export async function prepareWindows(
     'cppwinrt',
     'NitroWindowsModules.cpp',
     'app.rc',
+    ...(icon === undefined ? [] : ['app.ico']),
     appManifestFileName('x64'),
     appManifestFileName('arm64'),
   ])

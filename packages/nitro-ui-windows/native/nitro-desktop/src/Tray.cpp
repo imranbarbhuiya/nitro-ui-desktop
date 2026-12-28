@@ -228,6 +228,11 @@ void registerReceiver() {
   });
 }
 
+Icon defaultIcon() {
+  const auto app = LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+  return ownIcon(app ? static_cast<HICON>(app) : CopyIcon(LoadIcon(nullptr, IDI_APPLICATION)));
+}
+
 } // namespace
 
 HybridDesktopTray::HybridDesktopTray(const TrayOptions& options) {
@@ -237,7 +242,7 @@ HybridDesktopTray::HybridDesktopTray(const TrayOptions& options) {
   auto state = std::make_shared<DesktopTrayState>();
   auto& data = state->data;
   if (options.tooltip) copyTooltip(data, *options.tooltip);
-  state->icon = fromFile ? fileIcon(*options.iconPath) : ownIcon(CopyIcon(LoadIcon(nullptr, IDI_APPLICATION)));
+  state->icon = fromFile ? fileIcon(*options.iconPath) : defaultIcon();
   registerReceiver();
   // A message-only HWND would miss TaskbarCreated broadcasts when Explorer restarts.
   data.cbSize = sizeof(data);

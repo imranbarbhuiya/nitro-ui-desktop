@@ -362,6 +362,18 @@ void HybridWindow::setThemeOverride(std::optional<bool> dark) {
   }
 }
 
+/** Gives the window the executable's icon, which `icon` in windows/config.json sets. WinUI shows a generic one otherwise. */
+static void useAppIcon(HWND hwnd) {
+  const auto load = [hwnd](int width, int height) {
+    const UINT dpi = GetDpiForWindow(hwnd);
+    // Shared: Windows loads each size once and frees it with the process.
+    return LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetricsForDpi(width, dpi), GetSystemMetricsForDpi(height, dpi),
+                      LR_SHARED);
+  };
+  if (const auto titleBar = load(SM_CXSMICON, SM_CYSMICON)) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(titleBar));
+  if (const auto taskbar = load(SM_CXICON, SM_CYICON)) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(taskbar));
+}
+
 HybridWindow::HybridWindow(const std::shared_ptr<HybridViewControllerSpec>& rootViewController) : HybridWindow(nullptr, rootViewController) {}
 
 HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, const std::shared_ptr<HybridViewControllerSpec>& rootViewController)
@@ -385,6 +397,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   _native->window = window;
   _native->host = host;
   _native->hwnd = windowHandle(window);
+  useAppIcon(_native->hwnd);
   // An event can close the window and release its last owner while XAML is still delivering callbacks.
   _native->owner.set(this);
   std::weak_ptr<NativeWindow> weak = _native;

@@ -1,12 +1,12 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, win32 } from 'node:path'
-import { deflateSync } from 'node:zlib'
 import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
+import { readAppIcon } from './appIcon'
 import { comClassId } from './comClassId'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
@@ -14,6 +14,7 @@ import { devEnvironmentCachePath, STAGE_DIRECTORY } from './prepare'
 import { importedNames, inspectSigner, removeLeftoverImports, signCommand, takeCertPassword, withSigner, type Signer, type Signing } from './signing'
 import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
+import { encodePng } from './png'
 import { developerEnvironment, installedWindowsSdks, vsCppComponentName, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
 import { WIDGET_PREVIEW_ARGUMENT, WIDGET_PROVIDER_ARGUMENT, widgetBundleName } from './widgets'
@@ -346,57 +347,21 @@ ${packageExtensions}
 `
 }
 
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-  let c = n
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-  return c >>> 0
-})
-
-function crc32(data: Uint8Array): number {
-  let c = 0xffffffff
-  for (const byte of data) c = (CRC_TABLE[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8)
-  return (c ^ 0xffffffff) >>> 0
-}
-
-function pngChunk(type: string, data: Uint8Array): Buffer {
-  const header = Buffer.alloc(8)
-  header.writeUInt32BE(data.length, 0)
-  header.write(type, 4, 'ascii')
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([header.subarray(4), data])), 0)
-  return Buffer.concat([header, data, crc])
-}
-
 /** A square placeholder logo: a rounded tile in `rgb` on a transparent background, as a PNG. */
 export function placeholderLogo(size: number, rgb: readonly [number, number, number] = [0x4f, 0x46, 0xe5]): Buffer {
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(size, 0)
-  ihdr.writeUInt32BE(size, 4)
-  ihdr[8] = 8 // bit depth
-  ihdr[9] = 6 // RGBA
   const radius = size * 0.2
   const inset = size * 0.08
-  const rows = Buffer.alloc(size * (size * 4 + 1))
+  const data = new Uint8Array(size * size * 4)
   for (let y = 0; y < size; y++) {
-    const row = y * (size * 4 + 1)
     for (let x = 0; x < size; x++) {
       // Distance outside the rounded rectangle, for a one-pixel antialiased edge.
       const dx = Math.max(inset + radius - (x + 0.5), x + 0.5 - (size - inset - radius), 0)
       const dy = Math.max(inset + radius - (y + 0.5), y + 0.5 - (size - inset - radius), 0)
       const alpha = Math.min(Math.max(radius - Math.hypot(dx, dy) + 0.5, 0), 1)
-      const offset = row + 1 + x * 4
-      rows[offset] = rgb[0]
-      rows[offset + 1] = rgb[1]
-      rows[offset + 2] = rgb[2]
-      rows[offset + 3] = Math.round(alpha * 255)
+      data.set([...rgb, Math.round(alpha * 255)], (y * size + x) * 4)
     }
   }
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', deflateSync(rows)),
-    pngChunk('IEND', new Uint8Array()),
-  ])
+  return encodePng({ width: size, height: size, data: data })
 }
 
 /** `<Name>-<version>-<x64|arm64>`: the folder, zip and MSIX base name under `windows/dist/`. */
@@ -818,10 +783,11 @@ async function packageLocked(options: PackageOptions, password: string | undefin
     const assets = join(layout, 'Assets')
     await mkdir(assets, { recursive: true })
     const custom = join(root, 'windows', 'Assets')
+    const icon = config.icon === undefined ? undefined : await readAppIcon(root, config.icon)
     for (const [file, size] of [[MSIX_LOGOS.store, 50], [MSIX_LOGOS.square44, 44], [MSIX_LOGOS.square150, 150]] as const) {
       const override = join(custom, file)
       if (await fileExists(override)) await cp(override, join(assets, file))
-      else await writeFile(join(assets, file), placeholderLogo(size))
+      else await writeFile(join(assets, file), icon?.logo?.(size) ?? placeholderLogo(size))
     }
     const pictured = await drawWidgetPictures({ executable: executable, assets: assets, arch: arch, widgets: widgets })
     await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({
