@@ -1945,10 +1945,15 @@
 	#real-panel figcaption .btn {
 		justify-content: center;
 	}
-	.real-tabs {
+	.real-nav {
 		/* Above the panel, which shares its cell. */
 		z-index: 1;
 		grid-area: 1 / 1;
+		display: grid;
+		gap: 16px;
+		align-content: start;
+	}
+	.real-tabs {
 		display: flex;
 		flex-direction: column;
 		gap: 5px;

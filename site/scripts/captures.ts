@@ -4,6 +4,9 @@
  * its own (2x) size, the screens also at half that for 1x displays, and `manifest.json` lists them with the release,
  * macOS version and date they were captured on. The app decides what there is to capture; this fails when a capture
  * has no light or dark half, or when a control guide has no capture.
+ *
+ * `bun scripts/captures.ts <dir> --windows` does the same for screens captured on Windows, in
+ * `src/assets/captures/windows/`. Those are 1x and have no controls.
  */
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +17,10 @@ import { image } from 'takumi-js/helpers';
 import { guidesPackage } from '../src/lib/guides.ts';
 import { repoRoot } from '../vite/remark-guides.ts';
 
-const outputDir = path.join(import.meta.dirname, '../src/assets/captures');
+const args = process.argv.slice(2);
+const windows = args.includes('--windows');
+const outputDir = path.join(import.meta.dirname, '../src/assets/captures', windows ? 'windows' : '');
+const versionedPackage = windows ? 'packages/nitro-ui-windows' : guidesPackage;
 const webpQuality = 82;
 type Appearance = 'dark' | 'light';
 type Kind = 'control' | 'screen';
@@ -22,19 +28,21 @@ type Kind = 'control' | 'screen';
 interface Entry {
 	light: string;
 	dark: string;
-	/** The pixel size of the 2x file. */
+	/** The pixel size of the file, which is 2x on macOS. */
 	width: number;
 	height: number;
 }
 
-/** What the app wrote next to the PNGs: the macOS version and the date of the run. */
+/** What the capture run wrote next to the PNGs: the system's version and the date of the run. */
 interface CaptureInfo {
-	macOS: string;
+	macOS?: string;
+	/** Like `Windows 11 25H2`. */
+	windows?: string;
 	capturedAt: string;
 }
 
-const [rawDir] = process.argv.slice(2);
-if (!rawDir) throw new Error('Usage: bun scripts/captures.ts <raw-capture-dir>');
+const rawDir = args.find((arg) => !arg.startsWith('--')) ?? '';
+if (!rawDir) throw new Error('Usage: bun scripts/captures.ts <raw-capture-dir> [--windows]');
 
 /** A PNG's width and height, which its IHDR chunk stores as big-endian integers at bytes 16 and 20. */
 function pngSize(png: Uint8Array, file: string) {
@@ -48,7 +56,7 @@ async function webp(png: Uint8Array, width: number, height: number) {
 }
 
 const info = JSON.parse(await readFile(path.join(rawDir, 'capture-info.json'), 'utf8')) as CaptureInfo;
-const { version } = JSON.parse(await readFile(path.join(repoRoot, guidesPackage, 'package.json'), 'utf8')) as {
+const { version } = JSON.parse(await readFile(path.join(repoRoot, versionedPackage, 'package.json'), 'utf8')) as {
 	version: string;
 };
 
@@ -62,9 +70,15 @@ for (const file of (await readdir(rawDir)).toSorted((a, b) => a.localeCompare(b)
 	captures.set(`${kind}-${name}`, capture);
 }
 
-const controlGuides = (await readdir(path.join(repoRoot, guidesPackage, 'docs/controls')))
-	.filter((file) => file.endsWith('.md') && file !== 'index.md')
-	.map((file) => file.slice(0, -'.md'.length));
+if (!(windows ? info.windows : info.macOS)) {
+	throw new Error(`${rawDir} was not captured on ${windows ? 'Windows' : 'macOS'}`);
+}
+
+const controlGuides = windows
+	? []
+	: (await readdir(path.join(repoRoot, guidesPackage, 'docs/controls')))
+			.filter((file) => file.endsWith('.md') && file !== 'index.md')
+			.map((file) => file.slice(0, -'.md'.length));
 const missing = controlGuides.filter((slug) => !captures.has(`control-${slug}`));
 if (missing.length > 0) throw new Error(`No capture in ${rawDir} for the controls: ${missing.join(', ')}`);
 
@@ -72,20 +86,20 @@ await mkdir(outputDir, { recursive: true });
 const written = new Map<string, number>();
 const manifest = {
 	version,
-	macOS: info.macOS,
+	...(windows ? { windows: info.windows } : { macOS: info.macOS }),
 	capturedAt: info.capturedAt,
 	screens: {} as Record<string, Entry>,
 	controls: {} as Record<string, Entry>,
 };
 
-/** Writes one capture's WebP files and returns the pixel size of its 2x file. */
+/** Writes one capture's WebP files and returns the pixel size of the PNG. */
 async function convert(kind: Kind, name: string, appearance: Appearance, file: string | undefined) {
 	if (!file) throw new Error(`${kind}-${name} has no ${appearance} capture in ${rawDir}`);
 	const png = await readFile(path.join(rawDir, file));
 	const size = pngSize(png, file);
 	const base = `${kind}-${name}-${appearance}`;
 	const variants = [{ fileName: `${base}.webp`, ...size }];
-	if (kind === 'screen') {
+	if (kind === 'screen' && !windows) {
 		variants.push({
 			fileName: `${base}@1x.webp`,
 			width: Math.round(size.width / 2),

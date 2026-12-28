@@ -39,6 +39,7 @@
         "nitro-ui-navigation": "0.8.0",
         "nitro-ui-renderer": "0.8.0",
         "nitro-ui-runtime": "0.8.0",
+        "nitro-ui-windows": "workspace:*",
         "react": "19.3.0",
       },
       "devDependencies": {

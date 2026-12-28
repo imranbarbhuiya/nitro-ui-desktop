@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react'
-import { Button } from 'nitro-ui-desktop'
 import {
   Text,
   TextInput,
@@ -8,6 +7,7 @@ import {
   type TextInputRef,
 } from 'nitro-ui-renderer'
 import { Card, MetricTile, SectionHeading } from '../components/DemoPrimitives'
+import { Button } from '../controls'
 import type { DemoTheme } from '../theme'
 
 export function InputScreen({ theme }: { theme: DemoTheme }) {

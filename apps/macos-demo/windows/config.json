@@ -1,0 +1,12 @@
+{
+  "name": "NitroUIDesktopLab",
+  "displayName": "NitroUI Desktop Lab",
+  "appId": "dev.parbez.nitrodesktoplab",
+  "publisher": "CN=NitroUI Desktop Lab",
+  "version": "0.1.0.0",
+  "minimumWindows": "10.0.19041.0",
+  "windowsAppSdk": {
+    "version": "2.7.2"
+  },
+  "entry": "src/index.tsx"
+}

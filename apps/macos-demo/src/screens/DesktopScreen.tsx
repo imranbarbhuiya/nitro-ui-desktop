@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Button,
   createDesktopWindow,
   DesktopApp,
   DesktopDialog,
   DesktopMenu,
   DesktopTray,
-  PopUpButton,
-  Switch,
+  isMacOS,
   useDesktopInteraction,
   type DesktopInteractionOptions,
   type DesktopWindow,
-  type SelectOption,
 } from 'nitro-ui-desktop'
 import { ScrollView, ScrollViewContent, Text, View, type ViewRef } from 'nitro-ui-renderer'
 import { Card, SectionHeading } from '../components/DemoPrimitives'
+import { Button, PopUpButton, Switch, type SelectOption } from '../controls'
+import { glassScreenTitle } from './LiquidGlassScreen'
 import type { DemoTheme } from '../theme'
+
+/** What each system calls the same thing. */
+const names = isMacOS()
+  ? { tray: 'Status Item', badge: 'Dock Badge', fileManager: 'Finder', messageBox: 'Alert Sheet', messageBoxKind: 'a sheet' }
+  : { tray: 'Tray Icon', badge: 'Taskbar Badge', fileManager: 'File Explorer', messageBox: 'Message Box', messageBoxKind: 'a message box' }
 
 const badgeOptions: SelectOption[] = [
   { id: 'none', label: 'No Badge' },
@@ -82,9 +86,9 @@ export function DesktopScreen({
   const [menuLog, setMenuLog] = useState('View menu shortcuts active in the menu bar.')
   const [contextLog, setContextLog] = useState('Right-click here to open a native menu.')
   const [badgeId, setBadgeId] = useState('none')
-  const [dialogLog, setDialogLog] = useState('Choose a sheet or panel to open.')
+  const [dialogLog, setDialogLog] = useState('Choose a dialog to open.')
   const [dragHover, setDragHover] = useState(false)
-  const [droppedLog, setDroppedLog] = useState('Drop any file or text snippet from Finder here.')
+  const [droppedLog, setDroppedLog] = useState(`Drop any file or text snippet from ${names.fileManager} here.`)
 
   useEffect(() => {
     return () => {
@@ -159,16 +163,16 @@ export function DesktopScreen({
         return
       }
       const tray = new DesktopTray({
-        title: 'Lab',
-        symbolName: 'sparkles',
-        tooltip: 'Desktop Lab Status Item',
+        // A title and an SF Symbol are macOS-only: Windows shows its default icon with the tooltip.
+        ...(isMacOS() ? { title: 'Lab', symbolName: 'sparkles' } : {}),
+        tooltip: `Desktop Lab ${names.tray}`,
       })
       tray.setMenu([
         {
-          id: 'tray-home',
-          label: 'Overview',
+          id: 'tray-glass',
+          label: glassScreenTitle,
           onClick: () => {
-            onSelectScreen('home')
+            onSelectScreen('glass')
           },
         },
         {
@@ -181,7 +185,7 @@ export function DesktopScreen({
         { id: 'tray-sep', type: 'separator' },
         {
           id: 'tray-remove',
-          label: 'Remove Status Item',
+          label: `Remove ${names.tray}`,
           onClick: () => {
             tray.remove()
             trayRef.current = null
@@ -222,10 +226,10 @@ export function DesktopScreen({
           { id: 'ctx-sep', type: 'separator' },
           {
             id: 'ctx-badge',
-            label: 'Set Dock Badge to "3"',
+            label: `Set ${names.badge} to "3"`,
             onClick: () => {
               updateBadge('3')
-              setContextLog('Selected: Set Dock Badge to "3"')
+              setContextLog(`Selected: Set ${names.badge} to "3"`)
             },
           },
         ],
@@ -253,7 +257,8 @@ export function DesktopScreen({
 
   const dropInteraction = useMemo<DesktopInteractionOptions>(
     () => ({
-      cursor: 'copy',
+      // The copy cursor is macOS-only. Windows shows its own while a file is over the zone.
+      cursor: isMacOS() ? 'copy' : undefined,
       tooltip: 'Drop files or text snippets here',
       acceptsDrop: true,
       onDragHoverChange: (over: boolean) => {
@@ -283,7 +288,7 @@ export function DesktopScreen({
       <ScrollViewContent layout={{ padding: 22, gap: 14 }}>
         <SectionHeading
           title="Desktop Integration"
-          subtitle="Multiple windows, menus, status bar item, drag and drop, dialogs, and Dock badge."
+          subtitle={`Multiple windows, menus, ${names.tray.toLowerCase()}, drag and drop, dialogs, and ${names.badge.replace(/B/, 'b')}.`}
           theme={theme}
         />
 
@@ -309,7 +314,7 @@ export function DesktopScreen({
 
           <Card theme={theme} flex={1} gap={10}>
             <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
-              Menu Bar & Status Item
+              {`Menu Bar & ${names.tray}`}
             </Text>
             <Text fontSize={12} color={theme.textSecondary}>
               {menuLog}
@@ -323,7 +328,7 @@ export function DesktopScreen({
                   }}
                 />
                 <Text fontSize={12} color={theme.textPrimary}>
-                  {trayActive ? 'Status Item Active' : 'Show Status Item'}
+                  {trayActive ? `${names.tray} Active` : `Show ${names.tray}`}
                 </Text>
               </View>
               <Button
@@ -409,7 +414,7 @@ export function DesktopScreen({
                     allowsMultipleSelection: true,
                   }).then((result) => {
                     if (result.canceled) {
-                      setDialogLog('Open panel canceled.')
+                      setDialogLog('Open dialog canceled.')
                     } else {
                       setDialogLog(`Selected: ${result.paths.join(', ')}`)
                     }
@@ -424,7 +429,7 @@ export function DesktopScreen({
                     defaultFileName: 'notes.txt',
                   }).then((result) => {
                     if (result.canceled) {
-                      setDialogLog('Save panel canceled.')
+                      setDialogLog('Save dialog canceled.')
                     } else {
                       setDialogLog(`Save target: ${result.path ?? ''}`)
                     }
@@ -432,11 +437,11 @@ export function DesktopScreen({
                 }}
               />
               <Button
-                title="Alert Sheet"
+                title={names.messageBox}
                 onPress={() => {
                   void DesktopDialog.showMessageBox({
                     title: 'Desktop Lab',
-                    message: 'Native alert dialog presented as a sheet.',
+                    message: `Native dialog presented as ${names.messageBoxKind}.`,
                     style: 'info',
                     buttons: ['OK', 'Cancel'],
                   }).then((result) => {
@@ -449,7 +454,7 @@ export function DesktopScreen({
 
           <Card theme={theme} flex={1} gap={10}>
             <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
-              Dock Badge
+              {names.badge}
             </Text>
             <Text fontSize={12} color={theme.textSecondary}>
               {badgeId === 'none' ? 'Current badge: None' : `Current badge: "${badgeId}"`}

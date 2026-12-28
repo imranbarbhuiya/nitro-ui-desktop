@@ -1,0 +1,32 @@
+{
+	"version": "0.0.14",
+	"windows": "Windows 11 26H2",
+	"capturedAt": "2026-12-28",
+	"screens": {
+		"composer": {
+			"light": "screen-composer-light.webp",
+			"dark": "screen-composer-dark.webp",
+			"width": 1200,
+			"height": 800
+		},
+		"desktop": {
+			"light": "screen-desktop-light.webp",
+			"dark": "screen-desktop-dark.webp",
+			"width": 1200,
+			"height": 800
+		},
+		"inbox": {
+			"light": "screen-inbox-light.webp",
+			"dark": "screen-inbox-dark.webp",
+			"width": 1200,
+			"height": 800
+		},
+		"liquid-glass": {
+			"light": "screen-liquid-glass-light.webp",
+			"dark": "screen-liquid-glass-dark.webp",
+			"width": 1200,
+			"height": 800
+		}
+	},
+	"controls": {}
+}
