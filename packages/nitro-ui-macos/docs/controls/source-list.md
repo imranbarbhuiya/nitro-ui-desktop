@@ -1,8 +1,8 @@
 # SourceList
 
-A native sidebar list (`NSOutlineView` with the source list style) with sections, SF Symbol icons, badges, nested items, drag to reorder, and context menus.
+A native sidebar list (`NSOutlineView` on macOS, `ListView` on Windows) with sections, icons, badges, nested items, drag to reorder, and context menus.
 
-Use it for the sidebar of a window, like the ones in Mail, Notes, and Finder. On macOS it pairs with a split view, such as the one `createSplitNavigator` in `nitro-ui-navigation` creates. On iOS and Android, show the same destinations in a tab bar or a list.
+Use it for the sidebar of a window, like the ones in Mail, Notes, and Finder. It pairs with a split view, such as the one `createSplitNavigator` in `nitro-ui-navigation` creates. On iOS and Android, show the same destinations in a tab bar or a list.
 
 ## Example
 
@@ -129,6 +129,12 @@ function moveItem(items: SourceListItem[], event: SourceListReorderEvent): Sourc
 
 Sections don't show the menu.
 
+## On Windows
+
+- Left and Right close and open a row with children, and move between it and its rows.
+- With `reorderable`, Alt+Shift+Up and Alt+Shift+Down move the row that has focus among its siblings. `onReorder` reports it like a drag.
+- Shift+F10 and the menu key open the context menu of the row that has focus.
+
 ## Props
 
 ```ts
@@ -161,7 +167,7 @@ interface SourceListProps extends Omit<SharedViewProps, 'children'> {
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tintColor` | `ColorValue` | System accent | Icon color. |
 | `tooltip` | `string` | None | Tooltip for the whole list. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onSelect` | `(id: string) => void` | None | Called with the proposed selection. |
 | `onToggleExpand` | `(id: string, expanded: boolean) => void` | None | Called when a row is expanded or collapsed. |
 | `onReorder` | `(event: SourceListReorderEvent) => void` | None | Called when a row is dropped in a new place. |

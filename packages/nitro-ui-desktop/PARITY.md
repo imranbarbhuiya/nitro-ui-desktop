@@ -118,22 +118,25 @@ Windows uses a hand for `'grab'` and a four-way arrow for `'grabbing'`. Setting 
 
 ## Native controls
 
-These AppKit controls are separate from the Windows desktop API work. Their component names omit `NativeDesktop`, except for `NativeDesktopToolbar`, exported as `WindowToolbar`. The glass button variant falls back to a push button before macOS 26. `ColorWell.supportsAlpha` takes effect on macOS 14 and later.
+AppKit controls on macOS and WinUI 3 controls on Windows. Their component names omit `NativeDesktop`, except for `NativeDesktopToolbar`, exported as `WindowToolbar`. The glass button variant falls back to a push button before macOS 26 and on Windows. The [guides](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/controls/index.md#on-windows) describe what looks or works differently on Windows. `ColorWell.supportsAlpha` takes effect on macOS 14 and later. On Windows, `Switch` has the same size for every `controlSize`.
 
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopButton` | `constructor`, `title`, `symbolName`, `variant`, `role`, `pressed`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnPress()`, `setOnPressedChange()` | works | stub |
-| `NativeDesktopCheckbox` | `constructor`, `label`, `checked`, `mixed`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnChange()` | works | stub |
-| `NativeDesktopColorWell` | `constructor`, `color`, `supportsAlpha`, `wellStyle`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnColorChange()` | works | stub |
-| `NativeDesktopComboBox` | `constructor`, `items`, `value`, `placeholder`, `completes`, `editable`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()`, `setOnSubmit()` | works | stub |
-| `NativeDesktopDatePicker` | `constructor`, `timestampMs`, `minTimestampMs`, `maxTimestampMs`, `mode`, `pickerStyle`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | stub |
-| `NativeDesktopPopUpButton` | `constructor`, `options`, `selectedId`, `placeholder`, `pullsDown`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()` | works | stub |
-| `NativeDesktopProgressIndicator` | `constructor`, `variant`, `indeterminate`, `value`, `min`, `max`, `controlSize`, `tooltip`, `accessibilityLabel` | works | stub |
-| `NativeDesktopRadioGroup` | `constructor`, `options`, `selectedId`, `orientation`, `spacing`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()` | works | stub |
-| `NativeDesktopSearchField` | `constructor`, `value`, `placeholder`, `sendsWholeSearchString`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()`, `setOnSubmit()`, `setOnCancel()`, `focus()` | works | stub |
-| `NativeDesktopSegmentedControl` | `constructor`, `segments`, `selectedIndex`, `selectedIndices`, `trackingMode`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()`, `setOnSelectedIndicesChange()` | works | stub |
-| `NativeDesktopSlider` | `constructor`, `value`, `min`, `max`, `tickMarks`, `allowsTickMarkValuesOnly`, `continuous`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | stub |
-| `NativeDesktopSourceList` | `constructor`, `items`, `selectedId`, `expandedIds`, `reorderable`, `contextMenuItems`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()`, `setOnToggleExpand()`, `setOnReorder()`, `setOnContextMenuAction()` | works | stub |
-| `NativeDesktopStepper` | `constructor`, `value`, `min`, `max`, `step`, `wraps`, `autorepeat`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | stub |
-| `NativeDesktopSwitch` | `constructor`, `value`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | stub |
-| `NativeDesktopToolbar` | `constructor`, `title`, `subtitle`, `toolbarStyle`, `displayMode`, `showsBaselineSeparator`, `items`, `setOnItemPress()`, `setOnSegmentSelect()`, `setOnSearchChange()`, `setOnSearchSubmit()`, `setOnMenuSelect()`, `setOnSidebarToggle()` | works | stub |
+| `NativeDesktopButton` | `constructor`, `title`, `symbolName`, `variant`, `role`, `pressed`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnPress()`, `setOnPressedChange()` | works | works |
+| `NativeDesktopCheckbox` | `constructor`, `label`, `checked`, `mixed`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnChange()` | works | works |
+| `NativeDesktopColorWell` | `constructor`, `color`, `supportsAlpha`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnColorChange()` | works | works |
+| `NativeDesktopColorWell` | `wellStyle` | works | Windows equivalent |
+| `NativeDesktopComboBox` | `constructor`, `items`, `value`, `placeholder`, `completes`, `editable`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()`, `setOnSubmit()` | works | works |
+| `NativeDesktopDatePicker` | `constructor`, `timestampMs`, `minTimestampMs`, `maxTimestampMs`, `mode`, `pickerStyle`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | works |
+| `NativeDesktopPopUpButton` | `constructor`, `options`, `selectedId`, `placeholder`, `pullsDown`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()` | works | works |
+| `NativeDesktopProgressIndicator` | `constructor`, `variant`, `indeterminate`, `value`, `min`, `max`, `controlSize`, `tooltip`, `accessibilityLabel` | works | works |
+| `NativeDesktopRadioGroup` | `constructor`, `options`, `selectedId`, `orientation`, `spacing`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()` | works | works |
+| `NativeDesktopSearchField` | `constructor`, `value`, `placeholder`, `sendsWholeSearchString`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()`, `setOnSubmit()`, `setOnCancel()`, `focus()` | works | works |
+| `NativeDesktopSegmentedControl` | `constructor`, `segments`, `selectedIndex`, `selectedIndices`, `trackingMode`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()`, `setOnSelectedIndicesChange()` | works | works |
+| `NativeDesktopSlider` | `constructor`, `value`, `min`, `max`, `tickMarks`, `allowsTickMarkValuesOnly`, `continuous`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | works |
+| `NativeDesktopSourceList` | `constructor`, `items`, `selectedId`, `expandedIds`, `reorderable`, `contextMenuItems`, `disabled`, `controlSize`, `tintColor`, `tooltip`, `accessibilityLabel`, `setOnSelect()`, `setOnToggleExpand()`, `setOnReorder()`, `setOnContextMenuAction()` | works | works |
+| `NativeDesktopStepper` | `constructor`, `value`, `min`, `max`, `step`, `wraps`, `autorepeat`, `disabled`, `controlSize`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | works |
+| `NativeDesktopSwitch` | `constructor`, `value`, `disabled`, `tooltip`, `accessibilityLabel`, `setOnValueChange()` | works | works |
+| `NativeDesktopSwitch` | `controlSize` | works | partial |
+| `NativeDesktopToolbar` | `constructor`, `title`, `displayMode`, `showsBaselineSeparator`, `setOnItemPress()`, `setOnSegmentSelect()`, `setOnSearchChange()`, `setOnSearchSubmit()`, `setOnMenuSelect()`, `setOnSidebarToggle()` | works | works |
+| `NativeDesktopToolbar` | `subtitle`, `toolbarStyle`, `items` | works | Windows equivalent |

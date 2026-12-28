@@ -1195,6 +1195,15 @@ void AppHost::saveScreenshot(const std::wstring& path, std::function<void(bool)>
   savePng(window->native().host, path, std::move(done));
 }
 
+void AppHost::saveScreenshot(HWND window, const std::wstring& path, std::function<void(bool)> done) {
+  const auto content = renderer::windowHost(window);
+  if (content == nullptr) {
+    done(false);
+    return;
+  }
+  savePng(content, path, std::move(done));
+}
+
 std::string AppHost::dumpViews() {
   auto window = rootWindow();
   if (window == nullptr) {

@@ -48,7 +48,7 @@ interface SwitchProps extends Omit<SharedViewProps, 'children'> {
 | `disabled` | `boolean` | `false` | Dims the switch and ignores clicks. |
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onValueChange` | `(value: boolean) => void` | None | Called with the proposed value. |
 
 See [Common props](index.md#common-props).

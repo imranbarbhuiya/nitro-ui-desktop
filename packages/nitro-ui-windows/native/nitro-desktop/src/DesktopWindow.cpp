@@ -66,7 +66,7 @@ struct Event {
 
 struct DragRegion {
   std::weak_ptr<renderer::WinView> view;
-  mux::UIElement::PointerPressed_revoker pressed;
+  std::optional<app::WindowDrag> drag;
 
   explicit DragRegion(const std::shared_ptr<renderer::WinView>& target) : view(target) {
     target->retainHitTestSurface();
@@ -80,7 +80,6 @@ struct DragRegion {
   }
 };
 
-bool canDrag(HWND hwnd);
 using DragRegions = std::map<uint64_t, DragRegion>;
 DragRegions sharedRegions;
 
@@ -88,23 +87,7 @@ uint64_t attachRegion(DragRegions& regions, const std::shared_ptr<renderer::Hybr
   const auto target = std::dynamic_pointer_cast<renderer::WinView>(view);
   if (!target) throw std::invalid_argument("A drag region requires a Windows view.");
   const auto id = ++nextId;
-  auto handler = target->native().element.PointerPressed(winrt::auto_revoke,
-      [](const winrt::Windows::Foundation::IInspectable& sender, const mux::Input::PointerRoutedEventArgs& args) {
-        try {
-          if (args.Handled() || args.Pointer().PointerDeviceType() != input::PointerDeviceType::Mouse ||
-              !args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) return;
-          // Resolve the containing window at press time, since React can move a view between roots.
-          auto hwnd = renderer::windowForRoot(sender.as<mux::UIElement>().XamlRoot());
-          if (!hwnd || !canDrag(hwnd)) return;
-          args.Handled(true);
-          ReleaseCapture();
-          // Leave the XAML input callback before Windows enters the modal move loop.
-          PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
-        } catch (...) {
-          nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-        }
-      });
-  regions.try_emplace(id, target).first->second.pressed = std::move(handler);
+  regions.try_emplace(id, target).first->second.drag.emplace(target->native().element);
   return id;
 }
 
@@ -383,6 +366,48 @@ bool app::keepHostForDesktopWindows() {
   // windows are still visible to Windows and have a taskbar button.
   return policy == LastWindowClosePolicy::KEEPRUNNING ||
          std::any_of(open.begin(), open.end(), [](const auto& entry) { return IsWindowVisible(entry.first); });
+}
+
+app::WindowDrag::WindowDrag(const mux::UIElement& element) {
+  const auto guarded = [](auto body) {
+    return [body](const winrt::Windows::Foundation::IInspectable& sender, const mux::Input::PointerRoutedEventArgs& args) {
+      try {
+        body(sender.as<mux::UIElement>(), args);
+      } catch (...) {
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
+      }
+    };
+  };
+  _pressed = element.PointerPressed(winrt::auto_revoke, guarded([moving = _moving](const mux::UIElement& element, const mux::Input::PointerRoutedEventArgs& args) {
+    if (args.Handled() || args.Pointer().PointerDeviceType() != input::PointerDeviceType::Mouse ||
+        !args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) return;
+    // Resolve the containing window at press time, since React can move a view between roots.
+    const auto root = element.XamlRoot();
+    const auto hwnd = renderer::windowForRoot(root);
+    if (!hwnd || !canDrag(hwnd)) return;
+    args.Handled(true);
+    // Not GetMessagePos: the last message can be from before the pointer got here, and the window would jump as far.
+    const auto position = args.GetCurrentPoint(nullptr).Position();
+    const double scale = root.RasterizationScale();
+    POINT point{std::lround(position.X * scale), std::lround(position.Y * scale)};
+    winrt::check_bool(ClientToScreen(hwnd, &point));
+    element.CapturePointer(args.Pointer());
+    ReleaseCapture();
+    *moving = hwnd;
+    // Leave the XAML input callback before Windows enters the modal move loop.
+    PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(point.x, point.y));
+  }));
+  // WinUI holds the pointer that was pressed on its content, so Windows' move loop hears nothing of it by itself.
+  _moved = element.PointerMoved(winrt::auto_revoke, guarded([moving = _moving](auto&&, auto&&) { forward(*moving, WM_MOUSEMOVE, MK_LBUTTON); }));
+  const auto end = guarded([moving = _moving](auto&&, auto&&) { forward(std::exchange(*moving, nullptr), WM_LBUTTONUP, 0); });
+  _released = element.PointerReleased(winrt::auto_revoke, end);
+  _lost = element.PointerCaptureLost(winrt::auto_revoke, end);
+}
+
+void app::WindowDrag::forward(HWND hwnd, UINT message, WPARAM keys) {
+  POINT point{};
+  if (!hwnd || !GetCursorPos(&point) || !ScreenToClient(hwnd, &point)) return;
+  PostMessageW(hwnd, message, keys, MAKELPARAM(point.x, point.y));
 }
 
 bool app::isDesktopWindow(HWND hwnd) {

@@ -206,6 +206,12 @@ WinView::WinView(Kind kind)
       _native->element = surface;
       break;
     }
+    case Kind::Control: {
+      controls::Grid surface;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
     case Kind::TextInput: {
       controls::TextBox textBox;
       textBox.HorizontalAlignment(mux::HorizontalAlignment::Stretch);

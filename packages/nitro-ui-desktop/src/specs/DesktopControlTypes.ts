@@ -5,7 +5,7 @@ export type ControlSize = 'mini' | 'small' | 'regular' | 'large'
 
 /**
  * Visual variant for a native desktop button.
- * `'glass'` uses AppKit's `NSButton.BezelStyle.glass` on macOS 26+ (falls back to `'push'` on older macOS and other platforms).
+ * `'glass'` uses AppKit's `NSButton.BezelStyle.glass` on macOS 26+ (falls back to `'push'` on older macOS and on Windows).
  */
 export type DesktopButtonVariant =
   | 'push'
@@ -25,7 +25,7 @@ export type SegmentedTrackingMode = 'selectOne' | 'selectAny' | 'momentary'
 export type SegmentedSegment = {
   id: string
   label?: string
-  /** macOS-only SF Symbol name (e.g. `'sidebar.leading'`). Ignored on platforms without SF Symbols. */
+  /** SF Symbol name (e.g. `'sidebar.leading'`). Windows has icons for the common ones; the controls guide lists them. */
   symbolName?: string
   tooltip?: string
   disabled?: boolean
@@ -46,7 +46,7 @@ export type RadioOrientation = 'vertical' | 'horizontal'
 export type SelectOption = {
   id: string
   label: string
-  /** macOS-only SF Symbol name. Ignored on platforms without SF Symbols. */
+  /** SF Symbol name. Windows has icons for the common ones. */
   symbolName?: string
   disabled?: boolean
   isSeparator?: boolean
@@ -72,7 +72,7 @@ export type SourceListItem = {
   id: string
   parentId?: string
   label: string
-  /** macOS-only SF Symbol name. Ignored on platforms without SF Symbols. */
+  /** SF Symbol name. Windows has icons for the common ones. */
   symbolName?: string
   badge?: string
   isSection?: boolean
@@ -104,7 +104,7 @@ export type ToolbarDisplayMode = 'iconOnly' | 'iconAndLabel' | 'labelOnly'
 
 /**
  * Kind of item in a native window toolbar.
- * `'sidebarTrackingSeparator'` is macOS-only (tracks the window's split view sidebar divider).
+ * `'sidebarTrackingSeparator'` tracks the window's split view sidebar divider on macOS, and shows nothing on Windows.
  */
 export type ToolbarItemKind =
   | 'button'
@@ -123,11 +123,11 @@ export type ToolbarItemConfig = {
   kind: ToolbarItemKind
   label?: string
   tooltip?: string
-  /** macOS-only SF Symbol name. Ignored on platforms without SF Symbols. */
+  /** SF Symbol name. Windows has icons for the common ones. */
   symbolName?: string
   disabled?: boolean
   active?: boolean
-  /** macOS 26+: tints a `'button'` or `'menu'` item's background, like a Done button. Ignored on earlier macOS. */
+  /** Tints a `'button'` or `'menu'` item's background, like a Done button. Ignored before macOS 26. */
   prominent?: boolean
   segments?: SegmentedSegment[]
   selectedSegmentIndex?: number
@@ -135,9 +135,9 @@ export type ToolbarItemConfig = {
   searchValue?: string
   menuItems?: SelectOption[]
   selectedMenuItemId?: string
-  /** macOS-only: places the item in the navigational (leading) toolbar region. */
+  /** Places the item in the leading part of the toolbar, for navigation. */
   navigational?: boolean
-  /** macOS-only: renders the item with a bordered/glass toolbar bezel. */
+  /** Draws the button with a border (the glass bezel on macOS). Defaults to `true` on macOS and `false` on Windows. */
   bordered?: boolean
 }
 

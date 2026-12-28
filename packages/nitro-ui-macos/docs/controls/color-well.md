@@ -1,6 +1,6 @@
 # ColorWell
 
-A native `NSColorWell` that shows a color and opens the system color picker to change it.
+A native color button (`NSColorWell` on macOS) that shows a color and opens the system color picker to change it.
 
 Use it for any color setting: a highlight color, a label color, or a theme accent.
 
@@ -37,6 +37,10 @@ export function HighlightColorSetting() {
 
 `supportsAlpha` (default `true`) lets people choose an opacity in the color picker. It takes effect on macOS 14 and newer; on macOS 13 the picker follows the system default.
 
+## On Windows
+
+Every style opens WinUI's color picker in a flyout at the button. `'expanded'` adds an arrow, and `'default'` and `'minimal'` look the same.
+
 ## Props
 
 ```ts
@@ -60,7 +64,7 @@ interface ColorWellProps extends Omit<SharedViewProps, 'children'> {
 | `disabled` | `boolean` | `false` | Dims the well and ignores clicks. |
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onColorChange` | `(rgba: number, hex: string) => void` | None | Called with the proposed color. |
 
 ```ts

@@ -906,6 +906,9 @@ void SheetHost::updateCoverage(const controls::Grid& host) {
   if (const auto menu = windowMenuSlot(host)) {
     menu.IsEnabled(!top);
   }
+  if (const auto toolbar = windowToolbarSlot(host)) {
+    toolbar.IsEnabled(!top);
+  }
   const auto list = sheets();
   for (const auto& weak : list) {
     if (auto sheet = weak.lock(); sheet != nullptr && sheet->_host == host && sheet->_closeButton != nullptr) {
@@ -948,9 +951,10 @@ void SheetHost::announceCoverage(const controls::Grid& host) {
     std::vector<std::pair<winrt::weak_ref<mux::UIElement>, bool>> now;
     std::vector<mux::UIElement> children;
     const auto menu = windowMenuSlot(host);
+    const auto toolbar = windowToolbarSlot(host);
     for (const auto& child : host.Children()) {
-      // The menu's own IsEnabled change already notifies its automation peer.
-      if (child == menu) continue;
+      // Their own IsEnabled change already notifies their automation peers.
+      if (child == menu || child == toolbar) continue;
       children.push_back(child);
     }
     for (const auto& child : children) {

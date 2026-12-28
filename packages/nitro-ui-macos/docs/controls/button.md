@@ -1,6 +1,6 @@
 # Button
 
-A native `NSButton` for actions, with push, default, destructive, borderless, inline, and glass styles, and an optional toggle role.
+A native button (`NSButton` on macOS) for actions, with push, default, destructive, borderless, inline, and glass styles, and an optional toggle role.
 
 Use `Button` for the actions in a desktop window: dialogs' confirm and cancel buttons, toolbar-like rows, and inline actions. On iOS and Android, use your own NitroUI button component.
 
@@ -29,17 +29,17 @@ export function NoteActions({ onSave, onDelete }: { onSave: () => void; onDelete
 | `variant` | Looks like | Notes |
 | --- | --- | --- |
 | `'push'` | A standard rounded push button. | The default. |
-| `'default'` | A push button in the accent color. | Return presses it. Use it for the main action in a window or form, once per window. |
+| `'default'` | A push button in the accent color. | Return (Enter on Windows) presses it. Use it for the main action in a window or form, once per window. |
 | `'destructive'` | A push button with a red bezel. | For actions that delete or discard data. |
 | `'borderless'` | Text or an icon with no border. | `tintColor` colors the text and icon. |
 | `'inline'` | A small rounded button for use inside lists and fields. | |
-| `'glass'` | A Liquid Glass button. | macOS 26 and newer. Falls back to `'push'` on older versions. |
+| `'glass'` | A Liquid Glass button. | macOS 26 and newer. Falls back to `'push'` on older versions and on Windows. |
 
 `tintColor` sets the bezel color for every variant except `'borderless'`, where it colors the content.
 
 ## Icons
 
-`symbolName` adds an SF Symbol before the title. Without a `title`, the button shows only the icon; set `accessibilityLabel` so VoiceOver can name it.
+`symbolName` adds an SF Symbol before the title. Without a `title`, the button shows only the icon; set `accessibilityLabel` so a screen reader can name it.
 
 ```tsx
 <Button symbolName="square.and.pencil" accessibilityLabel="New note" tooltip="New note" onPress={newNote} />
@@ -54,6 +54,10 @@ With `role="toggle"`, the button stays pressed in or out. It's controlled: pass 
 ```
 
 A click calls `onPressedChange` with the new state, then `onPress`.
+
+## On Windows
+
+Enter presses the `'default'` button from anywhere in the window, unless the control with focus takes the key. `'glass'` looks like `'push'`. `tintColor` fills the button, and its text turns black or white, whichever is easier to read.
 
 ## Props
 
@@ -85,7 +89,7 @@ interface ButtonProps extends Omit<SharedViewProps, 'children'> {
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tintColor` | `ColorValue` | None | Bezel color, or content color for `'borderless'`. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onPress` | `() => void` | None | Called when the button is clicked. |
 | `onPressedChange` | `(pressed: boolean) => void` | None | Called with the proposed state of a toggle button. |
 

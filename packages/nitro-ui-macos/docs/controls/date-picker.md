@@ -1,6 +1,6 @@
 # DatePicker
 
-A native `NSDatePicker` for dates, times, or both, as a compact field or a calendar and clock.
+A native date picker (`NSDatePicker` on macOS) for dates, times, or both, as a compact field or a calendar and clock.
 
 Values are Unix timestamps in milliseconds, the same numbers `Date.now()` and `date.getTime()` return.
 
@@ -52,6 +52,10 @@ The picker shows dates and times in the person's time zone and locale.
 
 `tintColor` sets the text color of the field style.
 
+## On Windows
+
+The field style is a button that opens a calendar, with hours and minutes beside it that open a time picker. The graphical style shows the calendar, and the same time field under it when the mode includes time.
+
 ## Props
 
 ```ts
@@ -81,7 +85,7 @@ interface DatePickerProps extends Omit<SharedViewProps, 'children'> {
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tintColor` | `ColorValue` | System text color | Text color. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onValueChange` | `(timestampMs: number) => void` | None | Called with the proposed timestamp. |
 
 ```ts

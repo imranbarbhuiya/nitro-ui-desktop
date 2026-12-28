@@ -1,6 +1,7 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
 #include "EscapeScope.hpp"
+#include "SidebarToggles.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -452,6 +453,13 @@ HybridNavigationSplit::HybridNavigationSplit()
         }
       });
     }
+  });
+  renderer::SidebarToggles::add(outer, [weakState = std::weak_ptr<SplitNative>(state)] {
+    const auto held = weakState.lock();
+    const auto self = held == nullptr ? nullptr : held->owner.lock();
+    if (self == nullptr || self->_collapsed || self->sidebarScreen() == nullptr) return false;
+    self->setSidebarHidden(!self->_sidebarHidden);
+    return true;
   });
   // Once per press (BackInput.hpp): a stack inside the detail that popped took it.
   state->pointerPressed = winrt::box_value(mux::Input::PointerEventHandler(

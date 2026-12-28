@@ -1,6 +1,6 @@
 # PopUpButton
 
-A native `NSPopUpButton` that shows the chosen option and opens a menu of the others, or works as a pull-down menu of actions.
+A native button (`NSPopUpButton` on macOS) that shows the chosen option and opens a menu of the others, or works as a pull-down menu of actions.
 
 Use a pop-up button to choose one option from a list that's too long for a [`RadioGroup`](radio-group.md) or a [`SegmentedControl`](segmented-control.md). Use the pull-down style for a button that opens a menu of commands.
 
@@ -82,7 +82,7 @@ interface PopUpButtonProps extends Omit<SharedViewProps, 'children'> {
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tintColor` | `ColorValue` | None | Bezel color. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onSelect` | `(id: string, index: number) => void` | None | Called with the chosen item's `id` and position in `options`. |
 
 ```ts

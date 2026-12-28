@@ -1,6 +1,6 @@
 # SearchField
 
-A native `NSSearchField` for searching and filtering, with a magnifying glass and a clear button.
+A native search field (`NSSearchField` on macOS) for searching and filtering, with a magnifying glass and a clear button.
 
 Use it above a list to filter it as people type, or as a search box that runs a query when they press Return. For a search field in the window's toolbar, use a `'search'` item in [`WindowToolbar`](window-toolbar.md#search).
 
@@ -103,7 +103,7 @@ interface SearchFieldProps extends Omit<SharedViewProps, 'children'>, RefAttribu
 | `disabled` | `boolean` | `false` | Dims the field and ignores input. |
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onValueChange` | `(value: string) => void` | None | Called with the proposed text on each edit. |
 | `onSubmit` | `(value: string) => void` | None | Called when Return is pressed. |
 | `onCancel` | `() => void` | None | Called when Escape is pressed or the clear button is clicked, after `onValueChange('')` (skipped when `value` is already empty). |

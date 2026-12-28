@@ -1,8 +1,8 @@
 # WindowToolbar
 
-Give the window a native `NSToolbar` with a title, subtitle, buttons, toggles, segmented controls, menus, a search field, and a sidebar toggle.
+Give the window a native toolbar (`NSToolbar` on macOS) with a title, subtitle, buttons, toggles, segmented controls, menus, a search field, and a sidebar toggle.
 
-The toolbar is the strip at the top of a Mac window that holds the window's main commands. `WindowToolbar` declares it from React: you describe the items, and the component keeps the native toolbar in sync.
+The toolbar is the strip at the top of a window that holds the window's main commands. `WindowToolbar` declares it from React: you describe the items, and the component keeps the native toolbar in sync.
 
 ## Example
 
@@ -148,9 +148,23 @@ A `'menu'` item opens a menu of [`SelectOption`](pop-up-button.md#props) items. 
 - `displayMode` chooses `'iconOnly'` (default), `'iconAndLabel'`, or `'labelOnly'`.
 - `showsBaselineSeparator` (default `true`) draws the line under the toolbar.
 
+## On Windows
+
+The toolbar is a bar under the title bar and the [application menu](../desktop-apis/menus.md#set-the-menu-bar), or at the top of a window with [`titleBarStyle: 'hiddenInset'`](../desktop-apis/windows.md#title-bar-and-background). Dragging an empty part of it moves the window. What is different:
+
+- The title bar shows `title – subtitle` on one line.
+- Buttons have no border by default. `bordered: true` gives them one.
+- `prominent` works on every supported version.
+- `navigational` items and the sidebar toggle come first in the bar.
+- `sidebarTrackingSeparator` shows nothing.
+- Labels sit beside the icons. An item without an icon always shows its label.
+- `toolbarStyle` sets the height, 40 for `'unifiedCompact'` and 48 for the others, and `'preference'` centers the items.
+- There is no overflow menu. When space is tight, search fields shrink; put `flexibleSpace` between groups and keep the bar short enough for the window's least width.
+- A split navigator in the window keeps its own header.
+
 ## On iOS and Android
 
-Render `WindowToolbar` only on macOS. On mobile, put the same commands in your navigation header.
+Render `WindowToolbar` only where `isDesktopSupported()` is `true`. On mobile, put the same commands in your navigation header.
 
 ## Props
 
@@ -218,7 +232,7 @@ type ToolbarItemConfig = {
 | `symbolName` | Buttons, toggles, menus, sidebar toggle | SF Symbol for the item. |
 | `disabled` | Buttons, toggles, segmented, menus, search, sidebar toggle | Disable the item. |
 | `active` | `'toggle'` | Whether the toggle is pressed in. |
-| `prominent` | `'button'`, `'menu'` | macOS 26 and newer: tints the item's background, like a Done button. Ignored on earlier macOS. |
+| `prominent` | `'button'`, `'menu'` | Tints the item's background, like a Done button. Needs macOS 26 or newer on macOS. |
 | `segments` | `'segmented'` | The segments. See [`SegmentedSegment`](segmented-control.md#props). |
 | `selectedSegmentIndex` | `'segmented'` | Selected segment. `-1` or left out selects none. |
 | `placeholder` | `'search'` | Placeholder text. Defaults to `Search`. |
@@ -226,7 +240,7 @@ type ToolbarItemConfig = {
 | `menuItems` | `'menu'` | The menu's items. |
 | `selectedMenuItemId` | `'menu'` | Item shown with a checkmark. |
 | `navigational` | Buttons, toggles, segmented | Place the item in the leading, navigational area. |
-| `bordered` | `'button'` | Draw a bezel. Defaults to `true`. |
+| `bordered` | `'button'` | Draw a bezel. Defaults to `true` on macOS and `false` on Windows. |
 
 ```ts
 type ToolbarItemKind =

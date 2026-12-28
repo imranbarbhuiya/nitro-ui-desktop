@@ -1,6 +1,6 @@
 # SegmentedControl
 
-A native `NSSegmentedControl` for choosing one option, several options, or running an action from a row of segments.
+A native segmented control (`NSSegmentedControl` on macOS) for choosing one option, several options, or running an action from a row of segments.
 
 Use it to switch views, such as list and grid, or to toggle formatting options. For more than about five choices, use a [`PopUpButton`](pop-up-button.md).
 
@@ -100,7 +100,7 @@ interface SegmentedControlProps extends Omit<SharedViewProps, 'children'> {
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tintColor` | `ColorValue` | System accent | Color of selected segments. |
 | `tooltip` | `string` | None | Tooltip for the whole control. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onSelect` | `(index, segmentId) => void` | None | Called when a segment is clicked. |
 | `onSelectedIndicesChange` | `(indices) => void` | None | Called with the proposed selection in `'selectAny'` mode. |
 

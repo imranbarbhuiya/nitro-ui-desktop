@@ -182,6 +182,15 @@ mux::Controls::ContentControl windowMenuSlot(const mux::Controls::Grid& host) {
   return nullptr;
 }
 
+mux::Controls::ContentControl windowToolbarSlot(const mux::Controls::Grid& host) {
+  for (const auto& weak : openWindows()) {
+    if (auto native = weak.lock(); native && native->host == host) {
+      return native->toolbarSlot;
+    }
+  }
+  return nullptr;
+}
+
 bool isMenuNavigationKey(const mux::DependencyObject& source, const mux::Controls::Grid& host, winrt::Windows::System::VirtualKey key) {
   using winrt::Windows::System::VirtualKey;
   switch (key) {
@@ -213,7 +222,7 @@ bool isMenuNavigationKey(const mux::DependencyObject& source, const mux::Control
 
 void updateWindowMenuInsets(HWND hwnd) {
   const auto native = findWindow(hwnd);
-  if (!native || !native->menuSlot) return;
+  if (!native || (!native->menuSlot && !native->toolbarSlot)) return;
   mux::Thickness margin{};
   if (native->window.ExtendsContentIntoTitleBar()) {
     const auto app = native->window.AppWindow();
@@ -224,26 +233,57 @@ void updateWindowMenuInsets(HWND hwnd) {
       margin.Right = title.RightInset() * 96.0 / dpi;
     }
   }
-  native->menuSlot.Margin(margin);
+  if (native->menuSlot) native->menuSlot.Margin(margin);
+  if (!native->toolbarSlot) return;
+  // Only what is at the top of the window shares its row with the caption buttons.
+  const double menuHeight = native->menuSlot ? native->menuSlot.ActualHeight() : 0;
+  if (menuHeight > 0) margin = {};
+  margin.Top = menuHeight;
+  native->toolbarSlot.Margin(margin);
 }
+
+namespace {
+
+/** An empty bar at the top of the window's content, over the root view, which `hostSizeChanged` puts below it. */
+mux::Controls::ContentControl addSlot(NativeWindow& native, mux::FrameworkElement::SizeChanged_revoker& sizeChanged) {
+  // Keep the root mounted and the full host available to sheets, including one already open.
+  mux::Controls::ContentControl slot;
+  slot.IsTabStop(false);
+  slot.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
+  slot.VerticalAlignment(mux::VerticalAlignment::Top);
+  slot.IsEnabled(SheetHost::topLayer(native.host) == 0);
+  sizeChanged = slot.SizeChanged(winrt::auto_revoke, native.resizeContent);
+  native.host.Children().InsertAt(1, slot);
+  return slot;
+}
+
+} // namespace
 
 void setWindowMenu(HWND hwnd, const mux::FrameworkElement& bar) {
   const auto native = findWindow(hwnd);
   if (!native) return;
   if (!native->menuSlot) {
     if (!bar) return;
-    // Keep the root mounted and the full host available to sheets, including one already open.
-    mux::Controls::ContentControl slot;
-    slot.IsTabStop(false);
-    slot.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
-    slot.VerticalAlignment(mux::VerticalAlignment::Top);
-    slot.IsEnabled(SheetHost::topLayer(native->host) == 0);
-    native->menuSizeChanged = slot.SizeChanged(winrt::auto_revoke, native->resizeContent);
-    native->host.Children().InsertAt(1, slot);
-    native->menuSlot = slot;
+    native->menuSlot = addSlot(*native, native->menuSizeChanged);
   }
   if (bar) updateWindowMenuInsets(hwnd);
   native->menuSlot.Content(bar);
+}
+
+void setWindowToolbar(HWND hwnd, const mux::FrameworkElement& bar) {
+  const auto native = findWindow(hwnd);
+  if (!native) return;
+  if (!native->toolbarSlot) {
+    if (!bar) return;
+    native->toolbarSlot = addSlot(*native, native->toolbarSizeChanged);
+  }
+  if (bar) updateWindowMenuInsets(hwnd);
+  native->toolbarSlot.Content(bar);
+}
+
+mux::FrameworkElement windowToolbar(HWND hwnd) {
+  const auto native = findWindow(hwnd);
+  return native && native->toolbarSlot ? native->toolbarSlot.Content().try_as<mux::FrameworkElement>() : nullptr;
 }
 
 double windowTestScale(const mux::Controls::Grid& host) {
@@ -523,11 +563,13 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
 void HybridWindow::hostSizeChanged() {
   const double scale = _native->testScale;
   const double width = _native->host.ActualWidth() / scale;
-  // The bar occupies XAML points. Only the app content below it takes the extra test scale.
-  const double top = _native->menuSlot ? _native->menuSlot.ActualHeight() : 0;
+  // The bars occupy XAML points. Only the app content below them takes the extra test scale.
+  const auto barHeight = [](const mux::Controls::ContentControl& slot) { return slot ? slot.ActualHeight() : 0; };
+  const double top = barHeight(_native->menuSlot) + barHeight(_native->toolbarSlot);
+  if (_native->toolbarSlot) updateWindowMenuInsets(_native->hwnd);
   const double height = std::max(0.0, _native->host.ActualHeight() - top) / scale;
   auto root = _controller->rootView()->native().element;
-  if (_native->menuSlot) root.Margin({0, top, 0, 0});
+  if (_native->menuSlot || _native->toolbarSlot) root.Margin({0, top, 0, 0});
   root.Width(width);
   root.Height(height);
   _controller->setSize(width, height);
@@ -543,6 +585,7 @@ HybridWindow::~HybridWindow() {
     native->closedRevoker.revoke();
     native->sizeChanged.revoke();
     native->menuSizeChanged.revoke();
+    native->toolbarSizeChanged.revoke();
     native->loaded.revoke();
     native->actualThemeChanged.revoke();
     native->previewKeyDown.revoke();

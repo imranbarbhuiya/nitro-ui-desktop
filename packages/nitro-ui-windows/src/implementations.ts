@@ -45,6 +45,9 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
   NitroDesktop: [
     'HybridDesktopApp', 'HybridDesktopClipboard', 'HybridDesktopDialog', 'HybridDesktopMenu', 'HybridDesktopNotifications',
     'HybridDesktopShell', 'HybridDesktopShortcuts', 'HybridDesktopTray', 'HybridDesktopViewAttachment', 'HybridDesktopWindow',
+    'HybridDesktopButton', 'HybridDesktopCheckbox', 'HybridDesktopColorWell', 'HybridDesktopComboBox', 'HybridDesktopDatePicker',
+    'HybridDesktopPopUpButton', 'HybridDesktopProgressIndicator', 'HybridDesktopRadioGroup', 'HybridDesktopSearchField',
+    'HybridDesktopSegmentedControl', 'HybridDesktopSlider', 'HybridDesktopSourceList', 'HybridDesktopStepper', 'HybridDesktopSwitch', 'HybridDesktopToolbar',
   ],
   NitroUISwiftUI: ['HybridSwiftUITree'],
   NitroWidgets: ['HybridWidgetProvider', 'HybridWidgets'],
@@ -96,6 +99,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'NitroPanel.cpp',
       'ScrollView.cpp',
       'Sheet.cpp',
+      'SymbolGlyphs.cpp',
       'TextInput.cpp',
       'ViewController.cpp',
       'ViewSizeObserver.cpp',
@@ -114,13 +118,15 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
     directory: 'nitro-desktop',
     sources: [
       'App.cpp', 'AppActivation.cpp', 'AppSystem.cpp', 'AttachmentDrag.cpp', 'AttachmentFocus.cpp', 'AttachmentPointer.cpp',
-      'Clipboard.cpp', 'DesktopWindow.cpp', 'Dialog.cpp', 'Menu.cpp', 'MenuModel.cpp', 'MenuRoles.cpp', 'Notifications.cpp',
-      'PopupMenu.cpp', 'Shell.cpp', 'Shortcuts.cpp', 'Tray.cpp', 'ViewAttachment.cpp', 'WindowGeometry.cpp',
+      'ButtonControl.cpp', 'Clipboard.cpp', 'ComboControl.cpp', 'ControlledText.cpp', 'ControlView.cpp', 'DesktopWindow.cpp',
+      'Dialog.cpp', 'Menu.cpp', 'MenuModel.cpp', 'MenuRoles.cpp', 'Notifications.cpp', 'PickerControls.cpp', 'PopUpControl.cpp',
+      'PopupMenu.cpp', 'SearchControl.cpp', 'SegmentedControl.cpp', 'SelectionControls.cpp', 'Shell.cpp', 'Shortcuts.cpp',
+      'SourceListControl.cpp', 'ToolbarControl.cpp', 'Tray.cpp', 'ValueControls.cpp', 'ViewAttachment.cpp', 'WindowGeometry.cpp',
     ],
     libraries: ['advapi32', 'ole32', 'shell32', 'shlwapi', 'shcore', 'wtsapi32', 'gdi32', 'comctl32', 'uuid'],
   },
   // Widgets are drawn with Direct2D and DirectWrite. ICU writes the durations of their relative dates.
-  NitroUISwiftUI: { directory: 'nitro-ui-swiftui', sources: ['DateLabel.cpp', 'HybridSwiftUITree.cpp', 'SymbolGlyphs.cpp', 'TreePicture.cpp'], libraries: ['d2d1', 'dwrite', 'icu'] },
+  NitroUISwiftUI: { directory: 'nitro-ui-swiftui', sources: ['DateLabel.cpp', 'HybridSwiftUITree.cpp', 'TreePicture.cpp'], libraries: ['d2d1', 'dwrite', 'icu'] },
   NitroWidgets: {
     directory: 'nitro-ui-widgets',
     sources: ['AppOpening.cpp', 'HybridWidgetProvider.cpp', 'HybridWidgets.cpp', 'ReloadSignal.cpp', 'TapAreas.cpp', 'WidgetBoard.cpp', 'WidgetHost.cpp', 'WidgetStore.cpp'],

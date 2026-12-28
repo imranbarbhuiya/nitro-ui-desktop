@@ -36,16 +36,16 @@ You can import `nitro-ui-desktop` in shared code on iOS, Android, macOS and Wind
 
 ### Platform support
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts`, `createDesktopWindow()`, `DesktopMenu`, `DesktopTray`, `DesktopDialog`, `DesktopNotifications` and `DesktopViewAttachment`. See [platform coverage](PARITY.md) for individual methods.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts`, `createDesktopWindow()`, `DesktopMenu`, `DesktopTray`, `DesktopDialog`, `DesktopNotifications`, `DesktopViewAttachment` and the native controls. See [platform coverage](PARITY.md) for individual methods.
 
-On Windows the Dock badge and bounce methods use the taskbar. Each window gets the application menu, and tray icons appear in the notification area. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and all AppKit controls.
+On Windows the Dock badge and bounce methods use the taskbar. Each window gets the application menu, and tray icons appear in the notification area. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, tray symbols and the `'copy'` cursor.
 
 ## Guides
 
 The desktop API guides cover both platforms. You can read them on GitHub or, with the macOS target installed, in `node_modules/nitro-ui-macos/docs/`.
 
 - [Desktop APIs](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/index.md) — one page per API, with examples and types
-- [Native controls](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/controls/index.md) — one page per AppKit control, with props
+- [Native controls](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/controls/index.md) — one page per control, with props
 - [Getting started on Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#start) and [packaging a Windows app](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#ship-your-app)
 - [Getting started on macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/getting-started.md)
 - [macOS-only code](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/macos-only-code.md)
@@ -60,7 +60,7 @@ The desktop API guides cover both platforms. You can read them on GitHub or, wit
 - **Menus and tray**: `DesktopMenu`, `DesktopTray`
 - **System integration**: `DesktopDialog`, `DesktopClipboard`, `getDesktopClipboard`, `DesktopNotifications`, `DesktopShell`, `DesktopApp`, `DesktopShortcuts`
 - **View interactions**: `useDesktopInteraction`, `attachDesktopInteraction`, `DesktopViewAttachment`
-- **Native AppKit controls**: `Button`, `SegmentedControl`, `Switch`, `Checkbox`, `RadioGroup`, `Slider`, `Stepper`, `ProgressIndicator`, `PopUpButton`, `ComboBox`, `SearchField`, `DatePicker`, `ColorWell`, `SourceList`, `WindowToolbar`
+- **Native controls** (AppKit on macOS, WinUI 3 on Windows): `Button`, `SegmentedControl`, `Switch`, `Checkbox`, `RadioGroup`, `Slider`, `Stepper`, `ProgressIndicator`, `PopUpButton`, `ComboBox`, `SearchField`, `DatePicker`, `ColorWell`, `SourceList`, `WindowToolbar`
 
 ## Good to know
 
