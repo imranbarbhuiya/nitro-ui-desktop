@@ -16,6 +16,7 @@
 #include <io.h>
 #include <map>
 #include <optional>
+#include <shellapi.h>
 #include <stdexcept>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.System.h>
