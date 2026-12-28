@@ -10,7 +10,7 @@ import { escapeXml, type ResolvedMacOSConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
 import { verifyMacOSToolchain } from './toolchain'
-import { bundleWidgets, WIDGET_PRODUCT, type MacWidgets } from './widgets'
+import { bundleWidgets, WIDGET_PRODUCT, type MacWidgets, type WidgetDeclaration } from './widgets'
 import { actoolOutput, binaryEditOutput, codesignOutput, compilerDiagnostics } from './toolOutput'
 
 export type BuildArch = 'arm64' | 'x86_64'
@@ -397,10 +397,21 @@ ${body}
 `
 }
 
+/**
+ * The widget extension's CFBundleVersion. macOS keeps the widget list it read for a version, so a local build gets a new
+ * version whenever the declarations change. A signed build uses `buildNumber`, which has to match the app's.
+ */
+export function widgetBuildVersion(buildNumber: string, declarations: readonly WidgetDeclaration[], signed: boolean): string {
+  if (signed) return buildNumber
+  const hash = Bun.hash.crc32(JSON.stringify(declarations)) % 1_000_000
+  return [...buildNumber.split('.').slice(0, 2), hash].join('.')
+}
+
 /** The widget extension's Info.plist. */
 export function widgetInfoPlist(
-  config: Pick<ResolvedMacOSConfig, 'name' | 'bundleId' | 'version' | 'buildNumber' | 'minimumMacOS'>,
+  config: Pick<ResolvedMacOSConfig, 'name' | 'bundleId' | 'version' | 'minimumMacOS'>,
   data: WidgetData,
+  buildVersion: string,
 ): string {
   const strings: Record<string, string> = {
     CFBundleDevelopmentRegion: 'en',
@@ -411,7 +422,7 @@ export function widgetInfoPlist(
     CFBundleName: WIDGET_PRODUCT,
     CFBundlePackageType: 'XPC!',
     CFBundleShortVersionString: config.version,
-    CFBundleVersion: config.buildNumber,
+    CFBundleVersion: buildVersion,
     LSMinimumSystemVersion: config.minimumMacOS,
     [data.key]: data.value,
   }
@@ -476,7 +487,8 @@ async function installWidgetExtension(options: {
   if (release) await runQuiet(['xcrun', 'strip', '-rSTx', executable], { cwd: root, verbose: verbose, filter: binaryEditOutput })
   await chmod(executable, 0o755)
   await copyFile(options.bundleFile, join(contents, 'Resources', basename(options.bundleFile)))
-  await writeFile(join(contents, 'Info.plist'), widgetInfoPlist(config, data))
+  const buildVersion = widgetBuildVersion(config.buildNumber, options.widgets.declarations, options.identity !== undefined)
+  await writeFile(join(contents, 'Info.plist'), widgetInfoPlist(config, data, buildVersion))
   const entitlements = join(options.bundleDir, 'widgets.entitlements')
   await writeFile(entitlements, widgetEntitlements(data, options.widgets.networking))
   await signAppBundle({ root: root, appBundlePath: extension, identity: options.identity, entitlementsPath: entitlements, verbose: verbose })

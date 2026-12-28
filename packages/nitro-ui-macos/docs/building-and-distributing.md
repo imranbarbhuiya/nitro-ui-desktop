@@ -91,6 +91,8 @@ Every build copies `macos/Info.plist`, or the file set in [`infoPlist`](configur
 | `LSMinimumSystemVersion` | `minimumMacOS` |
 | `CFBundleIconFile` | `"AppIcon"`, when an icon was installed |
 
+The widget extension's `CFBundleVersion` is also `buildNumber` in a build signed with `--sign`. Other builds append a number that changes with the widgets' metadata, because macOS reads the widget list again only for a new version.
+
 Change these values in `macos/config.json`, not in `Info.plist`; a build overwrites them. For one URL scheme, set [`scheme`](configuration.md#appjson) in `app.json`. Add every other key, such as document types and usage descriptions, directly to `macos/Info.plist`. For example, these entries let the app receive `myapp://` links with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app):
 
 ```xml

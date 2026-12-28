@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCapture } from '#tooling/run'
-import { widgetDataLocation, widgetEntitlements, widgetInfoPlist } from '../src/build'
+import { widgetBuildVersion, widgetDataLocation, widgetEntitlements, widgetInfoPlist } from '../src/build'
 import { checkUniqueWidgets, findWidgetFiles, prepareWidgets, readWidgetDeclaration, widgetsSwiftSource, type WidgetDeclaration } from '../src/widgets'
 import { notMacOS } from './macosOnly'
 
@@ -71,7 +71,7 @@ describe('widget Swift source', () => {
 })
 
 describe('widget extension files', () => {
-  const app = { name: 'A & B', bundleId: 'com.example.app', version: '1.2.3', buildNumber: '7', minimumMacOS: '13.0' }
+  const app = { name: 'A & B', bundleId: 'com.example.app', version: '1.2.3', minimumMacOS: '13.0' }
 
   async function parsed(plist: string): Promise<unknown> {
     const directory = await mkdtemp(join(tmpdir(), 'nitro-widget-plist-'))
@@ -92,12 +92,22 @@ describe('widget extension files', () => {
     expect(widgetDataLocation({ bundleId: 'com.example.app' }, true)).toEqual(directory)
   })
 
+  test('a local build gets a new version when the widgets change, and a signed build keeps the build number', () => {
+    const version = widgetBuildVersion('7', [steps], false)
+    expect(version).toMatch(/^7\.\d{1,6}$/)
+    expect(widgetBuildVersion('7', [steps], false)).toBe(version)
+    expect(widgetBuildVersion('7', [steps, { ...steps, kind: 'other' }], false)).not.toBe(version)
+    expect(widgetBuildVersion('1.2.3', [steps], false)).toMatch(/^1\.2\.\d{1,6}$/)
+    expect(widgetBuildVersion('1.2.3', [steps], true)).toBe('1.2.3')
+  })
+
   test.skipIf(notMacOS)('the Info.plist has what macOS needs to register the extension', async () => {
-    expect(await parsed(widgetInfoPlist(app, widgetDataLocation(app, false)))).toMatchObject({
+    expect(await parsed(widgetInfoPlist(app, widgetDataLocation(app, false), '7.42'))).toMatchObject({
       CFBundleDisplayName: 'A & B',
       CFBundleIdentifier: 'com.example.app.widgets',
       CFBundlePackageType: 'XPC!',
       CFBundleSupportedPlatforms: ['MacOSX'],
+      CFBundleVersion: '7.42',
       LSMinimumSystemVersion: '13.0',
       NitroUIWidgetData: 'Library/Application Support/com.example.app/NitroWidgets',
       NSExtension: { NSExtensionPointIdentifier: 'com.apple.widgetkit-extension' },
