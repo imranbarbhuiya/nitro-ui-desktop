@@ -380,8 +380,12 @@ private:
 void openFromWidget(const winrt::hstring& data) {
   winrt::Windows::Data::Json::JsonObject values;
   if (winrt::Windows::Data::Json::JsonObject::TryParse(data, values) && values.HasKey(L"url")) {
-    windows::shell::openUrl(renderer::toUtf8(values.GetNamedString(L"url")), windows::shell::UrlApi::Linking)
-        .addOnRejectedListener([](const std::exception_ptr& error) { report("Could not open a widget's link: " + message(error)); });
+    const auto url = renderer::toUtf8(values.GetNamedString(L"url"));
+    auto opening = windows::shell::openUrl(url, windows::shell::UrlApi::Linking);
+    opening.addOnResolvedListener([url](bool opened) {
+      if (!opened) report("No app opened a widget's link: " + url);
+    });
+    opening.addOnRejectedListener([](const std::exception_ptr& error) { report("Could not open a widget's link: " + message(error)); });
     return;
   }
   wchar_t id[APPLICATION_USER_MODEL_ID_MAX_LENGTH];
