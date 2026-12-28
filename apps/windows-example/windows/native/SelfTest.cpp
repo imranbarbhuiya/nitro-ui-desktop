@@ -27,6 +27,7 @@
 #include "SheetHost.hpp"
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
+#include <dwmapi.h>
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopMenu.hpp>
@@ -1634,6 +1635,24 @@ private:
   }
 
   void checkAppearance(Done done) {
+    if (const auto window = AppHost::rootWindow()) {
+      BOOL darkTitleBar = FALSE;
+      const auto read = DwmGetWindowAttribute(window->native().hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+      record("appearance: the title bar opens in the system theme", SUCCEEDED(read) && (darkTitleBar != FALSE) == _darkAtLaunch,
+             format("title bar %s, app %s", darkTitleBar ? "dark" : "light", _darkAtLaunch ? "dark" : "light"));
+      const auto icon = [window](WPARAM kind) { return reinterpret_cast<HICON>(SendMessageW(window->native().hwnd, WM_GETICON, kind, 0)); };
+      ICONINFO info{};
+      BITMAP picture{};
+      const bool found = icon(ICON_SMALL) && icon(ICON_BIG) && GetIconInfo(icon(ICON_BIG), &info);
+      if (found) {
+        GetObjectW(info.hbmColor, sizeof(picture), &picture);
+        DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+      }
+      const int expected = GetSystemMetricsForDpi(SM_CXICON, GetDpiForWindow(window->native().hwnd));
+      record("appearance: the window has the icon from windows/config.json", found && picture.bmWidth == expected,
+             format("%ld px, expected %d", picture.bmWidth, expected));
+    }
     const bool target = !WinContext::isDark();
     const size_t eventsBefore = readJsReport().appearanceEvents.size();
     const std::string expected = target ? "dark" : "light";
