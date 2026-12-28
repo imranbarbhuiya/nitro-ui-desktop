@@ -1,6 +1,6 @@
 # ProgressIndicator
 
-A native `NSProgressIndicator`, shown as a bar or a spinner, for work that takes a while.
+A native progress indicator (`NSProgressIndicator` on macOS), shown as a bar or a spinner, for work that takes a while.
 
 Use a bar when you know how far along the work is, and an indeterminate spinner or bar when you don't.
 
@@ -59,7 +59,7 @@ interface ProgressIndicatorProps extends Omit<SharedViewProps, 'children'> {
 | `max` | `number` | `100` | Value when finished. |
 | `size` | `ControlSize` | `'regular'` | Control size. Use `'small'` for spinners inside text-sized rows. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 
 ```ts
 type ProgressVariant = 'bar' | 'spinner'

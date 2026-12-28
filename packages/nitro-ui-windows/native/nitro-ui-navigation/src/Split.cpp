@@ -1,6 +1,7 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
 #include "EscapeScope.hpp"
+#include "SidebarToggles.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -257,19 +258,6 @@ bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
   return false;
 }
 
-/** Whether `element` is in its window and shown: neither it nor an ancestor collapsed. */
-bool shown(const mux::UIElement& element) {
-  if (!SheetHost::inWindow(element)) {
-    return false;
-  }
-  for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (auto ui = node.try_as<mux::UIElement>(); ui != nullptr && ui.Visibility() == mux::Visibility::Collapsed) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /** The element with keyboard focus, if it is inside `outer`. */
 mux::UIElement focusedIn(const mux::UIElement& outer) {
   auto root = outer.XamlRoot();
@@ -283,11 +271,11 @@ void restoreFocus(HybridNavigationSplit& split, const mux::UIElement& focused) {
   auto remembered = state.rememberedFocus.get();
   const auto focusRemembered = [&] {
     state.rememberedFocus = nullptr;
-    return remembered != nullptr && shown(remembered) && remembered.Focus(mux::FocusState::Programmatic);
+    return remembered != nullptr && SheetHost::isShown(remembered) && remembered.Focus(mux::FocusState::Programmatic);
   };
   if (focused != nullptr && focusedIn(state.outer) != focused) {
     // The element that had focus lost it in the update.
-    if (shown(focused)) {
+    if (SheetHost::isShown(focused)) {
       // Moved, and shown where it went.
       focused.Focus(mux::FocusState::Programmatic);
       return;
@@ -302,7 +290,7 @@ void restoreFocus(HybridNavigationSplit& split, const mux::UIElement& focused) {
     }
     // Meanwhile the detail's Back button or its top screen has it, so the keys still reach the split.
     const auto details = split.detailScreens();
-    if (state.back.Visibility() == mux::Visibility::Visible && shown(state.back) && state.back.Focus(mux::FocusState::Programmatic)) {
+    if (state.back.Visibility() == mux::Visibility::Visible && SheetHost::isShown(state.back) && state.back.Focus(mux::FocusState::Programmatic)) {
       state.parkedFocus = winrt::make_weak(state.back.as<mux::UIElement>());
       return;
     }
@@ -313,7 +301,7 @@ void restoreFocus(HybridNavigationSplit& split, const mux::UIElement& focused) {
         }
       }
     }
-  } else if (remembered != nullptr && shown(remembered)) {
+  } else if (remembered != nullptr && SheetHost::isShown(remembered)) {
     // Only while focus is still where it was parked (or nowhere): one the user moved since (to a detail field they are
     // typing in, say) stays where they put it, and the remembered element is forgotten.
     auto root = state.outer.XamlRoot();
@@ -452,6 +440,13 @@ HybridNavigationSplit::HybridNavigationSplit()
         }
       });
     }
+  });
+  renderer::SidebarToggles::add(outer, [weakState = std::weak_ptr<SplitNative>(state)] {
+    const auto held = weakState.lock();
+    const auto self = held == nullptr ? nullptr : held->owner.lock();
+    if (self == nullptr || self->_collapsed || self->sidebarScreen() == nullptr) return false;
+    self->setSidebarHidden(!self->_sidebarHidden);
+    return true;
   });
   // Once per press (BackInput.hpp): a stack inside the detail that popped took it.
   state->pointerPressed = winrt::box_value(mux::Input::PointerEventHandler(

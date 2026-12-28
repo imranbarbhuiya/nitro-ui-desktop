@@ -29,7 +29,9 @@ Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-window
 
 [`useDesktopInteraction`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/interactions.md) adds hover, cursors, tooltips, right and middle clicks, keyboard focus and drag and drop to a view. Use `attachDesktopInteraction()` outside React. For outgoing file drags, pass absolute paths to existing files or folders on local drives.
 
-`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and AppKit controls.
+`Button`, `Slider`, `DatePicker`, `SourceList`, `WindowToolbar` and the other [native controls](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/controls/index.md) are WinUI 3 controls on Windows, with the same props as on macOS.
+
+`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, tray symbols and the `'copy'` cursor.
 
 ## Requirements
 

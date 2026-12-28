@@ -622,7 +622,7 @@ private:
       _context->SetTransform(before);
       return;
     }
-    const wchar_t glyph = symbolGlyph(image.systemName);
+    const wchar_t glyph = renderer::symbolGlyph(image.systemName);
     if (glyph == 0) {
       Logger::log(LogLevel::Warning, "Widgets", "The SF Symbol \"%s\" has no Segoe Fluent icon on Windows, so it is left blank.", image.systemName.c_str());
       return;

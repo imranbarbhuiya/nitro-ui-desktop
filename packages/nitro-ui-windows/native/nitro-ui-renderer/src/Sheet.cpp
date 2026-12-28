@@ -906,6 +906,9 @@ void SheetHost::updateCoverage(const controls::Grid& host) {
   if (const auto menu = windowMenuSlot(host)) {
     menu.IsEnabled(!top);
   }
+  if (const auto toolbar = windowToolbarSlot(host)) {
+    toolbar.IsEnabled(!top);
+  }
   const auto list = sheets();
   for (const auto& weak : list) {
     if (auto sheet = weak.lock(); sheet != nullptr && sheet->_host == host && sheet->_closeButton != nullptr) {
@@ -948,9 +951,10 @@ void SheetHost::announceCoverage(const controls::Grid& host) {
     std::vector<std::pair<winrt::weak_ref<mux::UIElement>, bool>> now;
     std::vector<mux::UIElement> children;
     const auto menu = windowMenuSlot(host);
+    const auto toolbar = windowToolbarSlot(host);
     for (const auto& child : host.Children()) {
-      // The menu's own IsEnabled change already notifies its automation peer.
-      if (child == menu) continue;
+      // Their own IsEnabled change already notifies their automation peers.
+      if (child == menu || child == toolbar) continue;
       children.push_back(child);
     }
     for (const auto& child : children) {
@@ -1001,6 +1005,18 @@ bool SheetHost::covered(const mux::UIElement& element) {
 
 bool SheetHost::inWindow(const mux::UIElement& element) {
   return hostOf(element) != nullptr;
+}
+
+bool SheetHost::isShown(const mux::UIElement& element) {
+  if (!inWindow(element)) {
+    return false;
+  }
+  for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (auto ui = node.try_as<mux::UIElement>(); ui != nullptr && ui.Visibility() == mux::Visibility::Collapsed) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool SheetHost::requestDismissTopmost(const controls::Grid& host) {

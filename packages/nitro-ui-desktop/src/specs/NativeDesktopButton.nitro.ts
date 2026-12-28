@@ -13,7 +13,7 @@ export declare class NativeDesktopButton extends View {
   public constructor()
 
   title: string
-  /** macOS-only SF Symbol name. */
+  /** SF Symbol name. */
   symbolName?: string
   variant: DesktopButtonVariant
   role: DesktopButtonRole

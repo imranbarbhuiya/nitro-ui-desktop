@@ -81,7 +81,7 @@ interface SliderProps extends Omit<SharedViewProps, 'children'> {
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tintColor` | `ColorValue` | System accent | Color of the filled track. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onValueChange` | `(value: number) => void` | None | Called with the proposed value. |
 
 The slider is at least 140 points wide. Set `layout.width` to make it wider. See [Common props](index.md#common-props).

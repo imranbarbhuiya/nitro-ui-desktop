@@ -1,6 +1,6 @@
 # ComboBox
 
-A native `NSComboBox`: a text field with a list of suggestions people can pick from or type over.
+A native combo box (`NSComboBox` on macOS): a text field with a list of suggestions people can pick from or type over.
 
 Use a combo box when people usually choose from a known list but may enter something else, such as a tag, a font size, or a status.
 
@@ -66,7 +66,7 @@ interface ComboBoxProps extends Omit<SharedViewProps, 'children'> {
 | `disabled` | `boolean` | `false` | Dims the field and ignores input. |
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `accessibilityLabel` | `string` | None | VoiceOver label. |
+| `accessibilityLabel` | `string` | None | Screen reader label. |
 | `onValueChange` | `(value: string) => void` | None | Called with the proposed text. |
 | `onSubmit` | `(value: string) => void` | None | Called when editing ends. |
 

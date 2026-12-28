@@ -1,6 +1,6 @@
 # Checkbox
 
-A native checkbox (`NSButton` with the checkbox type) with a label and an optional mixed state.
+A native checkbox with a label and an optional mixed state.
 
 Use a checkbox for an option in a form or a settings list, and for a "select all" box that shows when only some items are selected.
 
@@ -44,7 +44,7 @@ const allSelected = selectedCount === notes.length
 
 When someone clicks a mixed box, `onChange` receives whether the box would be checked next. Decide the new state in your handler, then derive `mixed` and `checked` from it, as above.
 
-`tintColor` colors the check mark.
+`tintColor` colors the box when it is checked or mixed.
 
 ## Props
 

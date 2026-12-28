@@ -33,9 +33,10 @@ class WinView : public HybridViewStub {
 public:
   /**
    The XAML behind the view. `Scroll` is a ScrollViewer (in a Grid that draws background and border) whose content is
-   the panel the children go into; `TextInput` is a TextBox in such a Grid.
+   the panel the children go into; `TextInput` is a TextBox in such a Grid. `Control` is such a Grid alone, into which a
+   subclass puts a WinUI control.
    */
-  enum class Kind { Container, Label, Image, Scroll, TextInput };
+  enum class Kind { Container, Label, Image, Scroll, TextInput, Control };
   explicit WinView(Kind kind);
   ~WinView() override;
 

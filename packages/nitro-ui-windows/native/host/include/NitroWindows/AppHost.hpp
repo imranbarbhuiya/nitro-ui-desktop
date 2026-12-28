@@ -4,6 +4,8 @@
 #include <memory>
 #include <string>
 
+struct HWND__;
+
 namespace margelo::nitro::renderer {
 class HybridWindow;
 class WinView;
@@ -52,6 +54,8 @@ public:
   static void after(double milliseconds, std::function<void()> task);
   /** Renders the root window's content in-process to a PNG at `path`, then calls `done(succeeded)`. */
   static void saveScreenshot(const std::wstring& path, std::function<void(bool succeeded)> done);
+  /** The same for any open window of the app. */
+  static void saveScreenshot(HWND__* window, const std::wstring& path, std::function<void(bool succeeded)> done);
   /** The view tree with native frames, window frames and Starlight's frames, as JSON (the `dump` test step). */
   static std::string dumpViews();
 

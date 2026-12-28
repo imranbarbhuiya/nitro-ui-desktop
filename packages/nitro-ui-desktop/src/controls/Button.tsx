@@ -48,7 +48,7 @@ const DesktopButtonHost = registerView('DesktopButton', () => new NativeDesktopB
 
 export interface ButtonProps extends Omit<SharedViewProps, 'children'> {
   title?: string
-  /** macOS-only SF Symbol name (e.g. `'plus'`, `'sidebar.leading'`). */
+  /** SF Symbol name (e.g. `'plus'`, `'sidebar.leading'`). */
   symbolName?: string
   /** Visual variant. `'glass'` uses AppKit's glass bezel on macOS 26+. Defaults to `'push'`. */
   variant?: DesktopButtonVariant

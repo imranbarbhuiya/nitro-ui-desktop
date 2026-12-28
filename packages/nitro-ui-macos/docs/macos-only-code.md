@@ -2,7 +2,7 @@
 
 Run code only on macOS while the same `src/` tree keeps building for Windows, iOS and Android.
 
-For code shared across all four platforms, use the [guards from `nitro-ui-desktop`](#guard-nitro-ui-desktop). Use `isDesktopSupported()` for shared desktop APIs and `isMacOS()` for AppKit.
+For code shared across all four platforms, use the [guards from `nitro-ui-desktop`](#guard-nitro-ui-desktop). Use `isDesktopSupported()` for shared desktop APIs and native controls, and `isMacOS()` for what only macOS has.
 
 ## Branch on the platform
 
@@ -101,12 +101,12 @@ DesktopMenu.setApplicationMenu is not supported on platform 'ios'.
 DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'android').
 ```
 
-Rendering a [native control](controls/index.md) such as `Button` on Windows, iOS or Android fails when NitroUI creates the view. These controls require AppKit.
+Rendering a [native control](controls/index.md) such as `Button` on iOS or Android fails when NitroUI creates the view.
 
-Guard AppKit controls and macOS features with `isMacOS()`. These include activation policy, named pasteboards, Dock menus, tray titles, SF Symbols and the [`'copy'` cursor](desktop-apis/interactions.md#cursors).
+Guard macOS features with `isMacOS()`. These include activation policy, named pasteboards, Dock menus, tray titles, tray symbols and the [`'copy'` cursor](desktop-apis/interactions.md#cursors).
 
 ```tsx
-import { Button, DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
+import { Button, DesktopApp, isDesktopSupported } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
 
 export function updateBadge(unread: number) {
@@ -118,7 +118,7 @@ export function InboxHeader({ onRefresh }: { onRefresh: () => void }) {
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text fontWeight="semibold">Inbox</Text>
-      {isMacOS() ? <Button title="Refresh" symbolName="arrow.clockwise" onPress={onRefresh} /> : null}
+      {isDesktopSupported() ? <Button title="Refresh" symbolName="arrow.clockwise" onPress={onRefresh} /> : null}
     </View>
   )
 }
@@ -136,7 +136,7 @@ function assertMacOSSupported(feature: string): void
 | Function | Returns or does |
 | --- | --- |
 | `isDesktopSupported()` | `true` on macOS and Windows. |
-| `isMacOS()` | `true` on macOS. Use it for features that only exist on macOS, such as the Dock menu, activation policy and SF Symbol icons. |
+| `isMacOS()` | `true` on macOS. Use it for features that only exist on macOS, such as the Dock menu and activation policy. |
 | `assertDesktopSupported(feature)` | Throws `` `${feature} is not supported on platform '<os>'.` `` when `isDesktopSupported()` is `false`. |
 | `assertMacOSSupported(feature)` | Throws `` `${feature} is only supported on macOS (current platform: '<os>').` `` when `isMacOS()` is `false`. |
 

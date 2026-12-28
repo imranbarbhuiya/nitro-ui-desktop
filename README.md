@@ -11,12 +11,12 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and
 | Package | What it is |
 | --- | --- |
 | [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, [widgets](packages/nitro-ui-macos/docs/widgets.md), dev tools, bundler plugin, and CLI |
-| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell, shortcuts and drag and drop on both platforms. Native AppKit controls on macOS |
+| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell, shortcuts, drag and drop and native controls on both platforms |
 | [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, [widgets](packages/nitro-ui-macos/docs/widgets.md#on-windows), dev tools, bundler plugin and CLI for x64 and ARM64. See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
 
 ## Start
 
-For Windows, follow the [Windows setup guide](packages/nitro-ui-windows/README.md#requirements). Try the [example app's Desktop tab](apps/windows-example#desktop-tab) to open a second window, drag a note or add a tray icon. In shared code, use `isDesktopSupported()` for desktop APIs and `isMacOS()` for AppKit controls.
+For Windows, follow the [Windows setup guide](packages/nitro-ui-windows/README.md#requirements). Try the [example app's Desktop tab](apps/windows-example#desktop-tab) to open a second window, drag a note or add a tray icon. In shared code, use `isDesktopSupported()` for desktop APIs and native controls.
 
 The macOS target requires Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+, which runs NitroUI's CLI and dev server. Your app's dependencies can still be installed with npm or pnpm.
 
@@ -47,7 +47,7 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 - [macOS-only code](packages/nitro-ui-macos/docs/macos-only-code.md) — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
 - [Widgets](packages/nitro-ui-macos/docs/widgets.md) — widgets on the Mac desktop, in Notification Center and on the Windows Widgets Board, from the same files as on iOS
 - [Desktop APIs](packages/nitro-ui-macos/docs/desktop-apis/index.md) — windows, menus, menu bar icon, dialogs, clipboard, notifications, shell, shortcuts, drag and drop
-- [Native controls](packages/nitro-ui-macos/docs/controls/index.md) — AppKit controls as React components
+- [Native controls](packages/nitro-ui-macos/docs/controls/index.md) — AppKit and WinUI 3 controls as React components
 - [Native modules on macOS](packages/nitro-ui-macos/docs/native-modules.md) — autolinking, overrides, tested libraries, writing macOS modules
 - [Building and distributing](packages/nitro-ui-macos/docs/building-and-distributing.md) — Release builds, icons, signing, `.dmg`, notarization
 - [Troubleshooting](packages/nitro-ui-macos/docs/troubleshooting.md) — error messages and fixes

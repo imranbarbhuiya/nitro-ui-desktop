@@ -16,6 +16,8 @@ struct NativeWindow {
   mux::Controls::Grid host{nullptr};
   /** Created on first use, below any sheets and the dev tools. */
   mux::Controls::ContentControl menuSlot{nullptr};
+  /** Under the menu, for the desktop package's window toolbar. Created on first use too. */
+  mux::Controls::ContentControl toolbarSlot{nullptr};
   HWND hwnd = nullptr;
   /** The window, cleared by its destructor (on any thread) so event handlers stop reaching it. */
   HandlerOwner<HybridWindow> owner;
@@ -27,6 +29,7 @@ struct NativeWindow {
   mux::SizeChangedEventHandler resizeContent{nullptr};
   mux::FrameworkElement::SizeChanged_revoker sizeChanged;
   mux::FrameworkElement::SizeChanged_revoker menuSizeChanged;
+  mux::FrameworkElement::SizeChanged_revoker toolbarSizeChanged;
   mux::FrameworkElement::Loaded_revoker loaded;
   mux::FrameworkElement::ActualThemeChanged_revoker actualThemeChanged;
   mux::UIElement::PreviewKeyDown_revoker previewKeyDown;
@@ -42,10 +45,16 @@ HWND windowForRoot(const mux::XamlRoot& root);
 mux::Controls::Grid windowHost(HWND hwnd);
 /** Mounts a menu above the root view, or removes it for nullptr. UI thread only. */
 void setWindowMenu(HWND hwnd, const mux::FrameworkElement& bar);
-/** Keeps menu items clear of the caption buttons after a title bar or display change. */
+/** Mounts a toolbar between the menu and the root view, or removes it for nullptr. UI thread only. */
+void setWindowToolbar(HWND hwnd, const mux::FrameworkElement& bar);
+/** What the window's toolbar slot shows, or nullptr. */
+mux::FrameworkElement windowToolbar(HWND hwnd);
+/** Keeps the menu, or a toolbar without one above it, clear of the caption buttons after a title bar or display change. */
 void updateWindowMenuInsets(HWND hwnd);
 /** The menu slot, if the window has one. A modal sheet disables its controls as a group. */
 mux::Controls::ContentControl windowMenuSlot(const mux::Controls::Grid& host);
+/** The toolbar slot, if the window has one: under a sheet it is disabled like the menu. */
+mux::Controls::ContentControl windowToolbarSlot(const mux::Controls::Grid& host);
 /** Whether WinUI needs this key for the focused menu, before controller listeners or menu shortcuts. */
 bool isMenuNavigationKey(const mux::DependencyObject& source, const mux::Controls::Grid& host, winrt::Windows::System::VirtualKey key);
 
