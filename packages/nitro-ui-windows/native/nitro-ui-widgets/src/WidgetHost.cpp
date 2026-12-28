@@ -493,7 +493,7 @@ int previewWidgets(const WidgetScript& script, const std::filesystem::path& dire
     std::filesystem::create_directories(directory);
     script.load();
     for (const auto& widget : declaredWidgets()) {
-      for (const auto& [family, shown] : {std::pair(WidgetFamily::SMALL, widget.small), std::pair(WidgetFamily::MEDIUM, widget.medium), std::pair(WidgetFamily::LARGE, widget.large)}) {
+      for (const auto& [family, shown] : {std::pair(WidgetFamily::SMALL, widget.hasSmall), std::pair(WidgetFamily::MEDIUM, widget.hasMedium), std::pair(WidgetFamily::LARGE, widget.hasLarge)}) {
         if (!shown) continue;
         const std::string kind = widget.kind;
         try {
