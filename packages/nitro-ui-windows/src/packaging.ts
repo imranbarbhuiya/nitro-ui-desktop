@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
+import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
-import type { WidgetDeclaration } from '#tooling/widgetSource'
+import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
@@ -15,8 +16,8 @@ import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, vsCppComponentName, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
-import { WIDGET_PROVIDER_ARGUMENT } from './widgets'
-import { restorePackages, tarExecutable, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
+import { WIDGET_PROVIDER_ARGUMENT, widgetBundleName } from './widgets'
+import { restorePackages, tarExecutable, WIDGETS_PACKAGE, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
 
 export type PackageFormat = 'zip' | 'msix' | 'folder'
 
@@ -462,11 +463,11 @@ export function vcRuntimeNote(crtFolder: string, files: readonly string[]): stri
  * package's licence and notices (WinUI's NOTICE.txt included), WebView2's licence and notice when its DLL ships, and a
  * note on the C++ runtime. Names are `<package>.<file>`.
  */
-async function addLicenses(layout: string, packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<string[]> {
+async function addLicenses(layout: string, runtimePackages: readonly string[], packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<string[]> {
   const licenses = join(layout, 'licenses')
   await mkdir(licenses, { recursive: true })
   const written: string[] = []
-  const sources: string[] = [...RUNTIME_PACKAGES]
+  const sources: string[] = [...runtimePackages]
   if (await fileExists(join(layout, 'Microsoft.Web.WebView2.Core.dll'))) sources.push('Microsoft.Web.WebView2')
   for (const id of sources) {
     const directory = packages.get(id)
@@ -578,11 +579,13 @@ async function packagingTools(root: string, arch: WindowsArch): Promise<Packagin
  * resources into `resources.pri` under `indexName`, and writes the licences of what it copied into `licenses\`.
  * Returns the runtime's classes.
  */
-async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; arch: WindowsArch; verbose?: boolean }): Promise<InProcessServer[]> {
-  const packages = await restorePackages(WINDOWS_APP_SDK_PACKAGES)
+async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; arch: WindowsArch; widgets: boolean; verbose?: boolean }): Promise<{ servers: InProcessServer[]; proxyStubs: string[] }> {
+  const packages = await restorePackages(options.widgets ? [...WINDOWS_APP_SDK_PACKAGES, WIDGETS_PACKAGE] : WINDOWS_APP_SDK_PACKAGES)
+  const proxyStubs: string[] = []
+  const runtimePackages: string[] = options.widgets ? [...RUNTIME_PACKAGES, WIDGETS_PACKAGE.id] : [...RUNTIME_PACKAGES]
   const servers: InProcessServer[] = []
   const priFiles: string[] = []
-  for (const id of RUNTIME_PACKAGES) {
+  for (const id of runtimePackages) {
     const directory = packages.get(id)
     if (directory === undefined) throw new Error(`Internal error: ${id} was not restored.`)
     const framework = join(directory, 'runtimes-framework')
@@ -592,7 +595,14 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
       filter: (source) => EXCLUDED_RUNTIME_FILES.has(basename(source).toLowerCase()) === false,
     })
     priFiles.push(...(await readdir(native)).filter((file) => file.toLowerCase().endsWith('.pri')))
-    servers.push(...parseFragment(await readFile(join(framework, 'package.appxfragment'), 'utf8')))
+    const fragment = await readFile(join(framework, 'package.appxfragment'), 'utf8')
+    servers.push(...parseFragment(fragment))
+    if (id === WIDGETS_PACKAGE.id) {
+      proxyStubs.push(...parseProxyStubs(fragment))
+      // The Widgets Board calls the provider through this metadata. Without it, adding a widget fails.
+      const metadata = 'Microsoft.Windows.Widgets.winmd'
+      await cp(join(directory, 'metadata', metadata), join(layout, metadata))
+    }
   }
   if ((await fileExists(join(layout, 'resources.pri'))) === true) {
     throw new Error('The build output already has a resources.pri, which packaging would replace.')
@@ -617,8 +627,8 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
   }
   // packagingTools has checked that the redist holds all of crtFilesFor(arch), and kept only the DLLs an `arch` process loads.
   for (const file of tools.crtFiles) await cp(join(tools.crtDirectory, file), join(layout, file))
-  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: tools.crtFiles })
-  return presentServers(servers, await readdir(layout))
+  await addLicenses(layout, runtimePackages, packages, { folder: basename(tools.crtDirectory), files: tools.crtFiles })
+  return { servers: presentServers(servers, await readdir(layout)), proxyStubs: proxyStubs }
 }
 
 async function sign(file: string, thumbprint: string, tools: PackagingTools, options: { timestampUrl?: string; verbose?: boolean; root: string }): Promise<void> {
@@ -633,6 +643,9 @@ async function sign(file: string, thumbprint: string, tools: PackagingTools, opt
     throw new Error(`signtool could not sign ${displayPath(file)}:\n${output}${hint}`)
   }
 }
+
+/** What a build linked and bundled, from its record. */
+const recordedFeaturesSchema = z.object({ desktop: z.boolean(), widgets: z.array(widgetDeclarationSchema) })
 
 /**
  * The Release executable `--skip-build` packages, refused unless `build` recorded its output (the executable, main.hbc,
@@ -659,8 +672,8 @@ async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch
   const current = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(join(executable, '..'), config) })
   const problem = outputStampProblem(recorded, current, displayPath(executable))
   if (problem !== undefined) throw new Error(problem)
-  const desktop = recorded !== null && typeof recorded === 'object' && 'desktop' in recorded && recorded.desktop === true
-  return { executablePath: executable, desktop: desktop, config: config, configuration: 'Release', arch: arch }
+  const features = recordedFeaturesSchema.parse(recorded)
+  return { executablePath: executable, desktop: features.desktop, widgets: features.widgets, config: config, configuration: 'Release', arch: arch }
 }
 
 /**
@@ -752,8 +765,11 @@ async function packageLocked(options: PackageOptions, password: string | undefin
   await rm(layout, { recursive: true, force: true })
   await mkdir(layout, { recursive: true })
   await copyBuildOutput(join(executable, '..'), layout, config)
+  // The Widgets Board reads widgets from an installed package only.
+  const widgets = msix ? built.widgets : []
+  if (widgets.length === 0) await rm(join(layout, widgetBundleName(true)), { force: true })
   // An MSIX's resource map is named after the package; an unpackaged app's after the app.
-  const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, arch: arch, verbose: options.verbose })
+  const { servers, proxyStubs } = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, arch: arch, widgets: widgets.length > 0, verbose: options.verbose })
   // One architecture throughout: an x64 DLL in an ARM64 app (or the reverse) would fail only when something loads it.
   const foreign = await foreignBinaries(layout, arch)
   if (foreign.length > 0) {
@@ -772,7 +788,13 @@ async function packageLocked(options: PackageOptions, password: string | undefin
       if (await fileExists(override)) await cp(override, join(assets, file))
       else await writeFile(join(assets, file), placeholderLogo(size))
     }
-    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers, arch: arch, desktop: built.desktop }))
+    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({
+      config: config,
+      servers: servers,
+      arch: arch,
+      desktop: built.desktop,
+      widgets: widgets.length === 0 ? undefined : { declarations: widgets, proxyStubs: proxyStubs },
+    }))
     artifact = join(dist, `${base}.msix`)
     await rm(artifact, { force: true })
     await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })

@@ -48,6 +48,13 @@ export const WINDOWS_APP_SDK_PACKAGES: readonly PinnedPackage[] = [
   },
 ]
 
+/** Restored only for apps with nitro-ui-widgets: the Widgets Board's API. */
+export const WIDGETS_PACKAGE: PinnedPackage = {
+  id: 'Microsoft.WindowsAppSDK.Widgets',
+  version: WINDOWS_APP_SDK_VERSION,
+  sha512: '7V09G5mZXpUZKCnh5PeriapXnSTG79XC/QaEANhoLx31yfH26BmKqpE1AT5//FLSSE0W7KMAYwsFRArMDEWjIQ==',
+}
+
 export function nupkgFileName(pin: Pick<PinnedPackage, 'id' | 'version'>): string {
   return `${pin.id.toLowerCase()}.${pin.version.toLowerCase()}.nupkg`
 }
@@ -181,6 +188,7 @@ export async function windowsAppSdkWinmds(packages: ReadonlyMap<string, string>)
     // 10.0.18362.0 is the newest metadata flavor the package ships, for SDKs from 19H1 on.
     ...(await winmdsIn(join(directory('Microsoft.WindowsAppSDK.InteractiveExperiences'), 'metadata', '10.0.18362.0'))),
     join(directory('Microsoft.Web.WebView2'), 'lib', 'Microsoft.Web.WebView2.Core.winmd'),
+    ...(packages.has(WIDGETS_PACKAGE.id) ? await winmdsIn(join(directory(WIDGETS_PACKAGE.id), 'metadata')) : []),
   ]
 }
 

@@ -123,6 +123,8 @@ const optionalAppConfigSchema = z.object({
     plugins: z.array(bundlerPluginEntrySchema).default([]),
   }).prefault({}),
   modules: z.array(z.string().min(1)).default(['Modules/*']),
+  scheme: z.string().min(1).optional(),
+  widgets: z.string().min(1).default('widgets'),
   // The dev server `start` runs takes the iOS project for its `i` key.
   ios: z.object({
     project: z.string().min(1).default('ios/NitroUI.xcodeproj'),
@@ -140,6 +142,10 @@ export interface ResolvedWindowsConfig extends WindowsConfig {
   reactCompiler: boolean
   bundlerPlugins: BundlerPluginEntry[]
   modules: string[]
+  /** app.json's `scheme`, which makes a widget's paths such as `/events/42` into URLs. */
+  scheme?: string
+  /** app.json's `widgets`, the directory with the app's `*.widget.tsx` files. */
+  widgets: string
 }
 
 export function deriveAppId(appName: string): string {
@@ -194,5 +200,7 @@ export async function readWindowsConfig(root: string): Promise<ResolvedWindowsCo
     reactCompiler: appConfig.reactCompiler,
     bundlerPlugins: appConfig.bundler.plugins,
     modules: appConfig.modules,
+    scheme: appConfig.scheme,
+    widgets: appConfig.widgets,
   }
 }

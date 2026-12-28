@@ -214,10 +214,10 @@ describe('options', () => {
 })
 
 describe('build output', () => {
-  test('take only the executable, the bundle, the bootstrapper and assets, never what the app wrote while it ran', () => {
+  test('take only the executable, the bundles, the bootstrapper and assets, never what the app wrote while it ran', () => {
     expect(buildOutputAllowlist(config)).toEqual({
       required: ['ExampleApp.exe', 'main.hbc'],
-      optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll'],
+      optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll', 'widgets.hbc'],
       directories: ['assets'],
     })
     const all = Object.values(buildOutputAllowlist(config)).flat()

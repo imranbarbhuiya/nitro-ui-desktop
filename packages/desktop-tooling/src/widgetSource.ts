@@ -7,7 +7,7 @@ export const widgetFamilies = ['small', 'medium', 'large', 'extraLarge', 'access
 
 export type WidgetFamily = (typeof widgetFamilies)[number]
 
-const declarationSchema = z.object({
+export const widgetDeclarationSchema = z.object({
   kind: z.string().regex(/^[A-Za-z0-9._-]*[A-Za-z0-9][A-Za-z0-9._-]*$/, 'kind may only contain letters, digits, ".", "_" and "-", and needs a letter or digit'),
   displayName: z.string(),
   description: z.string(),
@@ -15,7 +15,7 @@ const declarationSchema = z.object({
   background: z.string().optional(),
 })
 
-export type WidgetDeclaration = z.infer<typeof declarationSchema>
+export type WidgetDeclaration = z.infer<typeof widgetDeclarationSchema>
 
 /** The app's `*.widget.tsx` files, sorted so generated code is stable. */
 export async function findWidgetFiles(root: string, directory: string): Promise<string[]> {
@@ -80,12 +80,12 @@ export function readWidgetDeclaration(source: string, file: string): WidgetDecla
     }
     const { key } = property.data
     const name = key.type === 'Identifier' ? key.name : key.value
-    if (name in declarationSchema.shape === false) continue
+    if (name in widgetDeclarationSchema.shape === false) continue
     const value = literalValue(property.data.value)
     if (value === undefined) throw new Error(`${displayPath(file)}: write \`${name}\` as a literal, so the build can read it.`)
     metadata[name] = value
   }
-  const parsed = declarationSchema.safeParse(metadata)
+  const parsed = widgetDeclarationSchema.safeParse(metadata)
   if (parsed.success === false) {
     const issues = parsed.error.issues.map((issue) => `  ${issue.path.join('.')}: ${issue.message}`)
     throw new Error(`Invalid widget in ${displayPath(file)}:\n${issues.join('\n')}`)

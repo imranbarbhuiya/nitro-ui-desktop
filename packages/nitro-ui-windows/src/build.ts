@@ -8,6 +8,7 @@ import { directoryExists, displayPath, fileExists, isMissingFile } from '#toolin
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
 import { stripAnsi } from '#tooling/toolOutput'
+import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, outputDirectoryFor, stageSuffix, type WindowsArch } from './arch'
 import { toolchainFileName } from './cmake'
 import type { ResolvedWindowsConfig } from './config'
@@ -18,6 +19,7 @@ import { prepareWindows, STAGE_DIRECTORY } from './prepare'
 import { withoutCertPassword } from './signing'
 import { removeStaged } from './staging'
 import { defaultJobs, findOnPath, findPython } from './toolchain'
+import { bundleWidgetsCommand, widgetBundleName } from './widgets'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 export type BuildArch = WindowsArch
@@ -42,6 +44,7 @@ export interface BuildOptions {
 export interface BuildResult {
   executablePath: string
   desktop: boolean
+  widgets: WidgetDeclaration[]
   config: ResolvedWindowsConfig
   configuration: BuildConfiguration
   arch: BuildArch
@@ -78,7 +81,7 @@ export function buildDirectoryName(configuration: BuildConfiguration, arch: Buil
 export function buildOutputAllowlist(config: Pick<ResolvedWindowsConfig, 'name'>): { required: string[]; optional: string[]; directories: string[] } {
   return {
     required: [`${config.name}.exe`, 'main.hbc'],
-    optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll'],
+    optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll', widgetBundleName(true)],
     directories: ['assets'],
   }
 }
@@ -92,6 +95,8 @@ export interface OutputStamp {
   cli: string
   /** Package the features actually linked into this executable, even if dependencies have since changed. */
   desktop: boolean
+  /** The widgets in the output's widget bundle, for the package's manifest. */
+  widgets: WidgetDeclaration[]
   windowsAppSdk: string
   config: string
   files: Record<string, string>
@@ -111,10 +116,11 @@ function sortedJson(value: unknown): string {
   return JSON.stringify(value)
 }
 
-export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; files: Record<string, string>; desktop?: boolean }): OutputStamp {
+export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; files: Record<string, string>; desktop?: boolean; widgets?: WidgetDeclaration[] }): OutputStamp {
   return {
     cli: options.cliVersion,
     desktop: options.desktop === true,
+    widgets: options.widgets ?? [],
     windowsAppSdk: WINDOWS_APP_SDK_VERSION,
     config: createHash('sha256').update(sortedJson(options.config)).digest('hex'),
     files: options.files,
@@ -417,19 +423,26 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   if (frameworkSource !== undefined) {
     workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', join(bundleDirectory, 'main.hbc.map'))
   }
+  const bundlerEnvironment = {
+    ...withoutCertPassword(process.env),
+    NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDirectory,
+    // A Release bundle compiles with the hermesc and shermes CMake uses, on an ARM64 PC too (preload.ts).
+    [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
+  }
   const bundleStarted = performance.now()
-  await run(workerArgs, {
-    cwd: root,
-    verbose: verbose,
-    env: {
-      ...withoutCertPassword(process.env),
-      NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDirectory,
-      // A Release bundle compiles with the hermesc and shermes CMake uses, on an ARM64 PC too (preload.ts).
-      [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
-    },
-  })
+  await run(workerArgs, { cwd: root, verbose: verbose, env: bundlerEnvironment })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
+  const widgetBundle = join(outputDirectory, widgetBundleName(options.release))
+  if (prepared.widgets.length === 0) {
+    await rm(widgetBundle, { force: true })
+  } else {
+    await mkdir(outputDirectory, { recursive: true })
+    await run(
+      bundleWidgetsCommand({ root: root, stageRoot: stageRoot, config: config, release: options.release, output: widgetBundle, envFile: options.envFile }),
+      { cwd: root, verbose: verbose, env: bundlerEnvironment },
+    )
+  }
 
   await options.beforeNativeBuild?.(executablePath(root, config, configuration, arch))
 
@@ -490,8 +503,8 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const executable = executablePath(root, config, configuration, arch)
   if ((await fileExists(executable)) === false) throw new Error(`Expected the built executable at ${displayPath(executable)}, but it is missing.`)
   const desktop = prepared.modules.some((module) => module.packageName === 'nitro-ui-desktop')
-  const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config), desktop: desktop })
+  const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config), desktop: desktop, widgets: prepared.widgets })
   await writeFile(outputStampPath(root, configuration, arch), `${JSON.stringify(record, null, 2)}\n`)
   console.log(`Built ${displayPath(executable)} (${configuration}, ${arch}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
-  return { executablePath: executable, desktop: desktop, config: config, configuration: configuration, arch: arch }
+  return { executablePath: executable, desktop: desktop, widgets: prepared.widgets, config: config, configuration: configuration, arch: arch }
 }

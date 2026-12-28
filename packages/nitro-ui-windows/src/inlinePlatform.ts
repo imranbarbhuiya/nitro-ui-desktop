@@ -8,7 +8,11 @@ export type BundlePlatform = 'ios' | 'android' | 'windows'
  * that leaves the tree lets go of what its loader gave it, but not of an `Image` object it shows, which without the
  * host config's dispose would stay until the garbage collector frees the view.
  */
-export const iosModules: readonly RegExp[] = rendererIOSModules
+export const iosModules: readonly RegExp[] = [
+  ...rendererIOSModules,
+  // These do nothing or throw off iOS, and Windows draws the same widgets on the Widgets Board.
+  /[\\/]nitro-ui-(?:widgets|swiftui)[\\/]src[\\/][^\\/]+\.ts$/,
+]
 
 /**
  * Replaces `Platform.OS` and `Platform.select(...)` for Windows bundles (falling back to `ios` when `windows` is absent)

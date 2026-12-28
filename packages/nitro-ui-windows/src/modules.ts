@@ -51,10 +51,9 @@ export const DEBUG_MODULES = ['nitro-ui-dev'] as const
 
 /**
  * Packages with a nitro.json that the Windows build doesn't link as app modules: the Debug-only dev tools (linked as
- * DEBUG_MODULES instead), the CLI packages, and the WidgetKit packages, whose JavaScript calls native code only on iOS and
- * macOS.
+ * DEBUG_MODULES instead), the CLI packages, and nitro-ui-swiftui, which only widgets use (linked with nitro-ui-widgets).
  */
-export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-swiftui', 'nitro-ui-widgets', 'nitro-ui-windows'])
+export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-swiftui', 'nitro-ui-windows'])
 
 // The desktop package keeps its config out of mobile autolinking. Only its staged Windows copy gets a nitro.json.
 function nitroConfigName(packageName: string): string {
@@ -96,6 +95,14 @@ const appManifestSchema = z.object({
   dependencies: z.record(z.string(), z.string()).optional(),
   optionalDependencies: z.record(z.string(), z.string()).optional(),
 })
+
+/** nitro-ui-swiftui, whose view trees nitro-ui-widgets passes to native code. The app itself doesn't depend on it. */
+async function widgetTreeModule(widgets: WindowsModule, root: string): Promise<WindowsModule> {
+  const directory = tryPackageDirectory('nitro-ui-swiftui', [widgets.directory, root])
+  const module = directory === undefined ? undefined : await toModule('nitro-ui-swiftui', directory, false)
+  if (module === undefined) throw new Error('nitro-ui-widgets needs nitro-ui-swiftui, which is not installed. Run `bun install`.')
+  return module
+}
 
 /** Directories matching the app's `modules` patterns (app.json, `Modules/*` by default) that are packages. */
 async function localModuleDirectories(root: string, patterns: readonly string[]): Promise<string[]> {
@@ -188,6 +195,7 @@ export async function discoverModules(options: {
       continue
     }
     if (module.packageName === 'nitro-ui-desktop') await verifyDesktopPackageVersion(module.directory)
+    if (module.packageName === 'nitro-ui-widgets') modules.push(await widgetTreeModule(module, root))
     modules.push(module)
   }
   return { modules: modules, skipped: skipped }
