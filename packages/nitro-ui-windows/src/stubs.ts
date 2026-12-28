@@ -1,8 +1,8 @@
 /**
- * Throwing C++ implementations for spec classes that have no Windows implementation yet.
+ * Throwing C++ implementations for spec classes that have no Windows implementation.
  *
  * For every `Hybrid<X>Spec` the Windows nitrogen pass emits, this writes `Hybrid<X>Stub`: a mixin overriding the spec's
- * own pure virtuals with `throw "<X>.<member> is not implemented on Windows yet"`. For every implementation class the
+ * own pure virtuals with `throw "<X>.<member> has no Windows implementation"`. For every implementation class the
  * bindings reference (`Hybrid<X>`) that the Windows target doesn't provide, it writes `Hybrid<X>.hpp`: the final class
  * combining the stubs of the spec and all its parent specs (across libraries, such as a navigation view inheriting the
  * renderer's View), with throwing constructors and static members.
@@ -194,7 +194,7 @@ ${members}
         ancestor.namespace === library.namespace ? `public Hybrid${ancestor.name}Stub` : `public ::margelo::nitro::${ancestor.namespace}::Hybrid${ancestor.name}Stub`,
       )
       const body = `
-/** ${name} has no Windows implementation yet: every member throws. */
+/** ${name} has no Windows implementation: every member throws. */
 class ${implementation} final : ${bases.join(', ')} {
 public:
 ${constructors.length > 0 ? constructors.join('\n') : `  ${implementation}() = delete;`}

@@ -23,6 +23,7 @@ describe('agent skill and AGENTS.md installation', () => {
     expect(content).toContain('node_modules/nitro-ui-macos/docs/macos-only-code.md')
     expect(content).toContain('node_modules/nitro-ui-macos/docs/cli.md')
     expect(content).toContain('node_modules/nitro-ui-macos/docs/configuration.md')
+    expect(content).toContain('node_modules/nitro-ui-macos/docs/widgets.md')
     expect(content).toContain('node_modules/nitro-ui-macos/docs/desktop-apis/index.md')
     expect(content).toContain('node_modules/nitro-ui-macos/docs/controls/index.md')
     expect(content).toContain('node_modules/nitro-ui-macos/docs/native-modules.md')

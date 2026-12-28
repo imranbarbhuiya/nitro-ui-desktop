@@ -28,10 +28,10 @@ export function Scenery({ sky }: { readonly sky: Sky }) {
 const lighting = { Morning: Sun, Sunset, Night: Moon };
 
 const devices = [
-	{ id: 'mac', name: 'macOS', status: 'Stable' },
+	{ id: 'mac', name: 'macOS' },
 	{ id: 'ios', name: 'iOS' },
 	{ id: 'android', name: 'Android' },
-	{ id: 'win', name: 'Windows', status: project.windowsStatus },
+	{ id: 'win', name: 'Windows' },
 ] as const;
 const illustrated = devices.map((device) => ({ ...device, src: deviceArt(device.id) }));
 
@@ -42,8 +42,7 @@ export function Hero({ onExplore }: { readonly onExplore: (platform: Device) => 
 			<Scenery sky={sky} />
 			<div className="wrap summit">
 				<a className="release-note" href={repositoryUrl + '/releases/tag/v' + project.version}>
-					<b>v{project.version}</b> {project.windowsDesktop ? 'Windows support is stable' : 'Windows is in beta'}{' '}
-					<ArrowUpRight size={14} />
+					<b>v{project.version}</b> Widgets on macOS <ArrowUpRight size={14} />
 				</a>
 				<h1 id="hero-title">{site.tagline}.</h1>
 				<p>
@@ -70,10 +69,7 @@ export function Hero({ onExplore }: { readonly onExplore: (platform: Device) => 
 						onClick={() => onExplore(device.id)}
 					>
 						<img alt="" height={192} src={device.src} width={192} />
-						<span>
-							{device.name}
-							{'status' in device ? <small>{device.status}</small> : null}
-						</span>
+						<span>{device.name}</span>
 					</a>
 				))}
 			</nav>

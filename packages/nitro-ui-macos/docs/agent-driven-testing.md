@@ -12,7 +12,7 @@ NitroUI renders AppKit views that report themselves to macOS accessibility: a vi
 
 ## e2e
 
-[e2e](https://github.com/e2e-inc/e2e) runs end-to-end tests written against `screen` and `expect`, and its desktop engine, `@e2e-dev/desktop`, drives native macOS apps through the accessibility tree. **The desktop engine is experimental**: its options and behavior can change in any release, so pin it to an exact version. It runs on macOS 13 or newer.
+[e2e](https://github.com/e2e-inc/e2e) runs end-to-end tests written against `screen` and `expect`, and its desktop engine, `@e2e-dev/desktop`, drives native macOS apps through the accessibility tree. Pin the desktop engine to an exact version, as its options can change between releases. It runs on macOS 13 or newer.
 
 ```sh
 npm install --save-dev --save-exact e2e @e2e-dev/desktop

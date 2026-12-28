@@ -114,7 +114,7 @@ The entitlements file used when signing, relative to the app root. When it isn't
 
 ### `appGroup`
 
-The App Group the app shares with its [widgets](macos-only-code.md#widgets), starting with your Team ID, such as `TEAMID1234.com.example.fieldnotes`. Only a sandboxed app needs one. `package --sign` adds it to the entitlements of the app and the widget extension. Builds without `--sign` don't use it, because macOS opens a group only to apps signed by its team; they share a folder in Application Support instead.
+The App Group the app shares with its [widgets](widgets.md), starting with your Team ID, such as `TEAMID1234.com.example.fieldnotes`. Only a sandboxed app needs one. `package --sign` adds it to the entitlements of the app and the widget extension. Builds without `--sign` don't use it, because macOS opens a group only to apps signed by its team; they share a folder in Application Support instead.
 
 ## `app.json`
 
@@ -127,7 +127,7 @@ The macOS target reads these fields from the `app.json` that NitroUI apps alread
 | `layoutEngine` | `"nitro-ui-layout-starlight"` | The layout engine package. The CLI checks its version along with the other NitroUI packages. |
 | `reactCompiler` | `true` | Whether the bundler runs the React Compiler. |
 | `bundler.plugins` | `[]` | Module paths or package names, each optionally as `[specifier, options]`. Each module default-exports a function that returns Rolldown plugins, which the bundler runs in every build, before NitroUI's own. `start` and `build` pass them to the macOS bundle too. A plugin's context reports `platform` as `'ios'`, because the macOS bundle is an iOS bundle that the macOS transform rewrites later. |
-| `widgets` | `"widgets"` | The directory with the app's `*.widget.tsx` files. See [Widgets](macos-only-code.md#widgets). |
+| `widgets` | `"widgets"` | The directory with the app's `*.widget.tsx` files. See [Widgets](widgets.md). |
 | `scheme` | None | The URL scheme that opens the app, such as `"myapp"`. `build` registers it unless your `Info.plist` has `CFBundleURLTypes`. |
 | `modules` | `["Modules/*"]` | Globs for local native modules. See [Native modules](native-modules.md). |
 | `ios.project` | `"ios/NitroUI.xcodeproj"` | Passed to the dev server, which expects it. |

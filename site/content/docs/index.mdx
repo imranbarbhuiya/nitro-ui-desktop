@@ -9,9 +9,9 @@ Use one [NitroUI](https://nitro-ui.com) codebase across iOS, Android, macOS and 
 
 ## Windows
 
-[nitro-ui-windows](https://www.npmjs.com/package/nitro-ui-windows) {project.version} ({project.windowsStatus}) runs NitroUI {project.nitroUiVersion} components using C++/WinRT and Hermes.
+[nitro-ui-windows](https://www.npmjs.com/package/nitro-ui-windows) {project.version} runs NitroUI {project.nitroUiVersion} components using C++/WinRT and Hermes.
 
-Use Windows 10 version 2004 or later on x64{project.windowsDesktop ? ' or Windows 11 on ARM64' : ''}. Install the [Windows toolchain](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#requirements) and Windows App Runtime 2.7.2 or a later 2.x release for your architecture. In an existing NitroUI app, run these commands in order. Resolve any issues reported by `doctor` before running `init`.
+Use Windows 10 version 2004 or later on x64 or Windows 11 on ARM64. Install the [Windows toolchain](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#requirements) and Windows App Runtime 2.7.2 or a later 2.x release for your architecture. In an existing NitroUI app, run these commands in order. Resolve any issues reported by `doctor` before running `init`.
 
 ```sh
 bun add nitro-ui-windows
@@ -22,15 +22,9 @@ bun run windows:start
 
 Press `d` in that terminal to build and launch. When `start`'s input isn't a terminal (piped input, CI, some task runners), keep it running and launch with `bun run windows` instead. The development server supports Fast Refresh, a dev menu and an error sheet. Both Debug and Release builds are available. See the [example app](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/apps/windows-example).
 
-{project.windowsDesktop ? (
+On ARM64, run `bun install --cpu="*"` before building to include the Hermes compilers. You can also [package a Release build](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#ship-your-app) as a zip or MSIX with its own runtime.
 
-<>
-<p>On ARM64, run <code>{'bun install --cpu="*"'}</code> before building to include the Hermes compilers. You can also <a href="https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#ship-your-app">package a Release build</a> as a zip or MSIX with its own runtime.</p>
-<p>For multiple windows, menus, tray icons, dialogs and drag and drop, add <code>nitro-ui-desktop</code> at the same version as <code>nitro-ui-windows</code> and run <code>bunx nitro-ui-windows prepare</code>. The example’s Desktop tab demonstrates all ten APIs. AppKit controls remain exclusive to macOS.</p>
-</>
-) : (
-<p>This release supports <code>nitro-ui-desktop</code> on macOS only.</p>
-)}
+For multiple windows, menus, tray icons, dialogs and drag and drop, add `nitro-ui-desktop` at the same version as `nitro-ui-windows` and run `bunx nitro-ui-windows prepare`. The example's Desktop tab demonstrates all ten APIs.
 
 See [Windows renderer coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/PARITY.md) and the [desktop API guides](/docs/desktop-apis).
 
@@ -63,7 +57,7 @@ bun run macos
 
 New to NitroUI? It builds native iOS and Android apps with React and TypeScript. Start with [its docs](https://nitro-ui.com/docs), then add the desktop target with the guides here.
 
-Two packages power the macOS target. `nitro-ui-macos` is the macOS renderer, the bundler plugin and the CLI. `nitro-ui-desktop` adds desktop APIs, like windows, menus and dialogs, and native AppKit controls. This release supports NitroUI {project.nitroUiVersion} and macOS {project.minimumMacOS} or newer.
+Two packages power the macOS target. `nitro-ui-macos` is the macOS renderer, the bundler plugin and the CLI. `nitro-ui-desktop` adds desktop APIs, like windows, menus and dialogs, and native AppKit controls. Your [iOS widgets](/docs/widgets) run on the Mac desktop from the same files. This release supports NitroUI {project.nitroUiVersion} and macOS {project.minimumMacOS} or newer.
 
 ## Start
 
@@ -74,6 +68,7 @@ Two packages power the macOS target. `nitro-ui-macos` is the macOS renderer, the
 <GuideCards
 	urls={[
 		'/docs/macos-only-code',
+		'/docs/widgets',
 		'/docs/native-modules',
 		'/docs/building-and-distributing',
 		'/docs/agent-driven-testing',

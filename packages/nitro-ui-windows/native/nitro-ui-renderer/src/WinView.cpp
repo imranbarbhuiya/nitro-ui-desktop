@@ -788,7 +788,7 @@ void WinView::setGestureRecognizers(const std::optional<std::vector<std::shared_
       } else if (auto pan = std::dynamic_pointer_cast<HybridPanGestureRecognizer>(recognizer)) {
         pans.push_back(pan);
       } else {
-        throw std::runtime_error("This gesture recognizer is not implemented on Windows yet");
+        throw std::runtime_error("This gesture recognizer has no Windows implementation");
       }
     }
   }

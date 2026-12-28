@@ -150,7 +150,7 @@ export function prepareSummary(config: Pick<ResolvedWindowsConfig, 'displayName'
   return (
     `Prepared ${config.displayName} for Windows: ${modules.length} native modules` +
     `${appModules.length > 0 ? ` (app: ${appModules.join(', ')})` : ''}, ` +
-    `${implemented} classes implemented on Windows, ${throwing} throwing "not implemented on Windows yet".`
+    `${implemented} classes implemented on Windows${throwing > 0 ? `, ${throwing} without Windows code, which throw when called` : ''}.`
   )
 }
 

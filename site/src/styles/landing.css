@@ -2071,23 +2071,6 @@
 		color: var(--muted);
 	}
 
-	.state {
-		font: 500 var(--text-2xs) / 1 var(--font);
-		letter-spacing: 0;
-		padding: 5px 9px;
-		border-radius: var(--radius-full);
-		border: 1px solid var(--line);
-		color: var(--muted);
-	}
-	.state.live {
-		background: var(--ink);
-		color: var(--canvas);
-	}
-	.state.beta {
-		color: var(--accent);
-		border-color: var(--accent);
-		background: color-mix(in srgb, var(--accent) 10%, transparent);
-	}
 	.comparison {
 		margin-top: 26px;
 	}

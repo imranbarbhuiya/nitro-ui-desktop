@@ -19,31 +19,23 @@ function Requirements({ windows }: { readonly windows: boolean }) {
 				work in Debug.
 			</p>
 			<p>
-				Use Windows 10 version 2004 or later on x64{project.windowsDesktop ? ' or Windows 11 on ARM64' : ''}, Windows
-				App Runtime 2.7.2 or later in the 2.x series and the{' '}
+				Use Windows 10 version 2004 or later on x64 or Windows 11 on ARM64, Windows App Runtime 2.7.2 or later in the
+				2.x series and the{' '}
 				<a className="textlink" href={repositoryUrl + '/tree/main/packages/nitro-ui-windows#readme'}>
 					Windows toolchain
 				</a>
 				.
 			</p>
-			{project.windowsDesktop ? (
-				<>
-					<p>
-						On ARM64, run <code>bun install --cpu="*"</code> in the app to include the Hermes compilers.
-					</p>
-					<p>
-						Add the matching version of <code>nitro-ui-desktop</code> for{' '}
-						<Link className="textlink" params={{ _splat: 'desktop-apis' }} to="/docs/$">
-							windows, menus, tray icons and dialogs
-						</Link>
-						. AppKit controls require macOS.
-					</p>
-				</>
-			) : (
-				<p>
-					This release supports <code>nitro-ui-desktop</code> on macOS only.
-				</p>
-			)}
+			<p>
+				On ARM64, run <code>bun install --cpu="*"</code> in the app to include the Hermes compilers.
+			</p>
+			<p>
+				Add the matching version of <code>nitro-ui-desktop</code> for{' '}
+				<Link className="textlink" params={{ _splat: 'desktop-apis' }} to="/docs/$">
+					windows, menus, tray icons and dialogs
+				</Link>
+				.
+			</p>
 			<div className="setup-links">
 				<a href={repositoryUrl + '/blob/main/packages/nitro-ui-windows/PARITY.md'}>Feature matrix ↗</a>
 				<a href={repositoryUrl + '/tree/main/apps/windows-example'}>Example app ↗</a>
@@ -55,6 +47,13 @@ function Requirements({ windows }: { readonly windows: boolean }) {
 			<p>
 				Render native AppKit views on macOS {project.minimumMacOS} or later. The CLI can sign, notarize and package your
 				Release build as a <code>.dmg</code>.
+			</p>
+			<p>
+				Your{' '}
+				<Link className="textlink" params={{ _splat: 'widgets' }} to="/docs/$">
+					iOS widgets
+				</Link>{' '}
+				run on the Mac desktop too, from the same files.
 			</p>
 			<p>
 				Install Xcode 27 or newer and{' '}
@@ -106,11 +105,10 @@ export function GetStarted({
 				<div className="requirements">
 					<div aria-label="Setup platform" className="targets" role="group">
 						<button aria-pressed={!windows} onClick={() => onDesktop('mac')} type="button">
-							macOS <span className="state live">Stable</span>
+							macOS
 						</button>
 						<button aria-pressed={windows} onClick={() => onDesktop('win')} type="button">
-							Windows{' '}
-							<span className={project.windowsDesktop ? 'state live' : 'state beta'}>{project.windowsStatus}</span>
+							Windows
 						</button>
 					</div>
 					<Requirements windows={windows} />
@@ -120,22 +118,18 @@ export function GetStarted({
 					<div className="shell-bar">
 						<Terminal aria-hidden="true" size={17} />
 						{windows ? 'PowerShell' : 'Terminal'}
-						{windows && !project.windowsDesktop ? (
-							<span>Existing app</span>
-						) : (
-							<div aria-label="Project" role="group">
-								<button aria-pressed={!create} onClick={() => setCreate(false)} type="button">
-									Existing app
-								</button>
-								<button aria-pressed={create} onClick={() => setCreate(true)} type="button">
-									New app
-								</button>
-							</div>
-						)}
+						<div aria-label="Project" role="group">
+							<button aria-pressed={!create} onClick={() => setCreate(false)} type="button">
+								Existing app
+							</button>
+							<button aria-pressed={create} onClick={() => setCreate(true)} type="button">
+								New app
+							</button>
+						</div>
 					</div>
 					{windows ? (
-						<div key={create && project.windowsDesktop ? 'win-create' : 'win-init'}>
-							{create && project.windowsDesktop ? (
+						<div key={create ? 'win-create' : 'win-init'}>
+							{create ? (
 								<>
 									<p>Create an app and check the toolchain</p>
 									<CopyBlock

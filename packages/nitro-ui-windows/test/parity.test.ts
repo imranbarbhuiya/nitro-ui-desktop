@@ -6,7 +6,7 @@ import { packageDirectory } from '#tooling/packageDirectory'
 import { UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { packageRoot } from '../src/packageDirectory'
 
-const STATUSES = ['works', 'Windows equivalent', 'missing', 'partial', 'no-op by design'] as const
+const STATUSES = ['works', 'Windows equivalent', 'no-op by design'] as const
 
 const TRACKED_PACKAGES = [
   'nitro-ui-core',

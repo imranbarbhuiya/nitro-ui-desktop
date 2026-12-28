@@ -294,12 +294,12 @@ describe('cli', () => {
     expect(result.output).toContain("prepare doesn't take --release")
   })
 
-  test('the help describes stable Windows support, feature limits and runtime requirements', async () => {
+  test('the help describes Windows support, modules without Windows code and runtime requirements', async () => {
     const result = await cli('--help')
     expect(result.exitCode).toBe(0)
-    expect(result.output).toContain(`Stable Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}`)
+    expect(result.output).toContain(`Run NitroUI ${SUPPORTED_NITRO_UI_VERSION} apps on Windows`)
     expect(result.output).toContain('PARITY.md')
-    expect(result.output).toContain('not implemented on Windows yet')
+    expect(result.output).toContain('has no Windows implementation')
     expect(result.output).toContain(`Windows App Runtime ${WINDOWS_APP_SDK_VERSION}`)
   })
 })

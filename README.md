@@ -1,6 +1,6 @@
 # NitroUI Desktop
 
-Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3. Your iOS and Android builds stay unchanged.
+Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3, with desktop APIs on both and WidgetKit widgets on macOS. Your iOS and Android builds stay unchanged.
 
 [![NitroUI Desktop Lab, the demo app](docs/desktop-lab.jpg)](https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/download/v0.0.2/desktop-lab.mp4)
 
@@ -10,7 +10,7 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and
 
 | Package | What it is |
 | --- | --- |
-| [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools, bundler plugin, and CLI |
+| [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, [widgets](packages/nitro-ui-macos/docs/widgets.md), dev tools, bundler plugin, and CLI |
 | [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell, shortcuts and drag and drop on both platforms. Native AppKit controls on macOS |
 | [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI for x64 and ARM64. See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
 
@@ -45,18 +45,19 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 - [CLI reference](packages/nitro-ui-macos/docs/cli.md) — every command and flag
 - [Configuration](packages/nitro-ui-macos/docs/configuration.md) — `macos/config.json` reference
 - [macOS-only code](packages/nitro-ui-macos/docs/macos-only-code.md) — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
+- [Widgets](packages/nitro-ui-macos/docs/widgets.md) — widgets on the Mac desktop and in Notification Center, from the same files as on iOS
 - [Desktop APIs](packages/nitro-ui-macos/docs/desktop-apis/index.md) — windows, menus, menu bar icon, dialogs, clipboard, notifications, shell, shortcuts, drag and drop
 - [Native controls](packages/nitro-ui-macos/docs/controls/index.md) — AppKit controls as React components
 - [Native modules on macOS](packages/nitro-ui-macos/docs/native-modules.md) — autolinking, overrides, tested libraries, writing macOS modules
 - [Building and distributing](packages/nitro-ui-macos/docs/building-and-distributing.md) — Release builds, icons, signing, `.dmg`, notarization
 - [Troubleshooting](packages/nitro-ui-macos/docs/troubleshooting.md) — error messages and fixes
 
-## Status
+## Supported versions
 
-Both desktop targets are stable and require NitroUI 0.8.0 exactly. The feature matrices describe how each NitroUI spec member behaves on each platform.
+This release supports NitroUI 0.8.0. The feature matrices describe how each NitroUI spec member behaves on each platform.
 
-- [macOS](packages/nitro-ui-macos/PARITY.md) targets macOS 13.0 or later. See the [macOS limitations](packages/nitro-ui-macos/README.md#limitations).
-- [Windows](packages/nitro-ui-windows/PARITY.md) requires Windows 10 version 2004 or later on x64, or Windows 11 on ARM64.
+- [macOS](packages/nitro-ui-macos/PARITY.md) runs on macOS 13.0 or later.
+- [Windows](packages/nitro-ui-windows/PARITY.md) runs on Windows 10 version 2004 or later on x64, and Windows 11 on ARM64.
 
 Found a bug? [Open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues/new/choose). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

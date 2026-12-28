@@ -18,6 +18,7 @@
 @import './scenes/toolbars.css';
 @import './scenes/tray.css';
 @import './scenes/notifications.css';
+@import './scenes/widgets.css';
 @import './scenes/dock.css';
 @import './scenes/shortcuts.css';
 @import './scenes/dialogs.css';

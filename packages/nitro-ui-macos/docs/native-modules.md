@@ -41,7 +41,7 @@ Native module <path>/nitro.json must have a unique module name and C++ namespace
 | Package | How it links |
 | --- | --- |
 | `nitro-ui-glass` | Links when it is installed, unless you list it in `nativeModules.exclude`, using the AppKit implementation that ships in `nitro-ui-macos`. |
-| `nitro-ui-widgets` | Links when it is installed, with Mac data storage, and builds the app's [widgets](macos-only-code.md#widgets). Windows leaves it out. |
+| `nitro-ui-widgets` | Links when it is installed, with Mac data storage, and builds the app's [widgets](widgets.md). Windows leaves it out. |
 | `nitro-links` | Links with an AppKit replacement for its `ios/HybridLinking.swift`, which opens URLs with `NSWorkspace`. See [Open links with `Linking.openURL`](macos-only-code.md#open-links-with-linkingopenurl). |
 | `nitro-mmkv` | Links with a replacement for its `ios/MMKVPlatform.mm`. Data goes to `~/Library/Application Support/<bundleId>/mmkv`, or a folder named after the process when the app has no bundle ID, instead of `Documents`. |
 | `nitro-ui-desktop` | Both desktop CLIs read its `nitro-macos.json`. Upstream `nitro-ui prepare` ignores it on iOS and Android. |
@@ -78,7 +78,7 @@ Run `bun run macos:prepare` after you change either list.
 | `nitro-mmkv` 0.8.0 | Works. Data is stored in Application Support under the app's bundle identifier, in `mmkv/`. |
 | `nitro-sqlite` 11.0.0-alpha.1 | Works with `nativeModules.include`. Outside the App Sandbox it defaults to Documents, so set `NitroSQLite_DatabaseLocation` to `ApplicationSupport` in `macos/Info.plist` and pass your own `location`. |
 | `nitro-motion` 0.1.0, `@nitro-ui-native-components/pressable` 0.1.0 | JavaScript only. They load and render. |
-| `nitro-keychain` 0.1.0 | Compiles and links. |
+| `nitro-keychain` 0.1.0 | Links. Saving needs a keychain access group in the app's entitlements. |
 
 ## Writing a macOS implementation
 
