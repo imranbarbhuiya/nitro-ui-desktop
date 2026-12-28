@@ -172,7 +172,7 @@ const evening = new Date(2026, 4, 15, 18, 45).getTime()
 function EdgeScene() {
   const theme = useExampleTheme()
   const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true, disabled: false })
-  const [values, setValues] = useState({ free: '', plain: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
+  const [values, setValues] = useState({ free: '', plain: '', tag: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
   const set = <Key extends keyof typeof values>(key: Key) => (value: (typeof values)[Key]) => {
     state.log += `${key}=${JSON.stringify(value)}|`
     setValues((current) => ({ ...current, [key]: value }))
@@ -201,6 +201,11 @@ function EdgeScene() {
           <ComboBox
             items={items.filter((item) => item.toLowerCase().includes(values.plain.toLowerCase()))} value={values.plain} completes={false} disabled={settings.disabled}
             accessibilityLabel="Plain combo" onValueChange={set('plain')} layout={{ width: 160 }}
+          />
+          <ComboBox
+            items={['AB', 'CD']} value={values.tag} accessibilityLabel="Tag combo" layout={{ width: 120 }}
+            onValueChange={(text) => { if (!text.startsWith('!')) set('tag')(text.includes(',') ? '' : text.toUpperCase()) }}
+            onSubmit={(text) => { state.log += `tagged=${text}|` }}
           />
           <Activity mode="hidden"><Button title="Hidden default" variant="default" onPress={press('hidden')} /></Activity>
           <Button title="Edge button" role="toggle" variant="default" onPressedChange={press('edge')} />

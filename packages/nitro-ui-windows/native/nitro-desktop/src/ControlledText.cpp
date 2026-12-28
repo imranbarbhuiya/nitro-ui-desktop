@@ -46,13 +46,19 @@ void ControlledText::attach(const controls::TextBox& box) {
       if (self._listener.paused) self._listener.paused();
       return;
     }
+    if (self._listener.holdsFocus && self._listener.holdsFocus()) return;
+    // The last change is reported before the end of editing is.
+    self.textChanged();
     self._deferred = false;
     if (self._listener.ended) self._listener.ended();
     self.showValue();
   }));
   _keyDown = box.PreviewKeyDown(winrt::auto_revoke, on(weak, [](ControlledText& self, const mux::Input::KeyRoutedEventArgs& args) {
     // An input method uses the same keys to pick and confirm its text.
-    if (!self._composing && self._listener.key && self._listener.key(args.Key())) args.Handled(true);
+    if (self._composing || !self._listener.key) return;
+    // The key is for the text as it is, also when it comes faster than TextChanged.
+    self.textChanged();
+    if (self._listener.key(args.Key())) args.Handled(true);
   }));
   if (_value) showValue();
   else _known = text();

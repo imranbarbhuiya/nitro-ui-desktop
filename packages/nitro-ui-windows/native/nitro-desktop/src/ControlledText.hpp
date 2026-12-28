@@ -28,6 +28,8 @@ public:
     std::function<bool(winrt::Windows::System::VirtualKey)> key;
     /** The window is no longer the active one. The text box has its focus back once the window is. */
     std::function<void()> paused = nullptr;
+    /** Whether the focus that left the text box is still in the control. Editing goes on then. */
+    std::function<bool()> holdsFocus = nullptr;
   };
 
   explicit ControlledText(Listener listener) : _listener(std::move(listener)) {}
@@ -49,6 +51,10 @@ public:
   void expect(const std::string& text) {
     _known = text;
   }
+  /** The text last reported or written. It differs from the text box's while TextChanged is on its way. */
+  const std::string& known() const {
+    return _known;
+  }
   bool isEditing() const;
   /** An input method is composing text, which a write would end. */
   bool isComposing() const {
@@ -62,7 +68,6 @@ private:
   Listener _listener;
   controls::TextBox _box{nullptr};
   std::optional<std::string> _value;
-  /** The text last reported or written. TextChanged comes later than the change, also for one made here. */
   std::string _known;
   bool _composing = false;
   bool _deferred = false;

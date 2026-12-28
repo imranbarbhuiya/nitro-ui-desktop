@@ -61,6 +61,12 @@ private:
   void pick(const std::string& item);
   void submit(const std::string& text);
   void endEditing();
+  /** The focus is on the ComboBox itself or in its list. */
+  bool holdsFocus();
+  /** The list opened or closed. */
+  void listToggled();
+  /** Runs `run` once WinUI is done with the event it reports. */
+  void later(std::function<void(HybridDesktopComboBox&)> run);
   /** Escape: closes the list and takes back what the user typed. False if there is neither. */
   bool revert();
   /** The user is typing: the text box keeps their text. */

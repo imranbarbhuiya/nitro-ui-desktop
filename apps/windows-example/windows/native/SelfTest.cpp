@@ -17847,6 +17847,38 @@ private:
         next();
       };
       const auto since = [=] { return log().substr(std::min(*start, log().size())); };
+      const auto openList = [=](const wchar_t* name) -> Step {
+        return [=](Done next) {
+          focus(name);
+          AppHost::after(kLateReport, [=] {
+            *start = log().size();
+            test::named<Controls::ComboBox>(window, name).IsDropDownOpen(true);
+            AppHost::after(3 * kLateReport, next);
+          });
+        };
+      };
+      const auto typeInto = [=](const wchar_t* name, std::wstring typed) -> Step {
+        return [=](Done next) {
+          focus(name);
+          AppHost::after(kLateReport, [=] {
+            postText(inputSite(window), typed);
+            AppHost::after(2 * kLateReport, next);
+          });
+        };
+      };
+      const auto clickOutside = [=, this](std::string name) -> Step {
+        return [=, this](Done next) {
+          // The empty space beside the calendar.
+          const auto calendar = test::named<FrameworkElement>(window, L"Edge calendar");
+          const auto at = screenPoint(calendar, window, {static_cast<float>(calendar.ActualWidth() + 200), static_cast<float>(calendar.ActualHeight() - 20)});
+          sendMouse({{at, 0, {}}, {at, MOUSEEVENTF_LEFTDOWN, {}}, {at, MOUSEEVENTF_LEFTUP, {}}}, [=, this](Injection injection) {
+            if (!injected("desktop controls: " + name, injection)) {
+              for (const auto* combo : {L"Free combo", L"Tag combo"}) test::named<Controls::ComboBox>(window, combo).IsDropDownOpen(false);
+            }
+            AppHost::after(4 * kLateReport, next);
+          }, window);
+        };
+      };
       const auto setTime = [=](Done next) {
         const auto picker = test::find<Controls::TimePicker>(test::named(window, L"Edge time"), [](auto&&) { return true; });
         picker.Time(std::chrono::hours(9) + std::chrono::minutes(30));
@@ -17857,20 +17889,54 @@ private:
           types("a combo box keeps text that is no item, and submits it once", L"Free combo", L"Something", "Something", "free=\"Something\"|sent=Something|"),
           types("a combo box with such text can be focused and left", L"Free combo", L"", "Something", ""),
           types("an emptied combo box stays empty", L"Free combo", L"\b", "", "free=\"\"|sent=|"),
+          openList(L"Free combo"),
+          clickOutside("a click outside an empty combo box's list"),
+          same("changes nothing", [=] { return text(L"Free combo") + since(); }, ""),
           types("a combo box completes the start of an item", L"Free combo", L"Rem", "Reminders", "sent=Reminders|"),
           types("without `completes` the start of an item stays as typed", L"Plain combo", L"Not", "Not", "plain=\"Not\"|"),
           types("and stays so when it is focused and left", L"Plain combo", L"", "Not", ""),
+          openList(L"Free combo"),
+          clickOutside("a click outside the list of a combo box with an item"),
+          same("keeps it", [=] { return text(L"Free combo") + since(); }, "Reminders"),
+          typeInto(L"Free combo", L"Foo"),
+          mark,
+          [=](Done next) {
+            test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
+            AppHost::after(2 * kLateReport, next);
+          },
+          clickOutside("a click outside the list opened while typing"),
+          same("keeps what was typed", [=] { return text(L"Free combo") + since(); }, "Foo"),
+          send([](HWND site) { postKey(site, VK_F4); }),
+          send([](HWND site) { postKey(site, VK_F4); }),
+          same("opening and closing the list submits nothing", since, ""),
+          keys("typing goes on after it", [=] {
+            const auto box = test::textBox(window, L"Free combo");
+            box.Select(box.Text().size(), 0);
+          }, [=] {
+            postText(inputSite(window), L"d");
+            postKey(inputSite(window), VK_TAB);
+          }, "free=\"Food\"|sent=Food|"),
+          keys("Enter right after typing submits all of it", [=] { focus(L"Free combo"); }, [=] {
+            postText(inputSite(window), L"Quick");
+            postKey(inputSite(window), VK_RETURN);
+          }, "free=\"Quick\"|sent=Quick|"),
+          types("a combo box submits the text JS made of the typed one", L"Tag combo", L"ab", "AB", "tagged=AB|"),
+          types("a refused edit can be typed", L"Tag combo", L"!", "AB", "tagged=!|"),
+          typeInto(L"Tag combo", L"cd,"),
+          mark,
+          send([](HWND site) { postKey(site, VK_TAB); }),
+          same("a combo box that JS emptied submits nothing of what was typed", [=] { return text(L"Tag combo") + since(); }, "tagged=|"),
           keys("a combo box's list is used with the arrow keys and Enter", [=] {
             focus(L"Free combo");
             test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
           }, [=] {
             postKey(inputSite(window), VK_UP);
             postKey(inputSite(window), VK_RETURN);
-          }, "free=\"Notes\"|sent=Notes|"),
+          }, "free=\"Calendar\"|sent=Calendar|"),
           same("and closes with the item chosen", [=] {
             const auto combo = test::named<Controls::ComboBox>(window, L"Free combo");
             return text(L"Free combo") + (combo.IsDropDownOpen() ? " open" : " closed");
-          }, "Notes closed"),
+          }, "Calendar closed"),
           keys("and submits the item no second time when the focus leaves", [] {}, [=] { postKey(inputSite(window), VK_TAB); }, ""),
           keys("Enter submits a combo box's text", [=] {
             focus(L"Free combo");
