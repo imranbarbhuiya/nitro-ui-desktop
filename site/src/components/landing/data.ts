@@ -246,7 +246,7 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 			},
 			{
 				name: 'Widgets',
-				what: 'Widgets on the Mac desktop and the Windows Widgets Board, from the same files as on iOS.',
+				what: 'Widgets on the Mac desktop and in Notification Center, from the same files as on iOS.',
 				imports: 'Widgets',
 				from: 'nitro-ui-widgets',
 				href: '/docs/widgets',
