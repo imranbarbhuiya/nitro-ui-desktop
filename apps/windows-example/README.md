@@ -22,6 +22,7 @@ Choose **Desktop** next to Gallery. [DesktopScreen.tsx](src/DesktopScreen.tsx) s
 
 ### System
 
+- Select **Start session** or **Color** to update the focus widget, [focus.widget.tsx](widgets/focus.widget.tsx). To see it, [install the example as an MSIX](../../packages/nitro-ui-macos/docs/widgets.md#on-windows) and add **Focus** from the Widgets Board.
 - Choose a file. **Copy path** replaces the system clipboard with its path. **Show in Explorer** reveals the selected file.
 - Add a tray icon, find **NitroUI desktop tools** in the notification area and choose **Show NitroUI** from its menu. Register **Ctrl+Shift+F9** to request activation from another app. Leaving this panel removes the icon and unregisters the shortcut.
 - Select **Send notification** to send a silent local notification. Run without administrator privileges. For notification clicks in unpackaged builds, keep the executable at a [stable path](../../packages/nitro-ui-macos/docs/desktop-apis/notifications.md#windows-activation).

@@ -1,8 +1,8 @@
 # Widgets
 
-Add WidgetKit widgets to your Mac app, on the desktop and in Notification Center, written in TypeScript and JSX.
+Add widgets to your app, on the Mac desktop, in Notification Center and on the Windows Widgets Board, written in TypeScript and JSX.
 
-Widgets use [`nitro-ui-widgets`](https://www.npmjs.com/package/nitro-ui-widgets), and the same `*.widget.tsx` files work on iOS and macOS. `build` turns them into a WidgetKit extension inside the `.app`, so there is no Xcode target to add. macOS 13 shows widgets in Notification Center, and macOS 14 or newer also on the desktop.
+Widgets use [`nitro-ui-widgets`](https://www.npmjs.com/package/nitro-ui-widgets), and the same `*.widget.tsx` files work on iOS, macOS and Windows. For a Mac, `build` turns them into a WidgetKit extension inside the `.app`, so there is no Xcode target to add. macOS 13 shows widgets in Notification Center, and macOS 14 or newer also on the desktop. For Windows, see [On Windows](#on-windows).
 
 ## Add a widget
 
@@ -70,7 +70,7 @@ The build reads `kind`, `displayName`, `description`, `families` and `background
 
 ## Update it from the app
 
-Store data for a widget's `kind`, and macOS asks the widget for a new timeline:
+Store data for a widget's `kind`, and the system asks the widget for a new timeline:
 
 ```ts
 import { Widgets } from 'nitro-ui-widgets'
@@ -137,7 +137,7 @@ Read the link in the app with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files
 
 ## Where the data is stored
 
-The app stores widget data in `~/Library/Application Support/<bundleId>/NitroWidgets/`, and the build lets the widget read that folder and no other. There is nothing to set up. Widgets can't write there, so call `setData` and `removeData` in the app.
+On a Mac, the app stores widget data in `~/Library/Application Support/<bundleId>/NitroWidgets/`, and the build lets the widget read that folder and no other. There is nothing to set up. Widgets can't write there, so call `setData` and `removeData` in the app.
 
 A sandboxed app, such as one for the Mac App Store, shares the data through an App Group instead. Set [`appGroup`](configuration.md#appgroup) and build with `package --sign`, because macOS opens a group only to apps signed by its team.
 
@@ -149,8 +149,28 @@ Fast Refresh doesn't reach widgets. Run `bun run macos` again after you change o
 
 Widgets can't import packages that need the app's UI, such as `nitro-ui-renderer` or `nitro-links`. The build stops and names them.
 
-## Use the same code on Windows
+## On Windows
 
-`nitro-ui-widgets` draws with WidgetKit, so its widgets appear on macOS and iOS. Shared code needs no guard: on Windows, `Widgets.setData` and the other calls do nothing, `getData` returns `undefined`, `getPlacedWidgets` returns an empty list, and the build leaves the package out.
+Windows 11 shows widgets on the Widgets Board (Win+W). They need an MSIX, because Windows reads widgets only from an installed package:
 
-To keep something in view on Windows, use a [tray icon](desktop-apis/tray.md), a [taskbar badge](desktop-apis/app.md) or a small [always-on-top window](desktop-apis/windows.md).
+```sh
+bunx nitro-ui-windows package --format msix --test-cert
+```
+
+Install it, open the board, choose Add widgets and pick yours. A zip or folder build leaves the widgets out, and `Widgets.getPlacedWidgets()` returns an empty list there.
+
+Your files need no changes, but a widget looks and updates a little differently:
+
+- **Sizes:** `small`, `medium` and `large`. All three are equally wide and differ in height, so `small` is a wide strip rather than a square. Lay out from `size` instead of fixed numbers.
+- **Countdowns:** `DateText` changes once a minute and shows "24 min" instead of "24:51".
+- **Symbols:** common SF Symbols appear as the matching Segoe Fluent icon. One without a match stays blank, and the log says which.
+- **Background:** the widget's `background` also fills the title bar Windows puts above it. Without one, the board's own color shows.
+- **Links:** a click opens the app, and `Link` works in `medium` and `large`.
+
+To look at every size without installing anything, let a build draw them into a folder as PNG files, in light and dark:
+
+```powershell
+windows\build\Release\MyApp.exe -NitroUIWidgetPreview C:\widget-previews
+```
+
+If an installed widget stays empty, read `%LOCALAPPDATA%\Packages\<package family>\LocalState\NitroWidgets\provider.log`, which has the widget's errors and `console` output.
