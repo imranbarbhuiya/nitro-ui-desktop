@@ -4,6 +4,7 @@ import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
+import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
@@ -14,6 +15,7 @@ import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, vsCppComponentName, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
+import { WIDGET_PROVIDER_ARGUMENT } from './widgets'
 import { restorePackages, tarExecutable, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
 
 export type PackageFormat = 'zip' | 'msix' | 'folder'
@@ -136,16 +138,84 @@ export function withRegFreeWinRT(manifest: string, servers: readonly InProcessSe
 
 export const MSIX_LOGOS = { store: 'StoreLogo.png', square44: 'Square44x44Logo.png', square150: 'Square150x150Logo.png' } as const
 
+const EXTENSION_NAMESPACES = {
+  desktop: 'http://schemas.microsoft.com/appx/manifest/desktop/windows10',
+  uap3: 'http://schemas.microsoft.com/appx/manifest/uap/windows10/3',
+  com: 'http://schemas.microsoft.com/appx/manifest/com/windows10',
+} as const
+
 /** The newest Windows release the generated package manifest says it was tested on. */
 export const MAX_VERSION_TESTED = '10.0.26100.0'
 
-// The app's COM server must keep the same CLSID across updates and architecture changes.
-function notificationActivatorId(appId: string, publisher: string): string {
-  const bytes = createHash('sha256').update(`NitroDesktop.Toast\0${appId}\0${publisher}`).digest()
+// The app's COM servers must keep the same CLSIDs across updates and architecture changes.
+function comClassId(purpose: 'NitroDesktop.Toast' | 'NitroUI.Widgets', appId: string, publisher: string): string {
+  const bytes = createHash('sha256').update(`${purpose}\0${appId}\0${publisher}`).digest()
   bytes[6] = (bytes.readUInt8(6) & 0x0f) | 0x80 // UUIDv8
   bytes[8] = (bytes.readUInt8(8) & 0x3f) | 0x80
   const hex = bytes.toString('hex', 0, 16).toUpperCase()
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/** The `windows.activatableClass.proxyStub` extensions of a `package.appxfragment`, as they are written there. */
+export function parseProxyStubs(xml: string): string[] {
+  const source = xml.replace(/<!--[\s\S]*?-->/g, '')
+  return [...source.matchAll(/<Extension\b([^>]*)>[\s\S]*?<\/Extension>/g)]
+    .filter((extension) => attribute(extension[1] ?? '', 'Category') === 'windows.activatableClass.proxyStub')
+    .map((extension) => extension[0])
+}
+
+/** What an app's MSIX needs for its widgets to show on the Widgets Board. */
+export interface PackagedWidgets {
+  declarations: readonly WidgetDeclaration[]
+  /** From `parseProxyStubs`: how the Widgets Board, another process, calls the app's provider. */
+  proxyStubs: readonly string[]
+}
+
+function widgetDefinition(declaration: WidgetDeclaration): string {
+  const name = escapeXml(declaration.displayName)
+  const sizes = declaration.families.map((family) => `                      <Capability><Size Name="${family}" /></Capability>`).join('\n')
+  return `                  <Definition Id="${escapeXml(declaration.kind)}" DisplayName="${name}" Description="${escapeXml(declaration.description)}">
+                    <Capabilities>
+${sizes}
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons>
+                        <Icon Path="Assets\\${MSIX_LOGOS.square44}" />
+                      </Icons>
+                      <Screenshots>
+                        <Screenshot Path="Assets\\${MSIX_LOGOS.square150}" DisplayAltText="${name}" />
+                      </Screenshots>
+                      <DarkMode />
+                      <LightMode />
+                    </ThemeResources>
+                  </Definition>`
+}
+
+/** Registers the app as a widget provider: Windows starts the COM class when the Widgets Board needs a widget. */
+function widgetExtension(displayName: string, classId: string, declarations: readonly WidgetDeclaration[]): string {
+  return `        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="${displayName}" Id="NitroUIWidgets" PublicFolder="Assets">
+            <uap3:Properties>
+              <WidgetProvider>
+                <ProviderIcons>
+                  <Icon Path="Assets\\${MSIX_LOGOS.square44}" />
+                </ProviderIcons>
+                <Activation>
+                  <CreateInstance ClassId="${classId}" />
+                </Activation>
+                <Definitions>
+${declarations.map(widgetDefinition).join('\n')}
+                </Definitions>
+              </WidgetProvider>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>`
+}
+
+function comServer(options: { executable: string; displayName: string; argument: string; classId: string }): string {
+  return `            <com:ExeServer Executable="${options.executable}" DisplayName="${options.displayName}" Arguments="${options.argument}">
+              <com:Class Id="${options.classId}" DisplayName="${options.displayName}" />
+            </com:ExeServer>`
 }
 
 /** The MSIX `AppxManifest.xml`: a full-trust desktop app that carries the Windows App Runtime and registers its classes. */
@@ -154,10 +224,12 @@ export function appxManifest(options: {
   servers: readonly InProcessServer[]
   /** Only apps linked with nitro-ui-desktop opt into launch at login and notification activation. */
   desktop?: boolean
+  /** Only for apps with widgets the Widgets Board can show. */
+  widgets?: PackagedWidgets
   /** x64 when left out. */
   arch?: WindowsArch
 }): string {
-  const { config } = options
+  const { config, desktop, widgets } = options
   const extensions = options.servers
     .map((server) => {
       const classes = server.classes
@@ -174,31 +246,43 @@ export function appxManifest(options: {
     })
     .join('\n')
   const displayName = escapeXml(config.displayName)
-  const activator = notificationActivatorId(config.appId, config.publisher)
-  const appExtensions = options.desktop ? `
-      <Extensions>
-        <desktop:Extension Category="windows.startupTask" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
+  const executable = `${escapeXml(config.name)}.exe`
+  const appExtensions: string[] = []
+  const comServers: string[] = []
+  const namespaces: (keyof typeof EXTENSION_NAMESPACES)[] = []
+  if (desktop) {
+    const activator = comClassId('NitroDesktop.Toast', config.appId, config.publisher)
+    namespaces.push('desktop')
+    appExtensions.push(`        <desktop:Extension Category="windows.startupTask" Executable="${executable}" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false" DisplayName="${displayName}" />
         </desktop:Extension>
         <desktop:Extension Category="windows.toastNotificationActivation">
           <desktop:ToastNotificationActivation ToastActivatorCLSID="${activator}" />
-        </desktop:Extension>
-        <com:Extension Category="windows.comServer">
+        </desktop:Extension>`)
+    comServers.push(comServer({ executable: executable, displayName: displayName, argument: '----AppNotificationActivated:', classId: activator }))
+  }
+  if (widgets !== undefined) {
+    const provider = comClassId('NitroUI.Widgets', config.appId, config.publisher)
+    namespaces.push('uap3')
+    appExtensions.push(widgetExtension(displayName, provider, widgets.declarations))
+    comServers.push(comServer({ executable: executable, displayName: displayName, argument: WIDGET_PROVIDER_ARGUMENT, classId: provider }))
+  }
+  if (comServers.length > 0) {
+    namespaces.push('com')
+    appExtensions.push(`        <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:ExeServer Executable="${escapeXml(config.name)}.exe" DisplayName="${displayName}" Arguments="----AppNotificationActivated:">
-              <com:Class Id="${activator}" DisplayName="${displayName}" />
-            </com:ExeServer>
+${comServers.join('\n')}
           </com:ComServer>
-        </com:Extension>
-      </Extensions>` : ''
+        </com:Extension>`)
+  }
+  const applicationExtensions = appExtensions.length === 0 ? '' : `\n      <Extensions>\n${appExtensions.join('\n')}\n      </Extensions>`
+  const packageExtensions = [...(widgets?.proxyStubs.map((stub) => `    ${stub}`) ?? []), extensions].join('\n')
   return `<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  ${options.desktop ? `xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
-  ` : ''}IgnorableNamespaces="uap rescap${options.desktop ? ' desktop com' : ''}">
+  ${namespaces.map((name) => `xmlns:${name}="${EXTENSION_NAMESPACES[name]}"\n  `).join('')}IgnorableNamespaces="${['uap', 'rescap', ...namespaces].join(' ')}">
   <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
@@ -213,14 +297,14 @@ export function appxManifest(options: {
   </Resources>
   <Applications>
     <Application Id="App" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${appExtensions}
+      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${applicationExtensions}
     </Application>
   </Applications>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
   <Extensions>
-${extensions}
+${packageExtensions}
   </Extensions>
 </Package>
 `

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,7 @@ import {
   packageBaseName,
   parseFragment,
   parsePackageFormat,
+  parseProxyStubs,
   placeholderLogo,
   priConfig,
   presentServers,
@@ -22,6 +23,7 @@ import {
   vcRuntimeNote,
   withRegFreeWinRT,
 } from '../src/packaging'
+import { boardWidgets, WIDGET_PROVIDER_ARGUMENT } from '../src/widgets'
 import { crtDirectory, pickCrtFolder, pickRedistVersion, visualStudioRedistDirectory } from '../src/vcRedist'
 
 const fragment = `<?xml version="1.0" encoding="utf-8"?>
@@ -106,6 +108,24 @@ describe('executable manifest', () => {
   })
 })
 
+describe('boardWidgets', () => {
+  const steps = { kind: 'steps', displayName: 'Steps', description: 'Steps today.', families: ['small' as const, 'extraLarge' as const] }
+
+  test('keeps the families the Widgets Board has a size for', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(boardWidgets([steps, { ...steps, kind: 'lock', families: ['accessoryInline'] }])).toEqual([{ ...steps, families: ['small'] }])
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  test('refuses two widgets of one kind', () => {
+    expect(() => boardWidgets([steps, steps])).toThrow('Two widgets use the kind "steps"')
+  })
+})
+
 describe('appxManifest', () => {
   const manifest = appxManifest({ config: config, servers: parseFragment(fragment) })
 
@@ -137,6 +157,33 @@ describe('appxManifest', () => {
     expect(build({ version: '2.0.0.0', name: 'Renamed' }, 'arm64')).toContain(`ToastActivatorCLSID="${id}"`)
     expect(build({ appId: 'com.example.other' })).not.toContain(`ToastActivatorCLSID="${id}"`)
     expect(build({ publisher: 'CN=Another' })).not.toContain(`ToastActivatorCLSID="${id}"`)
+  })
+
+  test('an app with widgets registers a provider and one definition per widget', () => {
+    expect(manifest).not.toContain('com.microsoft.windows.widgets')
+    const proxyStubs = parseProxyStubs(`<Package><Extensions>
+<Extension Category="windows.activatableClass.proxyStub"><ProxyStub ClassId="93022121"><Path>Microsoft.Windows.Widgets.dll</Path></ProxyStub></Extension>
+<Extension Category="windows.activatableClass.inProcessServer"><InProcessServer><Path>Microsoft.Windows.Widgets.dll</Path></InProcessServer></Extension>
+</Extensions></Package>`)
+    expect(proxyStubs).toHaveLength(1)
+    const declarations = [
+      { kind: 'steps', displayName: 'Steps & more', description: 'Steps today.', families: ['small' as const, 'large' as const] },
+      { kind: 'focus', displayName: 'Focus', description: 'Focus today.', families: ['medium' as const] },
+    ]
+    const build = (desktop: boolean) => appxManifest({ config: config, servers: [], desktop: desktop, widgets: { declarations: declarations, proxyStubs: proxyStubs } })
+    const widgets = build(false)
+    expect(widgets).toContain('IgnorableNamespaces="uap rescap uap3 com"')
+    const id = /<CreateInstance ClassId="([^"]+)"/.exec(widgets)?.[1]
+    expect(widgets).toContain(`Arguments="${WIDGET_PROVIDER_ARGUMENT}">\n              <com:Class Id="${id}"`)
+    expect(widgets.match(/<Definition /g)).toHaveLength(2)
+    expect(widgets).toContain('<Definition Id="steps" DisplayName="Steps &amp; more" Description="Steps today.">')
+    expect(widgets.match(/<Size Name="[a-z]+" \/>/g)).toEqual(['<Size Name="small" />', '<Size Name="large" />', '<Size Name="medium" />'])
+    expect(widgets).toContain('<ProxyStub ClassId="93022121">')
+    // Notifications and widgets are separate classes of one COM server extension.
+    const both = build(true)
+    expect(both.match(/Category="windows\.comServer"/g)).toHaveLength(1)
+    expect(both.match(/<com:ExeServer /g)).toHaveLength(2)
+    expect(both).not.toContain(`ToastActivatorCLSID="${id}"`)
   })
 
   test('describe a full-trust x64 desktop app with the config identity', () => {
