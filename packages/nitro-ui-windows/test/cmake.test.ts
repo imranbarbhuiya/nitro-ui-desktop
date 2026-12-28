@@ -165,6 +165,25 @@ describe('generated sources', () => {
     expect(modulesSource(modules, { appId: 'com.example.app', displayName: 'My "Ünïcode" App', windowsAppSdk: '2.7.2' })).toMatchSnapshot()
   })
 
+  test('list the widgets the provider serves, and refuse to link it without them', () => {
+    const app = { appId: 'com.example.app', displayName: 'My App', windowsAppSdk: '2.7.2' }
+    const withWidgets = [...modules, { lib: 'NitroWidgets', namespace: 'widgets' }]
+    const widgets = {
+      classId: '11111111-2222-3333-4444-555555555555',
+      declarations: [
+        { kind: 'focus', displayName: 'Focus', description: 'Streak.', families: ['small', 'large'] as const, background: '#14161B' },
+        { kind: 'steps', displayName: 'Steps', description: 'Steps.', families: ['medium'] as const },
+      ].map((widget) => ({ ...widget, families: [...widget.families] })),
+    }
+    const source = modulesSource(withWidgets, { ...app, widgets: widgets })
+    expect(source).toContain('{"focus", "#14161B", true, false, true},')
+    expect(source).toContain('{"steps", nullptr, false, true, false},')
+    expect(source).toContain('return L"{11111111-2222-3333-4444-555555555555}";')
+    expect(modulesSource(withWidgets, { ...app, widgets: { ...widgets, declarations: [] } })).toContain('return {};')
+    expect(modulesSource(modules, { ...app, widgets: widgets })).not.toContain('NitroWidgets')
+    expect(() => modulesSource(withWidgets, app)).toThrow('its widgets were not read')
+  })
+
   test('encode the Windows App SDK release for the bootstrapper', () => {
     expect(windowsAppSdkVersionNumbers('2.7.2')).toEqual({ majorMinor: '0x00020007', runtimeVersion: '0x0002000700020000ull' })
     expect(() => windowsAppSdkVersionNumbers('1.6.250205')).toThrow(/1\.6\.250205/)
