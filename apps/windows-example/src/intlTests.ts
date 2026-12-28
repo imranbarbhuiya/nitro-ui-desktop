@@ -36,13 +36,29 @@ const cases: [name: string, actual: () => string, expected: string][] = [
   ['a currency', () => (-1234.5).toLocaleString('en-US', { style: 'currency', currency: 'USD' }), '-$1,234.50'],
   ['a currency without decimals', () => (1234.5).toLocaleString('en-US', { style: 'currency', currency: 'JPY' }), '¥1,235'],
   ['a currency in accounting format', () => (-5).toLocaleString('en-US', { style: 'currency', currency: 'USD', currencySign: 'accounting' }), '($5.00)'],
+  ['a short currency has no decimals it does not need', () => [1000, 2e6].map((value) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 })).join(' '), '$1K $2M'],
+  ['a currency in scientific notation', () => (12345).toLocaleString('en-US', { style: 'currency', currency: 'USD', notation: 'scientific' }), '$1.235E4'],
   ["a currency's name", () => (2).toLocaleString('en-US', { style: 'currency', currency: 'eur', currencyDisplay: 'name' }), '2.00 euros'],
   ['a unit', () => (16).toLocaleString('en-US', { style: 'unit', unit: 'liter', unitDisplay: 'long' }), '16 liters'],
   ['a unit per another', () => (50).toLocaleString('en-US', { style: 'unit', unit: 'kilometer-per-hour' }), '50 km/h'],
   ['a compact number', () => (12345).toLocaleString('en-US', { notation: 'compact' }), '12K'],
+  [
+    'the digits a compact number resolved',
+    () => {
+      const resolved = new Intl.NumberFormat('en-US', { notation: 'compact' }).resolvedOptions()
+      return [resolved.minimumFractionDigits, resolved.maximumFractionDigits, resolved.minimumSignificantDigits, resolved.maximumSignificantDigits].join(' ')
+    },
+    '0 0 1 2',
+  ],
   ['a small compact number', () => (1234).toLocaleString('en-US', { notation: 'compact', compactDisplay: 'long' }), '1.2 thousand'],
   ['scientific notation', () => (12345).toLocaleString('en-US', { notation: 'scientific' }), '1.235E4'],
   ['a sign', () => (3).toLocaleString('en-US', { signDisplay: 'exceptZero' }), '+3'],
+  [
+    'a sign for negative numbers only',
+    () => [5, -5, -0, -0.001, 0].map((value) => value.toLocaleString('en-US', { signDisplay: 'negative', maximumFractionDigits: 2 } as unknown as Intl.NumberFormatOptions)).join(' '),
+    '5 -5 0 0 0',
+  ],
+  ['many fraction digits', () => (0.5).toLocaleString('en-US', { minimumFractionDigits: 25, maximumFractionDigits: 100 }), `0.5${'0'.repeat(24)}`],
   ['not a number, and infinity', () => `${NaN.toLocaleString('en-US')} ${(-Infinity).toLocaleString('en-US')}`, 'NaN -∞'],
   ['a list of numbers', () => [1000, 2000].toLocaleString('en-US'), '1,000,2,000'],
   [
@@ -55,6 +71,10 @@ const cases: [name: string, actual: () => string, expected: string][] = [
   ['a date', () => afternoon.toLocaleDateString('en-GB', { timeZone: 'UTC' }), '05/01/2026'],
   ['a time', () => afternoon.toLocaleTimeString('de-DE', { timeZone: 'UTC' }), '14:05:09'],
   ['a time zone', () => afternoon.toLocaleTimeString('en-US', { timeZone: 'asia/kolkata', timeStyle: 'short' }), '7:35 PM'],
+  ['an offset as the time zone', () => ['+05:30', '-0800', '+02'].map((timeZone) => afternoon.toLocaleTimeString('en-US', { timeZone, timeStyle: 'short' })).join(', '), '7:35 PM, 6:05 AM, 4:05 PM'],
+  ['the offset it resolved', () => ['+0530', '-08', '-00:00'].map((timeZone) => new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone).join(' '), '+05:30 -08:00 +00:00'],
+  ['an offset out of range throws', () => thrown(() => afternoon.toLocaleString('en-US', { timeZone: '+24:00' })), 'RangeError'],
+  ['`hour12` goes before the hour cycle of the locale', () => new Intl.DateTimeFormat('en-u-hc-h23', { hour: 'numeric', hour12: true }).resolvedOptions().locale, 'en'],
   ['daylight saving time', () => new Date(Date.UTC(2026, 6, 1)).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', timeZoneName: 'short' }), '8 PM EDT'],
   [
     'the parts of a date asked for',
@@ -84,13 +104,15 @@ const cases: [name: string, actual: () => string, expected: string][] = [
   ],
   ['sorting accented letters', () => ['z', 'a', 'ä', 'Z'].sort((a, b) => a.localeCompare(b, 'de')).join(''), 'aäzZ'],
   ['sorting in Swedish', () => ['z', 'a', 'ä'].sort((a, b) => a.localeCompare(b, 'sv')).join(''), 'azä'],
+  ['upper case first in Danish', () => `${['a', 'A'].sort(new Intl.Collator('da').compare).join('')} ${new Intl.Collator('da').resolvedOptions().caseFirst}`, 'Aa upper'],
+  ['unless told otherwise', () => ['A', 'a'].sort(new Intl.Collator('da', { caseFirst: 'false' }).compare).join(''), 'aA'],
   ['sorting by the numbers in names', () => ['file10', 'file9'].sort(new Intl.Collator('en', { numeric: true }).compare).join(' '), 'file9 file10'],
   ['comparing without case and accents', () => String('résumé'.localeCompare('Resume', 'en', { sensitivity: 'base' })), '0'],
   ['comparing without case only', () => String('résumé'.localeCompare('Resume', 'en', { sensitivity: 'accent' })), '1'],
   ['comparing without punctuation', () => String('co-op'.localeCompare('coop', 'en', { ignorePunctuation: true })), '0'],
   ['upper case in Turkish', () => 'istanbul'.toLocaleUpperCase('tr'), 'İSTANBUL'],
   ['lower case in Turkish', () => 'I'.toLocaleLowerCase('tr'), 'ı'],
-  ['Traditional Chinese is its own locale', () => new Date(0).toLocaleDateString('zh-TW', { timeZone: 'UTC', weekday: 'long' }), '星期四'],
+  ['Traditional Chinese has its own words', () => ['zh-TW', 'zh-CN'].map((locale) => (5).toLocaleString(locale, { style: 'unit', unit: 'minute', unitDisplay: 'long' }).replace(/[\d\s]/g, '')).join(' '), '分鐘 分钟'],
   ['a locale for zh-TW', () => new Intl.NumberFormat('zh-TW').resolvedOptions().locale, 'zh-TW'],
   ['the closest locale there is', () => new Intl.NumberFormat(['xx', 'de-ZZ']).resolvedOptions().locale, 'de'],
   ['the locales there are', () => Intl.DateTimeFormat.supportedLocalesOf(['en-US', 'xx', 'pt-BR']).join(' '), 'en-US pt-BR'],
@@ -111,6 +133,9 @@ export function intlChecks(): ProbeCheck[] {
     }
     return { name: `Intl: ${name}`, passed: detail === expected, detail: detail === expected ? detail : `${detail}, expected ${expected}` }
   })
+  // `plain` would hide this one.
+  const spaced = afternoon.toLocaleTimeString('en-US', { timeZone: 'UTC', timeStyle: 'short' })
+  checks.push({ name: 'Intl: a plain space before AM and PM', passed: spaced === '2:05 PM', detail: JSON.stringify(spaced) })
   // Without a locale or a time zone, Windows' own: the zone Date uses for its local time.
   const resolved = new Intl.DateTimeFormat().resolvedOptions()
   const local = new Date(2026, 6, 1, 9, 30)

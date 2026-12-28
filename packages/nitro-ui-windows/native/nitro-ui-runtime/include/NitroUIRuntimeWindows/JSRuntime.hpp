@@ -6,6 +6,7 @@
 #include <jsi/jsi.h>
 #include <memory>
 #include <string>
+#include <windows.h>
 
 struct SHUnit;
 
@@ -44,11 +45,14 @@ public:
 
 private:
   void installStaticFramework();
+  /** Hears of the user changing Windows' time zone or clock. */
+  static LRESULT CALLBACK timeWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::shared_ptr<NitroUIDispatcher> _dispatcher;
   SHUnit* (*_pendingStaticFramework)() = nullptr;
   std::exception_ptr _staticFrameworkError;
+  HWND _timeWindow = nullptr;
 };
 
 } // namespace margelo::nitro::runtime

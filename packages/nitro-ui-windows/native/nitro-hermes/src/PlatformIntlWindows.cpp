@@ -472,7 +472,7 @@ std::shared_ptr<CollatorData> createCollator(vm::Runtime& runtime, const std::ve
 
   const ResolvedLocale locale = resolveLocale(*requested, keywords, {u"co", u"kf", u"kn"}, supportsCollatorKeyword);
   const bool numeric = locale.keyword(u"kn") == u"true";
-  const std::u16string caseFirst = locale.keyword(u"kf").value_or(u"false");
+  const auto caseFirstAsked = locale.keyword(u"kf");
   const std::string id = usage == u"search" ? icuLocale(locale.dataTag + u"-u-co-search") : locale.icuId({u"co"});
 
   auto data = std::make_shared<CollatorData>();
@@ -481,12 +481,16 @@ std::shared_ptr<CollatorData> createCollator(vm::Runtime& runtime, const std::ve
   UCollator* collator = data->collator.get();
   ucol_setAttribute(collator, UCOL_NORMALIZATION_MODE, UCOL_ON, &status);
   if (numeric) ucol_setAttribute(collator, UCOL_NUMERIC_COLLATION, UCOL_ON, &status);
-  if (caseFirst != u"false") ucol_setAttribute(collator, UCOL_CASE_FIRST, caseFirst == u"upper" ? UCOL_UPPER_FIRST : UCOL_LOWER_FIRST, &status);
+  if (caseFirstAsked) {
+    ucol_setAttribute(collator, UCOL_CASE_FIRST, *caseFirstAsked == u"upper" ? UCOL_UPPER_FIRST : *caseFirstAsked == u"lower" ? UCOL_LOWER_FIRST : UCOL_OFF, &status);
+  }
   const UCollationStrength strength = sensitivity == u"accent" ? UCOL_SECONDARY : sensitivity == u"variant" ? UCOL_TERTIARY : UCOL_PRIMARY;
   ucol_setAttribute(collator, UCOL_STRENGTH, strength, &status);
   if (sensitivity == u"case") ucol_setAttribute(collator, UCOL_CASE_LEVEL, UCOL_ON, &status);
   if (ignorePunctuation) ucol_setAttribute(collator, UCOL_ALTERNATE_HANDLING, *ignorePunctuation ? UCOL_SHIFTED : UCOL_NON_IGNORABLE, &status);
   // Thai ignores punctuation unless told otherwise.
+  // Danish and Maltese have upper case first.
+  const UColAttributeValue firstCase = ucol_getAttribute(collator, UCOL_CASE_FIRST, &status);
   const bool ignores = U_SUCCESS(status) && ucol_getAttribute(collator, UCOL_ALTERNATE_HANDLING, &status) == UCOL_SHIFTED;
   if (U_FAILURE(status)) {
     (void)runtime.raiseRangeError("Windows can't compare text in this locale.");
@@ -499,7 +503,7 @@ std::shared_ptr<CollatorData> createCollator(vm::Runtime& runtime, const std::ve
   data->resolved.emplace(u"ignorePunctuation", ignores);
   data->resolved.emplace(u"collation", usage == u"search" ? u"default" : locale.keyword(u"co").value_or(u"default"));
   data->resolved.emplace(u"numeric", numeric);
-  data->resolved.emplace(u"caseFirst", caseFirst);
+  data->resolved.emplace(u"caseFirst", std::u16string(firstCase == UCOL_UPPER_FIRST ? u"upper" : firstCase == UCOL_LOWER_FIRST ? u"lower" : u"false"));
   return data;
 }
 
@@ -572,9 +576,21 @@ std::optional<std::u16string> knownTimeZone(std::u16string_view requested) {
   return canonical == u"Etc/UTC" || canonical == u"Etc/GMT" ? u"UTC" : found->second;
 }
 
+/** An offset from UTC used as a time zone (`+05:30`, `+0530` or `-08`), written as `+05:30`, or nothing for any other text. */
+std::optional<std::u16string> offsetTimeZone(std::u16string_view text) {
+  if (text.empty() || (text[0] != u'+' && text[0] != u'-')) return std::nullopt;
+  std::u16string digits(text.substr(1));
+  if (digits.size() == 5 && digits[2] == u':') digits.erase(2, 1);
+  if (digits.size() == 2) digits += u"00";
+  if (digits.size() != 4 || !std::all_of(digits.begin(), digits.end(), [](char16_t unit) { return unit >= u'0' && unit <= u'9'; })) return std::nullopt;
+  if (digits.compare(0, 2, u"23") > 0 || digits[2] > u'5') return std::nullopt;
+  const bool negative = text[0] == u'-' && digits != u"0000";
+  return (negative ? u"-" : u"+") + digits.substr(0, 2) + u":" + digits.substr(2);
+}
+
 bool supportsDateKeyword(const std::u16string&, std::u16string_view key, const std::u16string& value) {
   if (key == u"nu") return supportsNumberingSystem(value);
-  if (key == u"hc") return value == u"h11" || value == u"h12" || value == u"h23" || value == u"h24";
+  if (key == u"hc") return value.empty() || value == u"h11" || value == u"h12" || value == u"h23" || value == u"h24";
   static const auto* calendars = [] {
     UErrorCode status = U_ZERO_ERROR;
     return new std::unordered_set<std::u16string>(keywordValues("calendar", ucal_getKeywordValuesForLocale("calendar", "", false, &status)));
@@ -693,15 +709,25 @@ std::shared_ptr<DateTimeFormatData> createDateTimeFormat(vm::Runtime& runtime, c
   const auto hour12 = reader.boolean(u"hour12");
   const auto hourCycle = reader.string(u"hourCycle", {u"h11", u"h12", u"h23", u"h24"});
   if (hourCycle && !hour12) keywords.emplace(u"hc", *hourCycle);
+  // Also over the locale's own extension, which then takes no effect.
+  if (hour12) keywords.emplace(u"hc", u"");
 
   std::u16string timeZone;
+  std::u16string icuTimeZone;
   if (const auto name = reader.string(u"timeZone")) {
-    if (const auto known = knownTimeZone(*name)) timeZone = *known;
-    else reader.fail(u"timeZone");
+    if (const auto known = knownTimeZone(*name)) {
+      timeZone = *known;
+    } else if (const auto offset = offsetTimeZone(*name)) {
+      timeZone = *offset;
+      icuTimeZone = u"GMT" + timeZone;
+    } else {
+      reader.fail(u"timeZone");
+    }
   } else {
     timeZone = windowsTimeZone.iana();
     timeZone = knownTimeZone(timeZone).value_or(timeZone);
   }
+  if (icuTimeZone.empty()) icuTimeZone = timeZone;
 
   // 11.1.1 ToDateTimeOptions: the date, if no part of a date or time is asked for.
   std::u16string skeleton;
@@ -760,7 +786,7 @@ std::shared_ptr<DateTimeFormatData> createDateTimeFormat(vm::Runtime& runtime, c
   bindIcu();
   auto data = std::make_shared<DateTimeFormatData>();
   const auto open = [&](UDateFormatStyle time, UDateFormatStyle date, const std::u16string& pattern) {
-    data->format.reset(udat_open(time, date, id.c_str(), timeZone.c_str(), static_cast<int32_t>(timeZone.size()), pattern.empty() ? nullptr : pattern.c_str(),
+    data->format.reset(udat_open(time, date, id.c_str(), icuTimeZone.c_str(), static_cast<int32_t>(icuTimeZone.size()), pattern.empty() ? nullptr : pattern.c_str(),
                                  static_cast<int32_t>(pattern.size()), &status));
     return U_SUCCESS(status);
   };
@@ -872,7 +898,10 @@ class DateTimeFormatWindows : public DateTimeFormat {
 // ---------------------------------------------------------------------------- Intl.NumberFormat
 
 struct NumberFormatData {
-  std::unique_ptr<UNumberFormatter, Closer<unumf_close>> format;
+  using Formatter = std::unique_ptr<UNumberFormatter, Closer<unumf_close>>;
+  Formatter format;
+  /** For what isn't negative, with `signDisplay: 'negative'`: no single setting of ICU 64 hides the sign of -0 alone. */
+  Formatter unsignedFormat;
   Options resolved;
   bool unit = false;
 };
@@ -941,14 +970,14 @@ std::shared_ptr<NumberFormatData> createNumberFormat(vm::Runtime& runtime, const
   const std::u16string notation = reader.string(u"notation", {u"standard", u"scientific", u"engineering", u"compact"}).value_or(u"standard");
   const std::u16string compactDisplay = reader.string(u"compactDisplay", {u"short", u"long"}).value_or(u"short");
   const bool useGrouping = reader.boolean(u"useGrouping").value_or(true);
-  const std::u16string signDisplay = reader.string(u"signDisplay", {u"auto", u"never", u"always", u"exceptZero"}).value_or(u"auto");
+  const std::u16string signDisplay = reader.string(u"signDisplay", {u"auto", u"never", u"always", u"exceptZero", u"negative"}).value_or(u"auto");
 
   // 15.1.3 SetNumberFormatDigitOptions
   const int minimumInteger = reader.number(u"minimumIntegerDigits", 1, 21).value_or(1);
   const auto minimumSignificant = reader.number(u"minimumSignificantDigits", 1, 21);
   const auto maximumSignificant = reader.number(u"maximumSignificantDigits", minimumSignificant.value_or(1), 21);
-  auto minimumFraction = reader.number(u"minimumFractionDigits", 0, 20);
-  auto maximumFraction = reader.number(u"maximumFractionDigits", 0, 20);
+  auto minimumFraction = reader.number(u"minimumFractionDigits", 0, 100);
+  auto maximumFraction = reader.number(u"maximumFractionDigits", 0, 100);
   if (minimumFraction && maximumFraction && *minimumFraction > *maximumFraction) reader.fail(u"maximumFractionDigits");
   if (reader.failed()) return nullptr;
   // Intl.cpp has checked that a currency or unit style comes with its currency or unit.
@@ -973,9 +1002,11 @@ std::shared_ptr<NumberFormatData> createNumberFormat(vm::Runtime& runtime, const
     if (currencyDisplay == u"code") add(u"unit-width-iso-code");
     if (currencyDisplay == u"narrowSymbol") add(u"unit-width-narrow");
     if (currencyDisplay == u"name") add(u"unit-width-full-name");
-    UErrorCode status = U_ZERO_ERROR;
-    const int digits = ucurr_getDefaultFractionDigits(currency->c_str(), &status);
-    defaultMinimum = defaultMaximum = U_SUCCESS(status) ? digits : 2;
+    if (notation == u"standard") {
+      UErrorCode status = U_ZERO_ERROR;
+      const int digits = ucurr_getDefaultFractionDigits(currency->c_str(), &status);
+      defaultMinimum = defaultMaximum = U_SUCCESS(status) ? digits : 2;
+    }
     resolved.emplace(u"currency", *currency);
     resolved.emplace(u"currencyDisplay", currencyDisplay);
     resolved.emplace(u"currencySign", currencySign);
@@ -1010,20 +1041,32 @@ std::shared_ptr<NumberFormatData> createNumberFormat(vm::Runtime& runtime, const
     else add(u"." + std::u16string(static_cast<size_t>(minimum), u'0') + std::u16string(static_cast<size_t>(maximum - minimum), u'#'));
     resolved.emplace(u"minimumFractionDigits", static_cast<double>(minimum));
     resolved.emplace(u"maximumFractionDigits", static_cast<double>(maximum));
-  } // A compact number without either: ICU's own rounding, to two digits below 100 and to an integer above.
+  } else {
+    // ICU's own rounding of a compact number: to two digits below 100 and to an integer above.
+    resolved.emplace(u"minimumFractionDigits", 0.0);
+    resolved.emplace(u"maximumFractionDigits", 0.0);
+    resolved.emplace(u"minimumSignificantDigits", 1.0);
+    resolved.emplace(u"maximumSignificantDigits", 2.0);
+  }
 
   if (!useGrouping) add(u"group-off");
   resolved.emplace(u"useGrouping", useGrouping);
   const bool accounting = style == u"currency" && currencySign == u"accounting";
+  const std::u16string unsignedSkeleton = skeleton + u" sign-never";
+  const bool negativeOnly = signDisplay == u"negative";
   if (signDisplay == u"never") add(u"sign-never");
   else if (signDisplay == u"always") add(accounting ? u"sign-accounting-always" : u"sign-always");
-  else if (signDisplay == u"exceptZero") add(accounting ? u"sign-accounting-except-zero" : u"sign-except-zero");
+  else if (signDisplay == u"exceptZero" || negativeOnly) add(accounting ? u"sign-accounting-except-zero" : u"sign-except-zero");
   else if (accounting) add(u"sign-accounting");
   resolved.emplace(u"signDisplay", signDisplay);
 
   UErrorCode status = U_ZERO_ERROR;
   bindIcu();
-  data->format.reset(unumf_openForSkeletonAndLocale(skeleton.c_str(), static_cast<int32_t>(skeleton.size()), id.c_str(), &status));
+  const auto open = [&](const std::u16string& text) {
+    return NumberFormatData::Formatter(unumf_openForSkeletonAndLocale(text.c_str(), static_cast<int32_t>(text.size()), id.c_str(), &status));
+  };
+  data->format = open(skeleton);
+  if (negativeOnly) data->unsignedFormat = open(unsignedSkeleton);
   if (U_FAILURE(status)) {
     (void)runtime.raiseRangeError("Windows can't format numbers with these options.");
     return nullptr;
@@ -1040,7 +1083,8 @@ class NumberFormatWindows : public NumberFormat {
     UErrorCode status = U_ZERO_ERROR;
     const std::unique_ptr<UFormattedNumber, Closer<unumf_closeResult>> result(unumf_openResult(&status));
     // ICU writes the sign of a NaN, which JS doesn't have.
-    unumf_formatDouble(data->format.get(), std::isnan(number) ? std::numeric_limits<double>::quiet_NaN() : number, result.get(), &status);
+    const auto& format = data->unsignedFormat != nullptr && !(number < 0) ? data->unsignedFormat : data->format;
+    unumf_formatDouble(format.get(), std::isnan(number) ? std::numeric_limits<double>::quiet_NaN() : number, result.get(), &status);
     if (positions != nullptr) unumf_resultGetAllFieldPositions(result.get(), positions, &status);
     if (U_FAILURE(status)) return {};
     return filled<char16_t>([&](char16_t* buffer, int32_t capacity, UErrorCode* error) { return unumf_resultToString(result.get(), buffer, capacity, error); });
