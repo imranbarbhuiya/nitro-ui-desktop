@@ -22,6 +22,8 @@ namespace detail {
   constexpr size_t kStreamBufferLimit = 1024 * 1024;
   constexpr size_t kReadSize = 64 * 1024;
   constexpr int kMaxRedirects = 20;
+  /** Several open connections can have been closed at once, so each resend may meet another. */
+  constexpr int kMaxResends = 5;
   /** URLSession's default `timeoutIntervalForRequest`: connecting, sending, and each wait for data. */
   constexpr int kTimeoutMilliseconds = 60'000;
   /** The largest body kept whole (a response read as a whole, a FormData file): upstream's Android limit (ResponseBytes.kt). */
@@ -64,6 +66,22 @@ namespace detail {
       return next;
     }
   };
+
+  /** Whether sending a request twice does no more than sending it once (RFC 9110, 9.2.1). */
+  bool isSafe(RequestMethod method) {
+    return method == RequestMethod::GET || method == RequestMethod::HEAD || method == RequestMethod::OPTIONS;
+  }
+
+  /**
+   Whether the request went out on a connection kept open from an earlier one. The server can close such a connection
+   just as the request is sent, which says nothing about the server: browsers and URLSession send it again.
+   */
+  bool usedOpenConnection(HINTERNET request) {
+    WINHTTP_REQUEST_STATS stats{};
+    DWORD size = sizeof(stats);
+    return request != nullptr && WinHttpQueryOption(request, WINHTTP_OPTION_REQUEST_STATS, &stats, &size) &&
+           (stats.ullFlags & WINHTTP_REQUEST_STAT_FLAG_FIRST_REQUEST) == 0;
+  }
 
   const wchar_t* methodName(RequestMethod method) {
     switch (method) {
@@ -445,6 +463,7 @@ namespace detail {
     /** Sends `request` to `target`, following redirects, until a final response head; the body is then ready to read. */
     std::optional<Failure> exchange(std::string target, RequestData request, Head& into) {
       int redirects = 0;
+      int resends = 0;
       bool crossedOrigin = false;
       for (;;) {
         const std::wstring wideUrl = widen(target);
@@ -471,11 +490,13 @@ namespace detail {
         const bool sent = _request.run([&](HINTERNET handle) {
           return WinHttpSendRequest(handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0, const_cast<uint8_t*>(body), size, size, 0);
         });
-        if (!sent) {
-          return Failure{GetLastError(), {}};
-        }
-        if (!_request.run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); })) {
-          return Failure{GetLastError(), {}};
+        if (!sent || !_request.run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); })) {
+          const DWORD error = GetLastError();
+          if (error == ERROR_WINHTTP_CONNECTION_ERROR && resends < kMaxResends && isSafe(request.method) && usedOpenConnection(_request.get())) {
+            ++resends;
+            continue;
+          }
+          return Failure{error, {}};
         }
         HINTERNET handle = _request.get();
         if (handle == nullptr) {
