@@ -10,6 +10,11 @@ on:
     paths-ignore:
       - site/**
   workflow_dispatch:
+    inputs:
+      skip-macos:
+        description: Skip the jobs that need a Mac, after running their steps for this commit on another one
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,7 +64,7 @@ jobs:
   checks:
     name: Typecheck and unit tests
     # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: inputs.skip-macos != true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -90,7 +95,7 @@ jobs:
     name: Build and test macOS example app
     needs: apple-inputs
     if: &build-apple >-
-      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      ${{ !cancelled() && inputs.skip-macos != true && (github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository && needs.apple-inputs.outputs.windows-only != 'true')) }}
     runs-on: xcode-27
     timeout-minutes: 90
