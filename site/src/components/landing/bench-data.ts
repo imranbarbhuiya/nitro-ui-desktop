@@ -44,8 +44,17 @@ export const formatMs = (value: number) => `${number(value, value < 100 ? 1 : 0)
 const withCompositor = (what: string) =>
 	`${what}, by the app's own processes plus dwm.exe, the Windows compositor, which does part of every app's drawing.`;
 
-/** The measures the page charts, in the order it shows them. */
+/** The measures the page charts, in the order it shows them. It opens on the first. */
 export const metrics: Metric[] = [
+	{
+		key: 'scrollCpuMs',
+		name: 'Scroll CPU',
+		what: 'CPU time used while scrolling the list for 10 seconds.',
+		own: 'scrollCpuOwnMs',
+		whatWithCompositor: withCompositor('CPU time used while scrolling the list for 10 seconds'),
+		sample: 'round',
+		format: formatMs,
+	},
 	{
 		key: 'sizeBytes',
 		name: 'App size',
@@ -70,15 +79,6 @@ export const metrics: Metric[] = [
 		whatOnWindows: 'Private working set with the 100,000-row list open, across every process the app starts.',
 		sample: 'round',
 		format: formatMegabytes,
-	},
-	{
-		key: 'scrollCpuMs',
-		name: 'Scroll CPU',
-		what: 'CPU time used while scrolling the list for 10 seconds.',
-		own: 'scrollCpuOwnMs',
-		whatWithCompositor: withCompositor('CPU time used while scrolling the list for 10 seconds'),
-		sample: 'round',
-		format: formatMs,
 	},
 	{
 		key: 'idleCpuMs',

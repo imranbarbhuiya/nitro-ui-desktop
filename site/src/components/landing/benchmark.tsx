@@ -20,7 +20,7 @@ export function Benchmark() {
 					<h2 id="perf-title">{windows ? '100,000 rows on macOS and Windows' : '100,000 rows on macOS'}</h2>
 				</div>
 				<p>
-					Compare app size, startup, memory and scrolling across eight frameworks on macOS
+					Compare scrolling, app size, startup and memory across eight frameworks on macOS
 					{windows ? ' and six on Windows' : ''}. Each platform uses one machine to run the same list in Release builds.
 				</p>
 			</div>
