@@ -135,6 +135,8 @@ A click opens the app. To open a screen, set `scheme` in `app.json`, and give th
 
 Read the link in the app with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app), or with `useWindowScene()`, whose `initialURLs` and `addOnOpenURLListener` also work on iOS.
 
+Windows starts the app again for every link, even while it is running. To handle the link in the open window instead, use [`requestSingleInstanceLock`](desktop-apis/app.md).
+
 ## Where the data is stored
 
 On a Mac, the app stores widget data in `~/Library/Application Support/<bundleId>/NitroWidgets/`, and the build lets the widget read that folder and no other. There is nothing to set up. Widgets can't write there, so call `setData` and `removeData` in the app. Calling them in a widget throws, on Windows too.
