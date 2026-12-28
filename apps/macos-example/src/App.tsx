@@ -8,6 +8,7 @@ import { DesktopMenusTrayScreen } from './screens/DesktopMenusTrayScreen'
 import { DesktopPointerDndScreen } from './screens/DesktopPointerDndScreen'
 import { DesktopSystemScreen } from './screens/DesktopSystemScreen'
 import { DesktopWindowsScreen } from './screens/DesktopWindowsScreen'
+import { FocusScreen } from './screens/FocusScreen'
 import { GesturesKeysScreen } from './screens/GesturesKeysScreen'
 import { GlassScreen } from './screens/GlassScreen'
 import { ImageFontsScreen } from './screens/ImageFontsScreen'
@@ -44,6 +45,7 @@ type ScreenId =
   | 'controls'
   | 'split'
   | 'parity'
+  | 'focus'
 
 const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'counter', label: 'Tab:Counter', key: '1' },
@@ -62,6 +64,7 @@ const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'controls', label: 'Tab:Controls', key: 'u' },
   { id: 'split', label: 'Tab:Split', key: 'y' },
   { id: 'parity', label: 'Tab:Parity', key: 'p' },
+  { id: 'focus', label: 'Tab:Focus', key: 'f' },
 ]
 
 function TabButton({
@@ -283,6 +286,7 @@ export function App() {
             {activeTab === 'controls' ? <NativeControlsScreen /> : null}
             {activeTab === 'split' ? <NavigationSplitScreen /> : null}
             {activeTab === 'parity' ? <ParityScreen /> : null}
+            {activeTab === 'focus' ? <FocusScreen /> : null}
           </>
         )}
       </View>
