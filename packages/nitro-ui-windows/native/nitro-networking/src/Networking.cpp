@@ -72,15 +72,9 @@ namespace detail {
     return method == RequestMethod::GET || method == RequestMethod::HEAD || method == RequestMethod::OPTIONS;
   }
 
-  /**
-   Whether the request went out on a connection kept open from an earlier one. The server can close such a connection
-   just as the request is sent, which says nothing about the server: browsers and URLSession send it again.
-   */
-  bool usedOpenConnection(HINTERNET request) {
-    WINHTTP_REQUEST_STATS stats{};
-    DWORD size = sizeof(stats);
-    return request != nullptr && WinHttpQueryOption(request, WINHTTP_OPTION_REQUEST_STATS, &stats, &size) &&
-           (stats.ullFlags & WINHTTP_REQUEST_STAT_FLAG_FIRST_REQUEST) == 0;
+  /** WinHTTP says when a request opens a connection, and nothing when it uses one kept open from an earlier request. */
+  void CALLBACK noteConnecting(HINTERNET, DWORD_PTR connecting, DWORD, void*, DWORD) {
+    *reinterpret_cast<std::atomic<bool>*>(connecting) = true;
   }
 
   const wchar_t* methodName(RequestMethod method) {
@@ -381,6 +375,8 @@ namespace detail {
   private:
     enum class Mode { None, Bulk, Stream };
 
+    /** Whether the current request opened a connection (noteConnecting). Outlives the request's handle. */
+    std::atomic<bool> _connecting = false;
     AbortableHandle _request;
     HINTERNET _connect = nullptr;
     std::atomic<bool> _headSettled{false};
@@ -492,11 +488,15 @@ namespace detail {
         });
         if (!sent || !_request.run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); })) {
           const DWORD error = GetLastError();
-          if (error == ERROR_WINHTTP_CONNECTION_ERROR && resends < kMaxResends && isSafe(request.method) && usedOpenConnection(_request.get())) {
+          // The server can close an open connection just as a request is sent on it, which says nothing about the server:
+          // browsers and URLSession send it again. WinHTTP reports a reset as a connection error, and an orderly close
+          // with no answer as an invalid response.
+          const bool closed = !_connecting && (error == ERROR_WINHTTP_CONNECTION_ERROR || error == ERROR_WINHTTP_INVALID_SERVER_RESPONSE);
+          if (closed && resends < kMaxResends && isSafe(request.method)) {
             ++resends;
             continue;
           }
-          return Failure{error, {}};
+          return Failure{closed ? ERROR_WINHTTP_CONNECTION_ERROR : error, {}};
         }
         HINTERNET handle = _request.get();
         if (handle == nullptr) {
@@ -556,6 +556,12 @@ namespace detail {
       }
       DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
       if (!WinHttpSetOption(handle, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never))) {
+        return Failure{GetLastError(), {}};
+      }
+      _connecting = false;
+      auto connecting = reinterpret_cast<DWORD_PTR>(&_connecting);
+      if (!WinHttpSetOption(handle, WINHTTP_OPTION_CONTEXT_VALUE, &connecting, sizeof(connecting)) ||
+          WinHttpSetStatusCallback(handle, noteConnecting, WINHTTP_CALLBACK_FLAG_CONNECT_TO_SERVER, 0) == WINHTTP_INVALID_STATUS_CALLBACK) {
         return Failure{GetLastError(), {}};
       }
       if (!WinHttpSetTimeouts(handle, 0, kTimeoutMilliseconds, kTimeoutMilliseconds, kTimeoutMilliseconds)) {
