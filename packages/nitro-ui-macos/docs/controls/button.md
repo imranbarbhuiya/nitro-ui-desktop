@@ -57,7 +57,7 @@ A click calls `onPressedChange` with the new state, then `onPress`.
 
 ## On Windows
 
-Enter presses the `'default'` button from anywhere in the window, unless the control with focus takes the key. `'glass'` looks like `'push'`. `tintColor` fills the button, and its text turns black or white, whichever is easier to read.
+Enter presses the `'default'` button from anywhere in the window, unless the control with focus takes the key or a sheet covers the button. `'glass'` looks like `'push'`. `tintColor` fills the button, and its text turns black or white, whichever is easier to read. On a toggle button, `tintColor` and the red of `'destructive'` show while it is pressed in.
 
 ## Props
 

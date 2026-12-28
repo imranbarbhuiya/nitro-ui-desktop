@@ -12,6 +12,7 @@
 #include <winrt/Windows.Globalization.h>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 
 namespace selftest::controls {
 
@@ -70,6 +71,40 @@ inline xc::TextBox textBox(HWND window, std::wstring_view name) {
   return field;
 }
 
+inline std::string dayOf(winrt::Windows::Foundation::DateTime date) {
+  winrt::Windows::Globalization::Calendar calendar;
+  calendar.SetDateTime(date);
+  return std::to_string(calendar.Month()) + "/" + std::to_string(calendar.Day());
+}
+/** The JS timestamp of a local time in May 2026. */
+inline std::string inMay(int day, int hour, int minute) {
+  std::tm local{};
+  local.tm_year = 126;
+  local.tm_mon = 4;
+  local.tm_mday = day;
+  local.tm_hour = hour;
+  local.tm_min = minute;
+  local.tm_isdst = -1;
+  return std::to_string(static_cast<long long>(std::mktime(&local)) * 1000);
+}
+/** The day or days a calendar has selected. */
+inline std::string selectedDays(HWND window, std::wstring_view name) {
+  std::string days;
+  for (const auto& date : find<xc::CalendarView>(named(window, name), [](auto&&) { return true; }).SelectedDates()) days += dayOf(date) + ";";
+  return days;
+}
+/** The month a calendar has on view. */
+inline std::string shownMonth(HWND window, std::wstring_view name) {
+  const auto header = find<xc::Button>(named(window, name), [](const xc::Button& button) { return button.Name() == L"HeaderButton"; });
+  const auto text = header ? winrt::to_string(winrt::unbox_value_or<winrt::hstring>(header.Content(), L"")) : "";
+  std::string month;
+  // Windows puts invisible direction marks around it.
+  for (const char letter : text) {
+    if (letter >= 'A' && letter <= 'z') month += letter;
+  }
+  return month;
+}
+
 /** One control: a change made as the user would, and what must come of it. */
 struct Check {
   std::string name;
@@ -91,10 +126,20 @@ inline std::vector<Check> checks() {
     const auto picker = find<xc::CalendarDatePicker>(named(window, L"Test date"), [](auto&&) { return true; });
     const auto time = find<xc::TimePicker>(named(window, L"Test date"), [](auto&&) { return true; });
     if (!picker || !time || !picker.Date()) throw std::runtime_error("the date picker lacks a part");
-    winrt::Windows::Globalization::Calendar calendar;
-    calendar.SetDateTime(picker.Date().Value());
     const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(time.Time()).count();
-    return std::to_string(calendar.Month()) + "/" + std::to_string(calendar.Day()) + " " + std::to_string(minutes / 60) + ":" + std::to_string(minutes % 60);
+    return dayOf(picker.Date().Value()) + " " + std::to_string(minutes / 60) + ":" + std::to_string(minutes % 60);
+  };
+  const auto pickTime = [](int hour, int minute) {
+    return [=](HWND window) {
+      find<xc::TimePicker>(named(window, L"Test date"), [](auto&&) { return true; }).SelectedTime(winrt::Windows::Foundation::TimeSpan(std::chrono::minutes(60 * hour + minute)));
+    };
+  };
+  const auto clickDay = [](std::string day) {
+    return [day](HWND window) {
+      const auto item = find<xc::CalendarViewDayItem>(named(window, L"Test calendar"), [day](const xc::CalendarViewDayItem& item) { return dayOf(item.Date()) == day; });
+      if (!item) throw std::runtime_error("the calendar shows no " + day);
+      pattern<provider::ISelectionItemProvider>(item, peers::PatternInterface::SelectionItem).Select();
+    };
   };
   const auto pickDay = [](int by) {
     return [by](HWND window) {
@@ -168,7 +213,10 @@ inline std::vector<Check> checks() {
       {"combo box", type(L"Test combo", L"Something else"), "\"combo\":\"Something else\"", typed(L"Test combo"), "Something else", type(L"Test combo", L"Refused"),
        "combo=\"Refused\""},
       {"search field", type(L"Test search", L"caf\u00e9"), "\"search\":\"caf\xC3\xA9" "\"", typed(L"Test search"), "caf\xC3\xA9", type(L"Test search", L"no"), "search=\"no\""},
-      {"date picker's date", pickDay(1), "", date, "5/16 10:30", pickDay(3), "date="},
+      {"date picker's date", pickDay(1), "\"date\":" + inMay(16, 10, 30), date, "5/16 10:30", pickDay(3), "date=" + inMay(19, 10, 30) + "|"},
+      {"date picker's time", nullptr, "", date, "5/16 10:30", pickTime(14, 45), "date=" + inMay(16, 14, 45) + "|"},
+      {"calendar", clickDay("5/20"), "\"graphical\":" + inMay(20, 10, 30), [](HWND window) { return selectedDays(window, L"Test calendar"); }, "5/20;", clickDay("5/22"),
+       "graphical=" + inMay(22, 10, 30) + "|"},
       {"color well", color({255, 255, 0, 0}), "\"color\":4278190335", swatch, "#FF0000FF", color({255, 0, 255, 0}), "color=16711935"},
       {"source list's selection", [](HWND window) { named<xc::ListView>(window, L"Test sources").SelectedIndex(2); }, "\"source\":\"flagged\"", listIndex, "2",
        [](HWND window) { named<xc::ListView>(window, L"Test sources").SelectedIndex(3); }, "source=\"projects\""},

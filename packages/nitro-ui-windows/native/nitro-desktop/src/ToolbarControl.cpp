@@ -8,6 +8,8 @@
 #include <NitroModules/WindowsUIThread.hpp>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <memory>
 
 namespace margelo::nitro::desktop {
@@ -33,6 +35,12 @@ struct Item {
   primitives::ToggleButton::Unchecked_revoker unchecked;
 };
 
+/** The windows' own titles, while their toolbars show others. */
+std::map<HWND, winrt::hstring>& ownTitles() {
+  static auto& titles = *new std::map<HWND, winrt::hstring>();
+  return titles;
+}
+
 struct ToolbarParts : ControlParts {
   /** What the window shows. The view's own content is empty. */
   controls::Grid bar = groupPanel();
@@ -42,8 +50,6 @@ struct ToolbarParts : ControlParts {
   std::optional<std::string> title;
   std::optional<std::string> subtitle;
   HWND hwnd = nullptr;
-  /** The window's own title, while the toolbar shows another. */
-  std::optional<winrt::hstring> savedTitle;
   mux::FrameworkElement::Loaded_revoker entered;
   mux::FrameworkElement::Unloaded_revoker left;
   mux::FrameworkElement::SizeChanged_revoker sizeChanged;
@@ -69,31 +75,40 @@ struct ToolbarParts : ControlParts {
 
   void detach() {
     const auto window = std::exchange(hwnd, nullptr);
-    // The window can be gone, or show another toolbar by now.
-    if (!window || !IsWindow(window)) return;
-    if (renderer::windowToolbar(window) == bar) renderer::setWindowToolbar(window, nullptr);
-    if (savedTitle) SetWindowTextW(window, savedTitle->c_str());
-    savedTitle.reset();
+    if (!window) return;
+    if (!IsWindow(window)) {
+      ownTitles().erase(window);
+      return;
+    }
+    // The window can show another toolbar by now, which has the title too.
+    if (renderer::windowToolbar(window) != bar) return;
+    renderer::setWindowToolbar(window, nullptr);
+    restoreTitle(window);
+  }
+
+  static void restoreTitle(HWND window) {
+    if (const auto own = ownTitles().extract(window)) SetWindowTextW(window, own.mapped().c_str());
   }
 
   void applyTitle() {
-    if (!hwnd || (!savedTitle && !title && !subtitle)) return;
-    if (!savedTitle) {
+    if (!hwnd || renderer::windowToolbar(hwnd) != bar) return;
+    if (!title && !subtitle) return restoreTitle(hwnd);
+    auto own = ownTitles().find(hwnd);
+    if (own == ownTitles().end()) {
       std::wstring text(static_cast<size_t>(GetWindowTextLengthW(hwnd)) + 1, L'\0');
       text.resize(static_cast<size_t>(GetWindowTextW(hwnd, text.data(), static_cast<int>(text.size()))));
-      savedTitle = winrt::hstring(text);
+      own = ownTitles().emplace(hwnd, text).first;
     }
-    std::wstring shown(title ? renderer::toHString(*title) : *savedTitle);
+    std::wstring shown(title ? renderer::toHString(*title) : own->second);
     // Windows' title bar has one line.
     if (subtitle && !subtitle->empty()) shown += (shown.empty() ? L"" : L" \u2013 ") + std::wstring(renderer::toHString(*subtitle));
     SetWindowTextW(hwnd, shown.c_str());
-    if (!title && !subtitle) savedTitle.reset();
   }
 
   /** Gives the search fields the width the other items leave. */
   void fitSearch() {
     const auto count = std::count_if(items.begin(), items.end(), [](const auto& item) { return item->search != nullptr; });
-    if (count == 0) return;
+    if (count == 0 || bar.ActualWidth() == 0) return;
     double available = bar.ActualWidth() - bar.Padding().Left - bar.Padding().Right;
     for (const auto& item : items) {
       if (item->element) available -= item->search ? item->element.Margin().Left : item->element.DesiredSize().Width;
@@ -338,6 +353,11 @@ void HybridDesktopToolbar::rebuild() {
     item.shown = config;
     item.shownMode = _displayMode;
   }
+  // The bar keeps its size, so nothing else says that there is more or less room now.
+  for (const auto& item : parts.items) {
+    if (item->element && !item->search) item->element.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
+  }
+  parts.fitSearch();
 }
 
 const ToolbarItemConfig* HybridDesktopToolbar::itemNamed(const std::string& id) const {

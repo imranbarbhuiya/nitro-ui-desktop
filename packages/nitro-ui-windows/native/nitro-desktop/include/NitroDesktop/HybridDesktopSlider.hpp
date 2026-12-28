@@ -46,7 +46,10 @@ private:
   void applyRange();
   void showValue();
   void valueChanged();
+  void report();
   bool _dragging = false;
+  /** The value changed, outside a drag as far as is known. */
+  bool _unreported = false;
 
   double _value = 0;
   double _min = 0;

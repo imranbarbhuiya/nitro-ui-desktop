@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace margelo::nitro::desktop {
 
@@ -20,6 +21,8 @@ struct ControlParts {
   /** What fills the view: the control, or a panel of controls. */
   mux::FrameworkElement content{nullptr};
   mux::FrameworkElement::Loaded_revoker loaded;
+  /** The controls inside that the Tab key left out since the view takes no input. */
+  std::vector<winrt::weak_ref<controls::Control>> skipped;
   virtual ~ControlParts() = default;
 };
 
@@ -95,6 +98,8 @@ mux::Style themeStyle(const wchar_t* targetType, std::initializer_list<std::pair
 using ThemeColors = std::span<const std::pair<const wchar_t*, const wchar_t*>>;
 /** Resources that draw the control brushes named first in WinUI's colors named second, which follow the theme. */
 mux::ResourceDictionary themeResources(ThemeColors colors);
+/** Resources that draw the control brushes named first in one color, 0xRRGGBBAA, but in high contrast in the user's colors. */
+mux::ResourceDictionary colorResources(std::initializer_list<std::pair<const wchar_t*, double>> colors);
 /** For `themeResources`: a button, or an unchecked toggle button, without a background until it is pointed at. */
 ThemeColors subtleButton();
 /** For `themeResources`: a button filled with the accent color. */
@@ -108,7 +113,23 @@ mux::DependencyObject templatePart(const mux::DependencyObject& parent, std::wst
 /** A JS number as an index below `count`, or nullopt. */
 std::optional<size_t> indexFrom(double value, size_t count);
 
-/** A panel that UI Automation sees as a group with a name, for controls made of several. */
-controls::Grid groupPanel();
+/** UIA_E_ELEMENTNOTENABLED and UIA_E_ELEMENTNOTAVAILABLE, whose header clashes with WinRT's. */
+constexpr winrt::hresult kElementNotEnabled{static_cast<int32_t>(0x80040200)};
+constexpr winrt::hresult kElementNotAvailable{static_cast<int32_t>(0x80040201)};
+
+/** What UI Automation reads and sets of a control with a number. */
+struct RangeSource {
+  std::function<double()> value;
+  std::function<double()> min;
+  std::function<double()> max;
+  std::function<double()> smallChange;
+  std::function<double()> largeChange;
+  std::function<bool()> isEnabled;
+  std::function<void(double)> set;
+};
+mux::Automation::Provider::IRangeValueProvider rangeProvider(RangeSource source);
+
+/** A panel that UI Automation sees as a group with a name, for controls made of several. With `range` it is a spinner. */
+controls::Grid groupPanel(std::optional<RangeSource> range = std::nullopt);
 
 } // namespace margelo::nitro::desktop

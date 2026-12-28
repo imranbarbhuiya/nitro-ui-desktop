@@ -1,5 +1,7 @@
 #include "Controls.hpp"
+#include "SheetHost.hpp"
 #include <NitroDesktop/HybridDesktopButton.hpp>
+#include <vector>
 #include <winrt/Windows.System.h>
 
 namespace margelo::nitro::desktop {
@@ -11,11 +13,20 @@ struct ButtonParts : ControlParts {
   primitives::ButtonBase::Click_revoker click;
   primitives::ToggleButton::Checked_revoker checked;
   primitives::ToggleButton::Unchecked_revoker unchecked;
+  mux::Input::KeyboardAccelerator::Invoked_revoker enter;
 };
 
 /** Windows' critical color, which reads with white text in both themes. */
 constexpr double kDestructive = 0xc42b1cffu;
+constexpr double kOnDestructive = 0xffffffffu;
 constexpr double kClear = 0;
+
+using Owners = std::vector<std::weak_ptr<ControlView::Owner>>;
+/** The `default` buttons there are. */
+Owners& defaultButtons() {
+  static auto& buttons = *new Owners();
+  return buttons;
+}
 
 } // namespace
 
@@ -32,10 +43,30 @@ void HybridDesktopButton::rebuild() {
   if (_role == DesktopButtonRole::TOGGLE) {
     primitives::ToggleButton toggle;
     parts.click.revoke();
+    parts.enter.revoke();
     parts.checked = toggle.Checked(winrt::auto_revoke, userHandler(*this, [](HybridDesktopButton& self, auto&&) { self.toggled(); }));
     parts.unchecked = toggle.Unchecked(winrt::auto_revoke, userHandler(*this, [](HybridDesktopButton& self, auto&&) { self.toggled(); }));
     parts.toggle = toggle;
     parts.content = toggle;
+    if (_variant == DesktopButtonVariant::DESTRUCTIVE) {
+      toggle.Resources(colorResources({
+          {L"ToggleButtonBackgroundChecked", kDestructive},
+          {L"ToggleButtonBackgroundCheckedPointerOver", *faded(kDestructive, 0.9)},
+          {L"ToggleButtonBackgroundCheckedPressed", *faded(kDestructive, 0.8)},
+          {L"ToggleButtonForegroundChecked", kOnDestructive},
+          {L"ToggleButtonForegroundCheckedPointerOver", kOnDestructive},
+          {L"ToggleButtonForegroundCheckedPressed", kOnDestructive},
+      }));
+    } else if (_variant == DesktopButtonVariant::BORDERLESS) {
+      toggle.Resources(colorResources({
+          {L"ToggleButtonBackground", kClear},
+          {L"ToggleButtonBackgroundDisabled", kClear},
+          {L"ToggleButtonBorderBrush", kClear},
+          {L"ToggleButtonBorderBrushPointerOver", kClear},
+          {L"ToggleButtonBorderBrushPressed", kClear},
+          {L"ToggleButtonBorderBrushDisabled", kClear},
+      }));
+    }
   } else {
     controls::Button button;
     parts.checked.revoke();
@@ -51,7 +82,38 @@ void HybridDesktopButton::rebuild() {
       mux::Input::KeyboardAccelerator enter;
       enter.Key(winrt::Windows::System::VirtualKey::Enter);
       button.KeyboardAcceleratorPlacementMode(mux::Input::KeyboardAcceleratorPlacementMode::Hidden);
+      // The window asks every accelerator, also those under a sheet, and the first one that matches ends that.
+      parts.enter = enter.Invoked(winrt::auto_revoke, handler(*this, [](HybridDesktopButton& self, const mux::Input::KeyboardAcceleratorInvokedEventArgs& args) {
+        args.Handled(true);
+        auto& buttons = defaultButtons();
+        std::erase_if(buttons, [](const auto& weak) { return weak.expired(); });
+        for (const auto& weak : Owners(buttons)) {
+          const auto owner = weak.lock();
+          const auto view = owner ? owner->lock() : nullptr;
+          if (view && static_cast<HybridDesktopButton&>(*view).pressAsDefault(self)) return;
+        }
+      }));
       button.KeyboardAccelerators().Append(enter);
+      defaultButtons().push_back(handlerOwner());
+    }
+    if (_variant == DesktopButtonVariant::DESTRUCTIVE) {
+      button.Resources(colorResources({
+          {L"AccentButtonBackground", kDestructive},
+          {L"AccentButtonBackgroundPointerOver", *faded(kDestructive, 0.9)},
+          {L"AccentButtonBackgroundPressed", *faded(kDestructive, 0.8)},
+          {L"AccentButtonForeground", kOnDestructive},
+          {L"AccentButtonForegroundPointerOver", kOnDestructive},
+          {L"AccentButtonForegroundPressed", kOnDestructive},
+      }));
+    } else if (_variant == DesktopButtonVariant::BORDERLESS) {
+      button.Resources(colorResources({
+          {L"ButtonBackground", kClear},
+          {L"ButtonBackgroundDisabled", kClear},
+          {L"ButtonBorderBrush", kClear},
+          {L"ButtonBorderBrushPointerOver", kClear},
+          {L"ButtonBorderBrushPressed", kClear},
+          {L"ButtonBorderBrushDisabled", kClear},
+      }));
     }
   }
   parts.content.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
@@ -93,18 +155,16 @@ void HybridDesktopButton::applyTint() {
   }
   if (_variant == DesktopButtonVariant::BORDERLESS) {
     overrideBrushes(parts.content, {
-        {{L"ButtonBackground", L"ButtonBackgroundDisabled", L"ButtonBorderBrush", L"ButtonBorderBrushPointerOver", L"ButtonBorderBrushPressed", L"ButtonBorderBrushDisabled"}, kClear},
         {{L"ButtonForeground", L"ButtonForegroundPointerOver"}, _tintColor},
         {{L"ButtonForegroundPressed"}, faded(_tintColor, 0.8)},
     });
     return;
   }
-  const auto fill = _tintColor ? _tintColor : _variant == DesktopButtonVariant::DESTRUCTIVE ? std::optional(kDestructive) : std::nullopt;
-  const auto text = textColorOn(fill);
+  const auto text = textColorOn(_tintColor);
   overrideBrushes(parts.content, {
-      {{L"ButtonBackground", L"AccentButtonBackground"}, fill},
-      {{L"ButtonBackgroundPointerOver", L"AccentButtonBackgroundPointerOver"}, faded(fill, 0.9)},
-      {{L"ButtonBackgroundPressed", L"AccentButtonBackgroundPressed"}, faded(fill, 0.8)},
+      {{L"ButtonBackground", L"AccentButtonBackground"}, _tintColor},
+      {{L"ButtonBackgroundPointerOver", L"AccentButtonBackgroundPointerOver"}, faded(_tintColor, 0.9)},
+      {{L"ButtonBackgroundPressed", L"AccentButtonBackgroundPressed"}, faded(_tintColor, 0.8)},
       {{L"ButtonForeground", L"ButtonForegroundPointerOver", L"ButtonForegroundPressed", L"AccentButtonForeground", L"AccentButtonForegroundPointerOver", L"AccentButtonForegroundPressed"}, text},
   });
 }
@@ -159,6 +219,14 @@ void HybridDesktopButton::toggled() {
   const bool pressed = toggle.IsChecked() && toggle.IsChecked().Value();
   propose([&] { if (const auto listener = _onPressedChange) listener->callSync(pressed); }, [&] { showPressed(); });
   press();
+}
+
+bool HybridDesktopButton::pressAsDefault(HybridDesktopButton& other) {
+  const auto& parts = partsOf<ButtonParts>(*this);
+  if (parts.toggle || _variant != DesktopButtonVariant::DEFAULT || _disabled || !getIsUserInteractionEnabled() || !parts.content.IsLoaded() ||
+      parts.content.XamlRoot() != partsOf<ButtonParts>(other).content.XamlRoot() || renderer::SheetHost::covered(parts.content)) return false;
+  press();
+  return true;
 }
 
 void HybridDesktopButton::press() {

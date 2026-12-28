@@ -46,6 +46,11 @@ protected:
   void contentReplaced();
   /** The control wants another size. */
   void contentSizeChanged();
+  /**
+   Keeps the keyboard away from the controls inside while the view takes no input. Again after new ones are made: `mount`
+   and `contentReplaced` see to that for the content itself.
+   */
+  void applyInteraction();
   /** Runs `change` with `isApplying()` true. */
   void apply(const std::function<void()>& change);
   /** JS set the controlled value. */

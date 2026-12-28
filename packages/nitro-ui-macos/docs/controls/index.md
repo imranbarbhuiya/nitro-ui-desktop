@@ -121,7 +121,7 @@ The controls take the same props on Windows and look as Windows' own do, so they
 
 - `Switch` has one size.
 - `tintColor` sets the color of the same part as on macOS. In high contrast mode, controls without a `tintColor` use the colors the user picked.
-- The [button](button.md#on-windows), [color well](color-well.md#on-windows), [date picker](date-picker.md#on-windows), [source list](source-list.md#on-windows) and [window toolbar](window-toolbar.md#on-windows) guides list what is different there.
+- The [button](button.md#on-windows), [pop-up button](pop-up-button.md#on-windows), [color well](color-well.md#on-windows), [date picker](date-picker.md#on-windows), [source list](source-list.md#on-windows) and [window toolbar](window-toolbar.md#on-windows) guides list what is different there.
 
 ## On iOS and Android
 

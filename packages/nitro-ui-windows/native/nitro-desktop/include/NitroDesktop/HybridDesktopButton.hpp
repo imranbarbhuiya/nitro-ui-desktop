@@ -50,6 +50,8 @@ private:
   void showPressed();
   void toggled();
   void press();
+  /** Enter was pressed in the window `other` is in. False when this is not its default button, or cannot be pressed. */
+  bool pressAsDefault(HybridDesktopButton& other);
 
   std::string _title;
   std::optional<std::string> _symbolName;

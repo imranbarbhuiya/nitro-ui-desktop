@@ -404,6 +404,10 @@ app::WindowDrag::WindowDrag(const mux::UIElement& element) {
   _lost = element.PointerCaptureLost(winrt::auto_revoke, end);
 }
 
+app::WindowDrag::~WindowDrag() {
+  forward(std::exchange(*_moving, nullptr), WM_LBUTTONUP, 0);
+}
+
 void app::WindowDrag::forward(HWND hwnd, UINT message, WPARAM keys) {
   POINT point{};
   if (!hwnd || !GetCursorPos(&point) || !ScreenToClient(hwnd, &point)) return;

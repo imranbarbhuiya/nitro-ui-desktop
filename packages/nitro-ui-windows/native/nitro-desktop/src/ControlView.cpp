@@ -20,7 +20,11 @@ ControlView::~ControlView() {
 void ControlView::mount(std::shared_ptr<ControlParts> parts) {
   native().surface.Children().Append(parts->content);
   // A control measured before it is in a window can want another size once its theme and fonts are known.
-  parts->loaded = parts->content.Loaded(winrt::auto_revoke, handler(*this, [](ControlView& self, auto&&) { self.contentSizeChanged(); }));
+  parts->loaded = parts->content.Loaded(winrt::auto_revoke, handler(*this, [](ControlView& self, auto&&) {
+    // Its template is there now.
+    self.applyInteraction();
+    self.contentSizeChanged();
+  }));
   native().extension = std::move(parts);
 }
 
@@ -29,10 +33,15 @@ void ControlView::contentReplaced() {
   const auto children = native().surface.Children();
   children.Clear();
   children.Append(parts.content);
-  parts.loaded = parts.content.Loaded(winrt::auto_revoke, handler(*this, [](ControlView& self, auto&&) { self.contentSizeChanged(); }));
+  parts.loaded = parts.content.Loaded(winrt::auto_revoke, handler(*this, [](ControlView& self, auto&&) {
+    // Its template is there now.
+    self.applyInteraction();
+    self.contentSizeChanged();
+  }));
   applyEnabled();
   applyTooltip();
   applyAccessibilityLabel();
+  applyInteraction();
   contentSizeChanged();
 }
 
@@ -97,10 +106,35 @@ void ControlView::proposeInEvent(const std::function<void()>& send, const std::f
 
 void ControlView::setIsUserInteractionEnabled(bool enabled) {
   WinView::setIsUserInteractionEnabled(enabled);
+  applyInteraction();
+}
+
+namespace {
+
+void skip(ControlParts& parts, const mux::DependencyObject& element) {
+  if (const auto control = element.try_as<controls::Control>(); control && control.IsTabStop()) {
+    control.IsTabStop(false);
+    parts.skipped.push_back(winrt::make_weak(control));
+  }
+  if (const auto list = element.try_as<controls::ListView>()) {
+    // Rows out of sight are not in the tree yet.
+    for (const auto& item : list.Items()) {
+      if (const auto row = item.try_as<mux::DependencyObject>()) skip(parts, row);
+    }
+    return;
+  }
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(element);
+  for (int32_t index = 0; index < count; ++index) skip(parts, mux::Media::VisualTreeHelper::GetChild(element, index));
+}
+
+} // namespace
+
+void ControlView::applyInteraction() {
   // Not just unclickable: the keyboard does not reach it either.
-  if (const auto control = partsOf<ControlParts>(*this).content.try_as<controls::Control>()) {
-    if (enabled) control.ClearValue(mux::UIElement::IsTabStopProperty());
-    else control.IsTabStop(false);
+  auto& parts = partsOf<ControlParts>(*this);
+  if (!getIsUserInteractionEnabled()) return skip(parts, parts.content);
+  for (const auto& weak : std::exchange(parts.skipped, {})) {
+    if (const auto control = weak.get()) control.IsTabStop(true);
   }
 }
 
@@ -213,24 +247,41 @@ std::optional<winrt::Windows::UI::Color> themedColor(const mux::ResourceDictiona
 
 } // namespace
 
+namespace {
+
+/** Resources with what `fill` puts in for dark and light mode. In high contrast the control keeps WinUI's own brushes. */
+template <typename Fill>
+mux::ResourceDictionary outsideHighContrast(Fill fill) {
+  mux::ResourceDictionary result;
+  for (const auto* theme : {L"Default", L"Light"}) {
+    mux::ResourceDictionary themed;
+    fill(themed, theme);
+    result.ThemeDictionaries().Insert(winrt::box_value(winrt::hstring(theme)), themed);
+  }
+  result.ThemeDictionaries().Insert(winrt::box_value(L"HighContrast"), mux::ResourceDictionary());
+  return result;
+}
+
+} // namespace
+
 mux::ResourceDictionary themeResources(ThemeColors colors) {
   // Never look up a brush of the theme that is not on: WinUI makes it at that moment, in the colors of the theme that is
   // on, and keeps it for the whole app. StaticResource in XAML does the same. Colors are safe.
   const auto app = mux::Application::Current().Resources();
-  mux::ResourceDictionary result;
-  for (const auto* theme : {L"Default", L"Light"}) {
-    mux::ResourceDictionary themed;
+  return outsideHighContrast([&](const mux::ResourceDictionary& themed, const wchar_t* theme) {
     for (const auto& [brush, color] : colors) {
       const auto accent = accentFill(app, theme, color);
       const auto found = accent ? accent : themedColor(app, theme, color);
       if (!found) throw std::runtime_error("WinUI has no " + winrt::to_string(color));
       themed.Insert(winrt::box_value(winrt::hstring(brush)), mux::Media::SolidColorBrush(*found));
     }
-    result.ThemeDictionaries().Insert(winrt::box_value(winrt::hstring(theme)), themed);
-  }
-  // In high contrast the control keeps WinUI's own brushes.
-  result.ThemeDictionaries().Insert(winrt::box_value(L"HighContrast"), mux::ResourceDictionary());
-  return result;
+  });
+}
+
+mux::ResourceDictionary colorResources(std::initializer_list<std::pair<const wchar_t*, double>> colors) {
+  return outsideHighContrast([&](const mux::ResourceDictionary& themed, const wchar_t*) {
+    for (const auto& [brush, color] : colors) themed.Insert(winrt::box_value(winrt::hstring(brush)), renderer::toBrush(color));
+  });
 }
 
 ThemeColors subtleButton() {
@@ -305,23 +356,63 @@ std::optional<size_t> indexFrom(double value, size_t count) {
 
 namespace {
 
-struct GroupPeer : peers::FrameworkElementAutomationPeerT<GroupPeer> {
-  explicit GroupPeer(const controls::Grid& panel) : peers::FrameworkElementAutomationPeerT<GroupPeer>(panel) {}
-  peers::AutomationControlType GetAutomationControlTypeCore() const {
-    return peers::AutomationControlType::Group;
+struct RangeProvider : winrt::implements<RangeProvider, mux::Automation::Provider::IRangeValueProvider> {
+  explicit RangeProvider(RangeSource source) : source(std::move(source)) {}
+  double Value() const {
+    return source.value();
   }
+  double Minimum() const {
+    return source.min();
+  }
+  double Maximum() const {
+    return source.max();
+  }
+  double SmallChange() const {
+    return source.smallChange();
+  }
+  double LargeChange() const {
+    return source.largeChange();
+  }
+  bool IsReadOnly() const {
+    return !source.isEnabled();
+  }
+  void SetValue(double value) const {
+    if (!source.isEnabled()) throw winrt::hresult_error(kElementNotEnabled);
+    if (!(value >= source.min() && value <= source.max())) throw winrt::hresult_invalid_argument();
+    source.set(value);
+  }
+  const RangeSource source;
+};
+
+struct GroupPeer : peers::FrameworkElementAutomationPeerT<GroupPeer> {
+  using Base = peers::FrameworkElementAutomationPeerT<GroupPeer>;
+  GroupPeer(const controls::Grid& panel, std::optional<RangeSource> range) : Base(panel), range(std::move(range)) {}
+  peers::AutomationControlType GetAutomationControlTypeCore() const {
+    return range ? peers::AutomationControlType::Spinner : peers::AutomationControlType::Group;
+  }
+  winrt::Windows::Foundation::IInspectable GetPatternCore(peers::PatternInterface const& pattern) {
+    if (range && pattern == peers::PatternInterface::RangeValue) return rangeProvider(*range);
+    return Base::GetPatternCore(pattern);
+  }
+  const std::optional<RangeSource> range;
 };
 
 struct GroupPanel : controls::GridT<GroupPanel> {
+  explicit GroupPanel(std::optional<RangeSource> range) : range(std::move(range)) {}
   peers::AutomationPeer OnCreateAutomationPeer() {
-    return winrt::make<GroupPeer>(*this);
+    return winrt::make<GroupPeer>(*this, range);
   }
+  const std::optional<RangeSource> range;
 };
 
 } // namespace
 
-controls::Grid groupPanel() {
-  return winrt::make<GroupPanel>();
+mux::Automation::Provider::IRangeValueProvider rangeProvider(RangeSource source) {
+  return winrt::make<RangeProvider>(std::move(source));
+}
+
+controls::Grid groupPanel(std::optional<RangeSource> range) {
+  return winrt::make<GroupPanel>(std::move(range));
 }
 
 } // namespace margelo::nitro::desktop

@@ -128,7 +128,10 @@ void HybridDesktopDatePicker::rebuild() {
       local.wMinute = static_cast<WORD>(minutes % 60);
       self.change(fromLocal(local));
     }));
-    parts.timeLoaded = parts.time.Loaded(winrt::auto_revoke, handler(*this, [](HybridDesktopDatePicker& self, auto&&) { self.applyControlSize(); }));
+    parts.timeLoaded = parts.time.Loaded(winrt::auto_revoke, handler(*this, [](HybridDesktopDatePicker& self, auto&&) {
+      self.applyControlSize();
+      self.applyInteraction();
+    }));
     panel.Children().Append(parts.time);
   }
   const auto children = parts.content.as<controls::Grid>().Children();
@@ -139,6 +142,7 @@ void HybridDesktopDatePicker::rebuild() {
   applyTint();
   applyEnabled();
   showValue();
+  applyInteraction();
   contentSizeChanged();
 }
 
@@ -161,28 +165,38 @@ void HybridDesktopDatePicker::applyRange() {
       }
     };
     set(parts.field);
+    if (!parts.calendar || (parts.calendar.MinDate() == first && parts.calendar.MaxDate() == last)) return;
     set(parts.calendar);
+    // It goes to its first month when its limits change.
+    parts.calendar.SetDisplayDate(toDateTime(limited(_timestampMs)));
   });
+}
+
+double HybridDesktopDatePicker::limited(double timestampMs) const {
+  const double early = _maxTimestampMs ? std::min(timestampMs, *_maxTimestampMs) : timestampMs;
+  return _minTimestampMs ? std::max(early, *_minTimestampMs) : early;
 }
 
 void HybridDesktopDatePicker::showValue() {
   auto& parts = partsOf<DateParts>(*this);
+  // WinUI's calendars throw for a day they do not allow.
+  const double value = limited(_timestampMs);
   apply([&] {
-    const auto date = toDateTime(_timestampMs);
+    const auto date = toDateTime(value);
     if (parts.field) {
       const auto current = parts.field.Date();
-      if (!current || !sameDay(fromDateTime(current.Value()), _timestampMs)) parts.field.Date(date);
+      if (!current || !sameDay(fromDateTime(current.Value()), value)) parts.field.Date(date);
     }
     if (parts.calendar) {
       const auto dates = parts.calendar.SelectedDates();
-      if (dates.Size() != 1 || !sameDay(fromDateTime(dates.GetAt(0)), _timestampMs)) {
+      if (dates.Size() != 1 || !sameDay(fromDateTime(dates.GetAt(0)), value)) {
         dates.Clear();
         dates.Append(date);
         parts.calendar.SetDisplayDate(date);
       }
     }
     if (parts.time) {
-      const auto local = toLocal(_timestampMs);
+      const auto local = toLocal(value);
       const TimeSpan time = std::chrono::hours(local.wHour) + std::chrono::minutes(local.wMinute);
       if (parts.time.Time() != time) parts.time.Time(time);
       if (!parts.time.SelectedTime()) parts.time.SelectedTime(time);
@@ -191,10 +205,10 @@ void HybridDesktopDatePicker::showValue() {
 }
 
 void HybridDesktopDatePicker::change(double timestampMs) {
-  const double next = std::round(std::max(_minTimestampMs.value_or(timestampMs), std::min(timestampMs, _maxTimestampMs.value_or(timestampMs))));
+  const double next = std::round(limited(timestampMs));
   // The calendar refuses a change of its dates while it reports one.
   proposeInEvent([&] { if (const auto listener = _onValueChange; listener && next != _timestampMs) listener->callSync(next); },
-                 [](ControlView& self) { static_cast<HybridDesktopDatePicker&>(self).showValue(); });
+                 [](ControlView& self) { static_cast<HybridDesktopDatePicker&>(self).update(); });
 }
 
 void HybridDesktopDatePicker::applyEnabled() {
@@ -229,17 +243,21 @@ void HybridDesktopDatePicker::applyTint() {
 void HybridDesktopDatePicker::setTimestampMs(double timestampMs) {
   valueSet();
   _timestampMs = timestampMs;
+  update();
+}
+void HybridDesktopDatePicker::update() {
   if (_reporting) return;
   applyRange();
+  // New limits can have moved what the controls show.
   showValue();
 }
 void HybridDesktopDatePicker::setMinTimestampMs(const std::optional<double>& minTimestampMs) {
   _minTimestampMs = minTimestampMs;
-  applyRange();
+  update();
 }
 void HybridDesktopDatePicker::setMaxTimestampMs(const std::optional<double>& maxTimestampMs) {
   _maxTimestampMs = maxTimestampMs;
-  applyRange();
+  update();
 }
 void HybridDesktopDatePicker::setMode(DatePickerMode mode) {
   if (mode == _mode) return;
@@ -327,12 +345,14 @@ void HybridDesktopColorWell::showColor() {
     snprintf(hex, sizeof(hex), "#%08X", static_cast<unsigned>(static_cast<uint64_t>(_color)));
     return std::string(hex);
   }()));
-  if (parts.picker && parts.picker.Color() != color) apply([&] { parts.picker.Color(color); });
+  // The picker does not take a color while it reports one.
+  if (!_reporting && parts.picker && parts.picker.Color() != color) apply([&] { parts.picker.Color(color); });
 }
 
 void HybridDesktopColorWell::picked(double color) {
   if (_disabled || color == _color) return;
-  propose([&] { if (const auto listener = _onColorChange) listener->callSync(color); }, [&] { showColor(); });
+  proposeInEvent([&] { if (const auto listener = _onColorChange) listener->callSync(color); },
+                 [](ControlView& self) { static_cast<HybridDesktopColorWell&>(self).showColor(); });
 }
 
 void HybridDesktopColorWell::setColor(double color) {

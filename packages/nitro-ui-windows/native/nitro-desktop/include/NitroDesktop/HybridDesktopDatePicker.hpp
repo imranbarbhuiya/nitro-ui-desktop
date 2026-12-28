@@ -43,7 +43,11 @@ protected:
 private:
   void rebuild();
   void applyRange();
+  /** Shows the value and the limits. */
+  void update();
   void showValue();
+  /** `timestampMs` moved between the limits. */
+  double limited(double timestampMs) const;
   void change(double timestampMs);
 
   double _timestampMs = 0;

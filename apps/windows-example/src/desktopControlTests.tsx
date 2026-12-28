@@ -81,7 +81,7 @@ function Scene() {
         <WindowToolbar
           title="Nitro controls toolbar"
           subtitle="Every control"
-          items={toolbar}
+          items={toolbar.map((item) => ({ ...item, disabled }))}
           onItemPress={(id) => (id === 'pin' ? set('toolbarActive')(!values.toolbarActive) : set('toolbarPresses')(values.toolbarPresses + id))}
           onSegmentSelect={(_id, index) => set('toolbarSegment')(index)}
           onMenuSelect={(_id, item) => set('toolbarMenu')(item)}
@@ -155,6 +155,77 @@ function Scene() {
   )
 }
 
+interface EdgeSettings {
+  /** Which toolbar the window shows: none for 0. */
+  toolbar: number
+  /** The last day the date pickers allow. */
+  lastDay: number | undefined
+  idle: boolean
+}
+
+let edges: DesktopWindow | undefined
+let changeEdges: ((change: Partial<EdgeSettings>) => void) | undefined
+const evening = new Date(2026, 4, 15, 18, 45).getTime()
+
+/** Props and input that the first window leaves out. */
+function EdgeScene() {
+  const theme = useExampleTheme()
+  const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true })
+  const [values, setValues] = useState({ free: '', plain: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
+  const set = <Key extends keyof typeof values>(key: Key) => (value: (typeof values)[Key]) => {
+    state.log += `${key}=${JSON.stringify(value)}|`
+    setValues((current) => ({ ...current, [key]: value }))
+  }
+  useEffect(() => {
+    changeEdges = (change) => setSettings((current) => ({ ...current, ...change }))
+    return () => { changeEdges = undefined }
+  }, [])
+  useEffect(() => { state.settings = JSON.stringify(settings) }, [settings])
+  const items = ['Calendar', 'Notes', 'Reminders']
+  const search: ToolbarItemConfig = { id: 'find', kind: 'search', label: 'Edge find', searchValue: '' }
+  const row = { flexDirection: 'row', gap: 12, alignItems: 'center' } as const
+  return (
+    <View style={{ background: theme.canvas }} layout={{ flex: 1 }}>
+      {settings.toolbar === 1 ? <WindowToolbar key="first" title="Nitro first toolbar" items={[search]} /> : null}
+      {settings.toolbar >= 2 ? (
+        <WindowToolbar
+          key="second" title="Nitro second toolbar"
+          items={settings.toolbar === 2 ? [search] : [search, ...['one', 'two', 'three'].map((id) => ({ id, kind: 'button', label: `Toolbar button ${id}` }) as const)]}
+        />
+      ) : null}
+      <View layout={{ flex: 1, padding: 16, gap: 14 }}>
+        <View layout={row}>
+          <ComboBox items={items} value={values.free} accessibilityLabel="Free combo" onValueChange={set('free')} onSubmit={(text) => { state.log += `sent=${text}|` }} layout={{ width: 160 }} />
+          <ComboBox items={items} value={values.plain} completes={false} accessibilityLabel="Plain combo" onValueChange={set('plain')} layout={{ width: 160 }} />
+          <Button title="Edge button" />
+        </View>
+        <View layout={row}>
+          <Slider value={values.ticks} min={5} max={45} tickMarks={5} allowsTickMarkValuesOnly accessibilityLabel="Tick slider" onValueChange={set('ticks')} layout={{ width: 200 }} />
+          <Slider value={values.held} min={0} max={100} continuous={false} accessibilityLabel="Held slider" onValueChange={set('held')} layout={{ width: 200 }} />
+          <Stepper value={values.single} min={0} max={100} step={1} autorepeat={false} accessibilityLabel="Single stepper" onValueChange={set('single')} />
+        </View>
+        <View layout={row}>
+          <Button title="Borderless toggle" role="toggle" variant="borderless" />
+          <Button title="Borderless on" role="toggle" variant="borderless" pressed />
+          <Button title="Destructive on" role="toggle" variant="destructive" pressed />
+          <Button title="Tinted" tintColor={0x34c759ff} />
+          <Button title="Tinted delete" variant="destructive" tintColor={0xaf52deff} />
+        </View>
+        <View layout={row}>
+          <SearchField value="" accessibilityLabel="Idle search" isUserInteractionEnabled={!settings.idle} layout={{ width: 160 }} />
+          <RadioGroup options={[{ id: 'one', label: 'Idle radio' }]} selectedId="one" isUserInteractionEnabled={!settings.idle} />
+          <DatePicker timestampMs={values.date} maxTimestampMs={settings.lastDay} mode="time" accessibilityLabel="Edge time" onValueChange={set('date')} />
+          <DatePicker timestampMs={values.date} maxTimestampMs={settings.lastDay} accessibilityLabel="Edge date" onValueChange={set('date')} />
+        </View>
+        <DatePicker
+          timestampMs={values.calendar} maxTimestampMs={settings.lastDay} pickerStyle="graphical" accessibilityLabel="Edge calendar" onValueChange={set('calendar')}
+          layout={{ alignSelf: 'flex-start' }}
+        />
+      </View>
+    </View>
+  )
+}
+
 const Split = createSplitNavigator<{ Folders: undefined }>()
 let split: DesktopWindow | undefined
 let splitController: ViewController | undefined
@@ -185,14 +256,15 @@ function SplitScene() {
 }
 
 function Folders() {
-  return <SplitText text="Folder list" />
+  return <SplitText text="Folder list" button="Under the sheet" />
 }
 
-function SplitText({ text }: { text: string }) {
+function SplitText({ text, button }: { text: string; button?: string }) {
   const theme = useExampleTheme()
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, padding: 20 }}>
       <Text color={theme.textStrong}>{text}</Text>
+      {button ? <Button title={button} variant="default" onPress={() => { state.log += `pressed=${button}|` }} /> : null}
     </View>
   )
 }
@@ -200,6 +272,11 @@ function SplitText({ text }: { text: string }) {
 function change(settings: Partial<Settings>) {
   if (!changeSettings) throw new Error('missing controls scene')
   changeSettings(settings)
+}
+
+function edge(settings: Partial<EdgeSettings>) {
+  if (!changeEdges) throw new Error('missing control edges scene')
+  changeEdges(settings)
 }
 
 export const desktopControlActions = {
@@ -217,12 +294,20 @@ export const desktopControlActions = {
     if (shown === 0) return sheet?.dismiss(false, () => { sheet = undefined })
     if (!splitController) throw new Error('missing split scene')
     sheet = new ViewController()
-    renderRoot(<SplitText text="A sheet" />, sheet)
+    renderRoot(<SplitText text="A sheet" button={shown === 2 ? 'In the sheet' : undefined} />, sheet)
     splitController.present(sheet, false, () => {})
   },
+  desktopControlsEdges() {
+    state.log = state.settings = ''
+    edges = createDesktopWindow({ title: 'Nitro control edges', width: 760, height: 760 }, () => <EdgeScene />)
+  },
+  desktopControlsEdgeToolbar(toolbar = 0) { edge({ toolbar }) },
+  desktopControlsLastDay(day = 0) { edge({ lastDay: day === 0 ? undefined : new Date(2026, 4, day, 12).getTime() }) },
+  desktopControlsIdle(idle = 1) { edge({ idle: idle === 1 }) },
   desktopControlsClose() {
+    edges?.destroy()
     split?.destroy()
     child?.destroy()
-    split = child = undefined
+    split = child = edges = undefined
   },
 }

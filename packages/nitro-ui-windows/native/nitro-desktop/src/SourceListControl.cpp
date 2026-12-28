@@ -237,6 +237,7 @@ void HybridDesktopSourceList::showRows() {
       items.InsertAt(index, container);
     }
   });
+  applyInteraction();
   double height = 0;
   for (const auto node : _rows) height += _nodes[node].isSection() ? kSectionHeight : rowHeight(_controlSize) + 4;
   if (_rows.empty()) height = rowHeight(_controlSize);

@@ -2,6 +2,7 @@
 #include <NitroDesktop/HybridDesktopProgressIndicator.hpp>
 #include <NitroDesktop/HybridDesktopSlider.hpp>
 #include <NitroDesktop/HybridDesktopStepper.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -19,8 +20,46 @@ double within(double value, double min, double max) {
 
 // ------------------------------------------------------------------------------------------- Slider
 namespace {
+/** The value at the start of a slider's track, where the slider itself starts from 0. Shared with its automation peer. */
+using Origin = std::shared_ptr<double>;
+
+struct SliderPeer : peers::SliderAutomationPeerT<SliderPeer> {
+  using Base = peers::SliderAutomationPeerT<SliderPeer>;
+  SliderPeer(const controls::Slider& slider, Origin origin) : Base(slider), owner(winrt::make_weak(slider)), origin(std::move(origin)) {}
+  winrt::Windows::Foundation::IInspectable GetPatternCore(peers::PatternInterface const& pattern) {
+    if (pattern != peers::PatternInterface::RangeValue || *origin == 0) return Base::GetPatternCore(pattern);
+    const auto read = [owner = owner](auto body) {
+      return [owner, body](auto... args) {
+        const auto slider = owner.get();
+        if (!slider) throw winrt::hresult_error(kElementNotAvailable);
+        return body(slider, args...);
+      };
+    };
+    return rangeProvider({
+        .value = read([origin = origin](const controls::Slider& slider) { return *origin + slider.Value(); }),
+        .min = read([origin = origin](const controls::Slider& slider) { return *origin + slider.Minimum(); }),
+        .max = read([origin = origin](const controls::Slider& slider) { return *origin + slider.Maximum(); }),
+        .smallChange = read([](const controls::Slider& slider) { return slider.SmallChange(); }),
+        .largeChange = read([](const controls::Slider& slider) { return slider.LargeChange(); }),
+        .isEnabled = read([](const controls::Slider& slider) { return slider.IsEnabled(); }),
+        .set = read([origin = origin](const controls::Slider& slider, double value) { slider.Value(value - *origin); }),
+    });
+  }
+  const winrt::weak_ref<controls::Slider> owner;
+  const Origin origin;
+};
+
+struct OffsetSlider : controls::SliderT<OffsetSlider> {
+  explicit OffsetSlider(Origin origin) : origin(std::move(origin)) {}
+  peers::AutomationPeer OnCreateAutomationPeer() {
+    return winrt::make<SliderPeer>(*this, origin);
+  }
+  const Origin origin;
+};
+
 struct SliderParts : ControlParts {
-  controls::Slider slider;
+  Origin origin = std::make_shared<double>(0);
+  controls::Slider slider = winrt::make<OffsetSlider>(origin);
   primitives::RangeBase::ValueChanged_revoker changed;
 };
 } // namespace
@@ -36,7 +75,7 @@ HybridDesktopSlider::HybridDesktopSlider() {
                     winrt::box_value(mux::Input::PointerEventHandler(handler(*this, [](HybridDesktopSlider& self, auto&&) { self._dragging = true; }))), true);
   slider.AddHandler(mux::UIElement::PointerCaptureLostEvent(), winrt::box_value(mux::Input::PointerEventHandler(handler(*this, [](HybridDesktopSlider& self, auto&&) {
                       self._dragging = false;
-                      self.valueChanged();
+                      self.report();
                     }))),
                     true);
   parts->content = slider;
@@ -49,28 +88,53 @@ void HybridDesktopSlider::applyRange() {
   apply([&] {
     const auto slider = partsOf<SliderParts>(*this).slider;
     const double range = std::max(0.0, _max - _min);
-    slider.Minimum(_min);
-    slider.Maximum(std::max(_min, _max));
+    const double marks = std::isfinite(_tickMarks) ? std::floor(_tickMarks) : 0;
+    const double spacing = marks > 1 ? range / (marks - 1) : range;
+    const bool snaps = _allowsTickMarkValuesOnly && marks > 1;
+    // WinUI snaps to multiples of the spacing, wherever the ticks begin.
+    const double passed = spacing > 0 ? _min / spacing : 0;
+    const double origin = snaps && std::abs(passed - std::round(passed)) > 1e-9 ? _min : 0;
+    *partsOf<SliderParts>(*this).origin = origin;
+    slider.Minimum(_min - origin);
+    slider.Maximum(std::max(_min, _max) - origin);
     // A WinUI slider moves in steps, whole numbers unless told otherwise.
     slider.StepFrequency(range > 0 ? range / 1000 : 1);
     slider.SmallChange(range / 100);
     slider.LargeChange(range / 10);
-    const double marks = std::isfinite(_tickMarks) ? std::floor(_tickMarks) : 0;
-    slider.TickFrequency(marks > 1 ? range / (marks - 1) : range);
+    slider.TickFrequency(spacing);
     slider.TickPlacement(marks > 0 ? primitives::TickPlacement::Outside : primitives::TickPlacement::None);
-    slider.SnapsTo(_allowsTickMarkValuesOnly && marks > 1 ? primitives::SliderSnapsTo::Ticks : primitives::SliderSnapsTo::StepValues);
-    if (!_reporting) slider.Value(within(_value, _min, _max));
+    slider.SnapsTo(snaps ? primitives::SliderSnapsTo::Ticks : primitives::SliderSnapsTo::StepValues);
+    if (!_reporting) slider.Value(within(_value, _min, _max) - origin);
   });
 }
 
 void HybridDesktopSlider::showValue() {
   if (_reporting) return;
-  apply([&] { partsOf<SliderParts>(*this).slider.Value(within(_value, _min, _max)); });
+  auto& parts = partsOf<SliderParts>(*this);
+  apply([&] { parts.slider.Value(within(_value, _min, _max) - *parts.origin); });
 }
 
 void HybridDesktopSlider::valueChanged() {
-  if (_dragging && !_continuous) return;
-  const double next = partsOf<SliderParts>(*this).slider.Value();
+  if (_continuous) return report();
+  if (_dragging) return;
+  // A press moves the thumb before it is known to start a drag, which reports its end.
+  _unreported = true;
+  windows::enqueueOnUIThread([owner = handlerOwner()] {
+    try {
+      if (const auto view = owner->lock()) {
+        auto& self = static_cast<HybridDesktopSlider&>(*view);
+        if (self._unreported && !self._dragging) self.report();
+      }
+    } catch (...) {
+      reportError();
+    }
+  });
+}
+
+void HybridDesktopSlider::report() {
+  _unreported = false;
+  const auto& parts = partsOf<SliderParts>(*this);
+  const double next = parts.slider.Value() + *parts.origin;
   if (next == within(_value, _min, _max)) return;
   proposeInEvent([&] { if (const auto listener = _onValueChange) listener->callSync(next); },
                  [](ControlView& self) { static_cast<HybridDesktopSlider&>(self).showValue(); });
@@ -123,7 +187,25 @@ struct StepperParts : ControlParts {
 
 HybridDesktopStepper::HybridDesktopStepper() {
   auto parts = std::make_shared<StepperParts>();
-  const auto group = groupPanel();
+  const auto read = [owner = handlerOwner()](auto body) {
+    return [owner, body](auto... args) {
+      const auto self = owner->lock();
+      if (!self) throw winrt::hresult_error(kElementNotAvailable);
+      return body(static_cast<HybridDesktopStepper&>(*self), args...);
+    };
+  };
+  const auto group = groupPanel(RangeSource{
+      .value = read([](HybridDesktopStepper& self) { return self.clamped(self._value); }),
+      .min = read([](HybridDesktopStepper& self) { return self._min; }),
+      .max = read([](HybridDesktopStepper& self) { return std::max(self._min, self._max); }),
+      .smallChange = read([](HybridDesktopStepper& self) { return self._step; }),
+      .largeChange = read([](HybridDesktopStepper& self) { return self._step; }),
+      .isEnabled = read([](HybridDesktopStepper& self) { return !self._disabled; }),
+      .set = read([](HybridDesktopStepper& self, double value) {
+        if (value == self.clamped(self._value)) return;
+        if (const auto listener = self._onValueChange) listener->callSync(value);
+      }),
+  });
   controls::StackPanel row;
   row.Orientation(controls::Orientation::Horizontal);
   row.Children().Append(parts->up);
@@ -141,6 +223,7 @@ HybridDesktopStepper::HybridDesktopStepper() {
     using winrt::Windows::System::VirtualKey;
     if (args.Key() != VirtualKey::Up && args.Key() != VirtualKey::Down) return;
     args.Handled(true);
+    if (!self._autorepeat && args.KeyStatus().WasKeyDown) return;
     self.step(args.Key() == VirtualKey::Up ? 1 : -1);
   }));
   parts->content = group;
@@ -193,8 +276,14 @@ void HybridDesktopStepper::step(double direction) {
 }
 
 void HybridDesktopStepper::setValue(double value) {
+  const double before = clamped(_value);
   _value = value;
   applyEnabled();
+  // A screen reader says the new value.
+  const auto peer = peers::FrameworkElementAutomationPeer::FromElement(partsOf<StepperParts>(*this).content);
+  if (peer && clamped(value) != before) {
+    peer.RaisePropertyChangedEvent(mux::Automation::RangeValuePatternIdentifiers::ValueProperty(), winrt::box_value(before), winrt::box_value(clamped(value)));
+  }
 }
 void HybridDesktopStepper::setMin(double min) {
   _min = min;

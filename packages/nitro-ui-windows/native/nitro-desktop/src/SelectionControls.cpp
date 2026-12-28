@@ -155,6 +155,7 @@ void HybridDesktopRadioGroup::rebuild() {
   applyEnabled();
   applyTint();
   showSelection();
+  applyInteraction();
   contentSizeChanged();
 }
 

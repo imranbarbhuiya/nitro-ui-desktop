@@ -133,6 +133,7 @@ HybridDesktopSegmentedControl::HybridDesktopSegmentedControl() {
 void HybridDesktopSegmentedControl::rebuild() {
   partsOf<SegmentedParts>(*this).strip.setSegments(_segments, _controlSize);
   showSelection();
+  applyInteraction();
 }
 
 void HybridDesktopSegmentedControl::applyEnabled() {

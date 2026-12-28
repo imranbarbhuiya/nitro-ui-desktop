@@ -1191,6 +1191,7 @@ public:
         {"desktopNotifications", [this](Done done) { checkDesktopNotifications(std::move(done)); }},
         {"desktopInteraction", [this](Done done) { checkDesktopInteraction(std::move(done)); }},
         {"desktopControls", [this](Done done) { checkDesktopControls(std::move(done)); }},
+        {"desktopControlEdges", [this](Done done) { checkControlEdges(std::move(done)); }},
         {"desktopExample", [this](Done done) { checkDesktopExample(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
@@ -17547,11 +17548,15 @@ private:
   /** What the controls reported since the log was `before` long must become `expected`. */
   void expectControlLog(const std::string& name, size_t before, const std::string& expected, Done next) {
     const auto log = [before] { return probeString("desktopControls.log").substr(before); };
-    waitUntilFor(3000, [log, expected] { return log() == expected; }, [this, name, log, expected, next](bool met) {
-      record("desktop controls: " + name, met, "\"" + log() + "\"" + waited(met));
-      next();
+    waitUntilFor(3000, [log, expected] { return log() == expected; }, [this, name, log, expected, next](bool) {
+      AppHost::after(kLateReport, [this, name, log, expected, next] {
+        record("desktop controls: " + name, log() == expected, "\"" + log() + "\"" + (log() == expected ? "" : ", expected \"" + expected + "\""));
+        next();
+      });
     });
   }
+  /** Time for a report that comes after the change it belongs to was already reported. */
+  static constexpr double kLateReport = 120;
 
   /** The keys of a source list, from the selected "Flagged" with the group after it closed. The last step goes back there. */
   void checkSourceListKeys(HWND window, Done done) {
@@ -17693,13 +17698,19 @@ private:
           record("desktop controls: the toolbar's sidebar button hides and shows a split view's sidebar", hidden && back, std::string(hidden ? "" : "not hidden") + (back ? "" : ", not back"));
           controlPicture(window(), "desktop-controls-split.png", [this, window, done] {
             const auto usable = [window] { return selftest::controls::named<Controls::Button>(window(), L"Compose").IsEnabled(); };
-            const auto presenting = actInJs("desktopControlsSheet", {1});
-            waitUntil([usable] { return !usable(); }, [this, usable, presenting, done](bool blocked) {
-              const auto dismissing = actInJs("desktopControlsSheet", {0});
-              waitUntil(usable, [this, presenting, dismissing, blocked, done](bool back) {
-                record("desktop controls: a sheet blocks the toolbar while it is shown", presenting.empty() && dismissing.empty() && blocked && back,
-                       presenting + dismissing + (blocked ? "" : "not blocked") + (back ? "" : ", still blocked"));
-                done();
+            const auto presenting = actInJs("desktopControlsSheet", {2});
+            waitUntil([usable] { return !usable(); }, [this, window, usable, presenting, done](bool blocked) {
+              const auto before = probeString("desktopControls.log").size();
+              AppHost::after(300, [window] { postKey(inputSite(window()), VK_RETURN); });
+              expectControlLog("Enter presses the default button of the sheet, not the one under it", before, "pressed=In the sheet|", [this, window, usable, presenting, blocked, done] {
+                const auto dismissing = actInJs("desktopControlsSheet", {0});
+                waitUntil(usable, [this, window, presenting, dismissing, blocked, done](bool back) {
+                  record("desktop controls: a sheet blocks the toolbar while it is shown", presenting.empty() && dismissing.empty() && blocked && back,
+                         presenting + dismissing + (blocked ? "" : "not blocked") + (back ? "" : ", still blocked"));
+                  const auto before = probeString("desktopControls.log").size();
+                  postKey(inputSite(window()), VK_RETURN);
+                  expectControlLog("Enter presses the window's default button once the sheet is gone", before, "pressed=Under the sheet|", done);
+                });
               });
             });
           });
@@ -17708,17 +17719,211 @@ private:
     });
   }
 
+  /** What the first window leaves out: typing with a real focus, other props, and what one change does to another. */
+  void checkControlEdges(Done done) {
+    using namespace winrt::Microsoft::UI::Xaml;
+    namespace test = selftest::controls;
+    const auto error = actInJs("desktopControlsEdges", {});
+    waitUntil([] { return desktopTestWindow(L"Nitro first toolbar") != nullptr && !probeString("desktopControls.settings").empty(); }, [this, error, done](bool shown) {
+      const auto window = desktopTestWindow(L"Nitro first toolbar");
+      record("desktop controls: a second window shows more controls", error.empty() && shown, error + waited(shown));
+      if (!window) return done();
+      using Step = std::function<void(Done)>;
+      const auto log = [] { return probeString("desktopControls.log"); };
+      const auto text = [window](const wchar_t* name) { return winrt::to_string(test::textBox(window, name).Text()); };
+      const auto focus = [window](const wchar_t* name) {
+        const auto box = test::textBox(window, name);
+        box.Focus(FocusState::Keyboard);
+        box.SelectAll();
+      };
+      /** Types into a combo box and leaves it with Tab. The box must show `shown`, and the log end with `reported`. */
+      const auto types = [=, this](std::string name, const wchar_t* combo, std::wstring typed, std::string shown, std::string reported) -> Step {
+        return [=, this](Done next) {
+          focus(combo);
+          const auto before = log().size();
+          AppHost::after(kLateReport, [=, this] {
+            if (typed == L"\b") postKey(inputSite(window), VK_BACK);
+            else postText(inputSite(window), typed);
+            AppHost::after(2 * kLateReport, [=, this] {
+              postKey(inputSite(window), VK_TAB);
+              waitUntilFor(3000, [=] { return test::textBox(window, combo).FocusState() == FocusState::Unfocused; }, [=, this](bool left) {
+                AppHost::after(2 * kLateReport, [=, this] {
+                  const auto heard = log().substr(before);
+                  const bool fits = reported.empty() ? heard.empty() : heard.ends_with(reported);
+                  const auto sent = heard.find("sent=");
+                  record("desktop controls: " + name, left && fits && text(combo) == shown && (sent == std::string::npos || heard.find("sent=", sent + 1) == std::string::npos),
+                         "shows \"" + text(combo) + "\", \"" + heard + "\"" + (left ? "" : ", still focused"));
+                  next();
+                });
+              });
+            });
+          });
+        };
+      };
+      const auto range = [window](const wchar_t* name) { return test::pattern<Automation::Provider::IRangeValueProvider>(test::named(window, name), Automation::Peers::PatternInterface::RangeValue); };
+      const auto keys = [=, this](std::string name, std::function<void()> focused, std::function<void()> send, std::string expected) -> Step {
+        return [=, this](Done next) {
+          focused();
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
+            send();
+            expectControlLog(name, before, expected, next);
+          });
+        };
+      };
+      const auto same = [this](std::string name, std::function<std::string()> read, std::string expected) -> Step {
+        return [=, this](Done next) {
+          waitUntilFor(3000, [=] { return read() == expected; }, [=, this](bool met) {
+            record("desktop controls: " + name, met, read() + (met ? "" : ", expected " + expected));
+            next();
+          });
+        };
+      };
+      const auto act = [this](const char* action, double argument) -> Step {
+        return [=, this](Done next) {
+          const auto error = actInJs(action, {argument});
+          if (!error.empty()) record(std::string("desktop controls: ") + action, false, error);
+          next();
+        };
+      };
+      const auto days = [window] {
+        const auto field = test::find<Controls::CalendarDatePicker>(test::named(window, L"Edge date"), [](auto&&) { return true; });
+        return (field.Date() ? test::dayOf(field.Date().Value()) : "none") + " " + test::selectedDays(window, L"Edge calendar") + " in " + test::shownMonth(window, L"Edge calendar");
+      };
+      const auto tabStops = [window] {
+        const auto radio = test::named<Controls::RadioButton>(window, L"Idle radio");
+        return std::string(test::textBox(window, L"Idle search").IsTabStop() ? "search " : "") + (radio.IsTabStop() ? "radio" : "");
+      };
+      const auto toolbarFits = [window] {
+        const auto toolbar = margelo::nitro::renderer::windowToolbar(window);
+        const auto last = test::named<Controls::Button>(window, L"Toolbar button three");
+        const auto right = last.TransformToVisual(toolbar).TransformPoint({static_cast<float>(last.ActualWidth()), 0}).X;
+        return right <= toolbar.ActualWidth() && last.ActualWidth() > 60 ? std::string("fits") : format("ends at %.0f of %.0f, %.0f wide", right, toolbar.ActualWidth(), last.ActualWidth());
+      };
+      const auto title = [window] {
+        wchar_t text[128]{};
+        GetWindowTextW(window, text, 128);
+        return winrt::to_string(text);
+      };
+      const auto drag = [=, this](Done next) {
+        const std::string name = "a slider that is not continuous reports a drag once";
+        const auto slider = test::named<Controls::Slider>(window, L"Held slider");
+        const auto at = [=](double part) { return screenPoint(slider, window, {static_cast<float>(slider.ActualWidth() * part), static_cast<float>(slider.ActualHeight() / 2)}); };
+        const auto before = log().size();
+        sendMouse(mouseDrag(at(0.2), at(0.75), 20), [=, this](Injection injection) {
+          if (!injected("desktop controls: " + name, injection)) return next();
+          AppHost::after(3 * kLateReport, [=, this] {
+            const auto heard = log().substr(before);
+            const double value = heard.size() > 5 ? std::atof(heard.c_str() + 5) : 0;
+            record("desktop controls: " + name, heard.starts_with("held=") && std::count(heard.begin(), heard.end(), '|') == 1 && value > 65 && value < 85, heard);
+            next();
+          });
+        }, window);
+      };
+      const auto picture = [this, window](Done next) { checkEdgePictures(window, next); };
+      const auto run = std::make_shared<std::vector<Step>>(std::vector<Step>{
+          types("a combo box keeps text that is no item, and submits it once", L"Free combo", L"Something", "Something", "free=\"Something\"|sent=Something|"),
+          types("a combo box with such text can be focused and left", L"Free combo", L"", "Something", ""),
+          types("an emptied combo box stays empty", L"Free combo", L"\b", "", "free=\"\"|sent=|"),
+          types("a combo box completes the start of an item", L"Free combo", L"Rem", "Reminders", "sent=Reminders|"),
+          types("without `completes` the start of an item stays as typed", L"Plain combo", L"Not", "Not", "plain=\"Not\"|"),
+          types("and stays so when it is focused and left", L"Plain combo", L"", "Not", ""),
+          keys("a combo box's list is used with the arrow keys and Enter", [=] {
+            focus(L"Free combo");
+            test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
+          }, [=] {
+            postKey(inputSite(window), VK_UP);
+            postKey(inputSite(window), VK_RETURN);
+          }, "free=\"Notes\"|"),
+          same("and closes with the item chosen", [=] {
+            const auto combo = test::named<Controls::ComboBox>(window, L"Free combo");
+            return text(L"Free combo") + (combo.IsDropDownOpen() ? " open" : " closed");
+          }, "Notes closed"),
+          same("UI Automation reads a slider whose ticks begin at 5", [=] { return format("%.0f of %.0f to %.0f", range(L"Tick slider").Value(), range(L"Tick slider").Minimum(), range(L"Tick slider").Maximum()); }, "5 of 5 to 45"),
+          keys("an arrow key moves such a slider to its next tick", [=] { test::named<Controls::Slider>(window, L"Tick slider").Focus(FocusState::Keyboard); },
+               [=] { postKey(inputSite(window), VK_RIGHT); }, "ticks=15|"),
+          keys("UI Automation sets it to its last tick", [] {}, [=] { range(L"Tick slider").SetValue(45); }, "ticks=45|"),
+          keys("a key moves a slider that is not continuous", [=] { test::named<Controls::Slider>(window, L"Held slider").Focus(FocusState::Keyboard); },
+               [=] { postKey(inputSite(window), VK_RIGHT); }, "held=51|"),
+          drag,
+          keys("UI Automation sets a stepper", [] {}, [=] { range(L"Single stepper").SetValue(42); }, "single=42|"),
+          same("and reads it", [=] { return format("%.0f", range(L"Single stepper").Value()); }, "42"),
+          keys("a held key moves a stepper without `autorepeat` once", [=] {
+            test::find<Controls::Primitives::RepeatButton>(test::named(window, L"Single stepper"), [](auto&&) { return true; }).Focus(FocusState::Keyboard);
+          }, [=] {
+            postKeyDown(inputSite(window), VK_UP, false);
+            postKeyDown(inputSite(window), VK_UP, true);
+            postKeyDown(inputSite(window), VK_UP, true);
+            postKeyUp(inputSite(window), VK_UP);
+          }, "single=43|"),
+          same("date pickers show their date", days, "5/15 5/15; in May"),
+          act("desktopControlsLastDay", 10),
+          same("a date after the last day allowed shows as that day", days, "5/10 5/10; in April"),
+          act("desktopControlsLastDay", 0),
+          same("and as itself once it is allowed", days, "5/15 5/15; in May"),
+          same("the Tab key leaves out controls that take no input", tabStops, ""),
+          act("desktopControlsIdle", 0),
+          same("and stops at them again once they do", tabStops, "search radio"),
+          picture,
+          act("desktopControlsEdgeToolbar", 2),
+          same("another toolbar brings its own title", title, "Nitro second toolbar"),
+          act("desktopControlsEdgeToolbar", 3),
+          same("a toolbar's search field makes room for new items", toolbarFits, "fits"),
+          act("desktopControlsEdgeToolbar", 0),
+          same("without a toolbar the window has its own title again", title, "Nitro control edges"),
+      });
+      const auto next = std::make_shared<std::function<void(size_t)>>();
+      *next = [this, run, done, weak = std::weak_ptr(next)](size_t index) {
+        if (index == run->size()) {
+          const auto closed = actInJs("desktopControlsClose", {});
+          record("desktop controls: close the second window", closed.empty() && !desktopTestWindow(L"Nitro control edges"), closed);
+          return done();
+        }
+        const auto then = [index, next = weak.lock()] { (*next)(index + 1); };
+        try {
+          (*run)[index](then);
+        } catch (const winrt::hresult_error& failure) {
+          record("desktop controls: step " + std::to_string(index) + " of the second window", false, winrt::to_string(failure.message()));
+          then();
+        } catch (const std::exception& failure) {
+          record("desktop controls: step " + std::to_string(index) + " of the second window", false, failure.what());
+          then();
+        }
+      };
+      (*next)(0);
+    });
+  }
+
+  void checkEdgePictures(HWND window, Done done) {
+    HybridWindow::setThemeOverride(false);
+    controlPicture(window, "desktop-control-edges-light.png", [this, window, done] {
+      HybridWindow::setThemeOverride(true);
+      controlPicture(window, "desktop-control-edges-dark.png", [done] {
+        HybridWindow::setThemeOverride(std::nullopt);
+        done();
+      });
+    });
+  }
+
   /** The names of the scene's controls that are enabled. */
   static std::string controlsEnabled(HWND window) {
     std::string names;
-    for (const auto* name : {L"Test push", L"Test toggle", L"Test switch", L"Test checkbox", L"Compact", L"Test slider", L"Increase", L"Week", L"Italic", L"Test pop-up",
-                             L"Test pull-down", L"Test combo", L"Test search", L"Test color", L"Test wide color", L"Test sources"}) {
+    for (const auto* name : {L"Test push", L"Test toggle", L"Test switch", L"Test checkbox", L"Compact", L"Test slider", L"Increase", L"Decrease", L"Week", L"Italic", L"Test pop-up",
+                             L"Test pull-down", L"Test combo", L"Test search", L"Test color", L"Test wide color", L"Test sources", L"Compose", L"Pin", L"Grid", L"Sort", L"Find", L"Done", L"Sidebar"}) {
       try {
         if (selftest::controls::named<winrt::Microsoft::UI::Xaml::Controls::Control>(window, name).IsEnabled()) names += winrt::to_string(name) + ", ";
       } catch (const std::exception& error) {
         names += std::string(error.what()) + ", ";
       }
     }
+    using namespace winrt::Microsoft::UI::Xaml::Controls;
+    const auto part = [window]<typename T>(std::wstring_view picker, T*) {
+      const auto found = selftest::controls::find<T>(selftest::controls::named(window, picker), [](const T&) { return true; });
+      return !found || found.IsEnabled();
+    };
+    if (part(L"Test date", static_cast<CalendarDatePicker*>(nullptr))) names += "the date, ";
+    if (part(L"Test date", static_cast<TimePicker*>(nullptr))) names += "the time, ";
+    if (part(L"Test calendar", static_cast<CalendarView*>(nullptr))) names += "the calendar, ";
     return names;
   }
 
@@ -17757,10 +17962,12 @@ private:
       const bool heard = refuses ? log.find(check.refused) != std::string::npos : !log.empty() && probeString("desktopControls.values").find(check.accepted) != std::string::npos;
       return heard && shows() == check.shown;
     }, [this, name, all, index, before, shows, next](bool met) {
-      const auto log = probeString("desktopControls.log").substr(before);
-      // One change is one report.
-      record(name, met && std::count(log.begin(), log.end(), '|') == 1, log + " shows \"" + shows() + "\"" + waited(met));
-      next();
+      // One change is one report, also a moment later, and the control does not change its mind.
+      AppHost::after(kLateReport, [this, name, all, index, before, shows, next, met] {
+        const auto log = probeString("desktopControls.log").substr(before);
+        record(name, met && std::count(log.begin(), log.end(), '|') == 1 && shows() == (*all)[index].shown, log + " shows \"" + shows() + "\"" + waited(met));
+        next();
+      });
     });
   }
 

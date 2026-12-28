@@ -55,6 +55,10 @@ With `pullsDown`, the button always shows `placeholder` as its title and opens a
 
 `tintColor` sets the button's bezel color.
 
+## On Windows
+
+Choosing the option that is already selected calls `onSelect` on macOS, but not on Windows.
+
 ## Props
 
 ```ts
