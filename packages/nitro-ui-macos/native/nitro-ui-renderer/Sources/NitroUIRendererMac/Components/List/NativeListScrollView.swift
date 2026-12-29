@@ -454,8 +454,6 @@ final class NativeListScrollView: NitroScrollViewBase {
         let finalRange = desiredCellRange()
         lastSyncedRange = (finalRange == range) ? finalRange : nil
         lastSyncedBindableRowCount = bindableRowCount(in: lastSyncedRange, snapshot: target)
-      } else if anchorId != nil || didChangeAnyExtent || didExhaustBindBudget {
-        lastSyncedRange = nil
       }
 
       // Prune measured extents for deleted items when the map grows noticeably.
@@ -792,10 +790,6 @@ final class NativeListScrollView: NitroScrollViewBase {
   /// Binds rows, without animation, until they cover the viewport, keeping an anchored row in
   /// place. Returns whether any row measured a different extent than its estimate.
   private func bindRowsUntilViewportFilled(snapshot: NativeListSnapshot) -> Bool {
-    guard !snapshot.isEmpty else { return false }
-    let wasSyncingVisibleCells = isSyncingVisibleCells
-    isSyncingVisibleCells = true
-    defer { isSyncingVisibleCells = wasSyncingVisibleCells }
     var extentChanged = false
     for _ in 0 ..< Self.maxBindPasses {
       guard let range = desiredCellRange(),
@@ -806,9 +800,6 @@ final class NativeListScrollView: NitroScrollViewBase {
       if anchorId != nil {
         scrollToAnchorOffsetOnly()
       }
-    }
-    if extentChanged {
-      lastSyncedRange = nil
     }
     return extentChanged
   }
