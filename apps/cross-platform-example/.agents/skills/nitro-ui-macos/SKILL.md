@@ -15,6 +15,7 @@ Read the relevant guide in `node_modules/nitro-ui-macos/docs/` before making cha
 - `node_modules/nitro-ui-macos/docs/cli.md` — every CLI command and flag, with defaults
 - `node_modules/nitro-ui-macos/docs/configuration.md` — `macos/config.json` fields, defaults, and validation
 - `node_modules/nitro-ui-macos/docs/macos-only-code.md` — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
+- `node_modules/nitro-ui-macos/docs/widgets.md` — WidgetKit widgets from `widgets/*.widget.tsx`, their sizes, data and links
 - `node_modules/nitro-ui-macos/docs/desktop-apis/index.md` — overview of `nitro-ui-desktop`, with one page per API in `docs/desktop-apis/` (windows, menus, tray, dialogs, clipboard, notifications, shell, app, shortcuts, interactions)
 - `node_modules/nitro-ui-macos/docs/controls/index.md` — native AppKit controls, with one page per control in `docs/controls/` and its exact props
 - `node_modules/nitro-ui-macos/docs/native-modules.md` — autolinking rules, overrides, tested libraries, writing macOS modules
@@ -41,23 +42,27 @@ Read `docs/` and `PARITY.md` next to that `package.json`.
 
 - Create a new app: `bunx nitro-ui-macos create MyApp`
 - Add macOS to an existing app: `bun add nitro-ui-macos && bunx nitro-ui-macos init` (never overwrites existing files or scripts)
-- Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop && bun run macos:prepare`
+- Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop@<installed nitro-ui-macos version> && bun run macos:prepare` (`prepare` rejects a mismatched pair)
 - Stage native overlays and run local module codegen: `bun run macos:prepare` (pass `--clean` to clear `.nitro/macos/build` and force codegen)
-- Start dev server (terminal 1): `bun run macos:start` (default port `8081`; override with `--port <port>` or `NITRO_DEV_SERVER_URL`)
-- Build and launch Debug app (terminal 2): `bun run macos` (supports `--server <url>`, `--no-dev-server`, `--skip-build`, `--arch arm64|x86_64`, `--jobs <n>`, `--scratch-path <dir>`, and `-- <app args...>`)
-- Build Debug or Release `.app`: `bun run macos:build` or `bunx nitro-ui-macos build --release`
+- Start dev server: `bun run macos:start` (default port `8081`; override with `--port <port>` or `NITRO_DEV_SERVER_URL`). Leave it running; it reads single keys from its terminal, including `d` (build and launch the Debug app) and `shift+d` (launch the last build).
+- `macos:start` and `nitro-ui start` both default to `8081` but serve different platforms' bundles. To run iOS and macOS at once, give the macOS server its own port (`bunx nitro-ui-macos start --port 8082`, then `bunx nitro-ui-macos run --server http://localhost:8082`). If `run` warns that the dev server wasn't started by `nitro-ui-macos start`, the Mac app is about to load the iOS bundle.
+- Build and launch Debug app: press `d` in the `macos:start` terminal, or run `bun run macos` from another shell when you can't type into that terminal (supports `--server <url>`, `--no-dev-server`, `--skip-build`, `--build-only`, `--attach`, `--arch arm64|x86_64`, `--jobs <n>`, `--scratch-path <dir>`, and `-- <app args...>`). It launches the app and returns, like `nitro-ui ios`; a second run replaces the running app.
+- Read logs: JS `console` output and the app's own native log messages print in the `macos:start` terminal for Debug builds. For Release, scripts, or checks that need the app's exit code, use `bunx nitro-ui-macos run --release --attach`, which streams stdout, stderr, and JS logs until the app quits and exits with its code (Ctrl+C and `SIGTERM` go to the app). stdout and stderr are also in `.nitro/macos/logs/<debug|release>.log`.
+- Run in-app tests: `bunx nitro-ui-macos test [file patterns...]` builds the Debug app and runs the app's `*.harness.ts(x)` files (written with `nitro-ui-harness`, installed at the supported NitroUI version) inside it, in the background, and exits `1` on a failure. It needs no dev server. Supports `--skip-build`, `-t <regex>`, `--test-timeout <ms>`, `--launch-timeout <ms>`, and `--reuse-servers`; test servers come from `harness.servers` in `app.json`. The app's stdout and stderr go to `.nitro/macos/logs/test.log`.
+- Build Debug or Release `.app`: `bun run macos:build` or `bunx nitro-ui-macos build --release` (add `--verbose` to see every tool command and its full output)
 - Package `.dmg` (and optional Developer ID signing/notarization): `bun run macos:package` (supports `--sign <identity>`, `--notarize <keychain-profile>`, `--output <path.dmg>`, `--no-dmg`)
 
 Debug shortcuts inside the running app: `Cmd+R` reloads JS, `Cmd+D` (or `m` in the dev server terminal) toggles the Dev Menu, and `Shift+Cmd+D` switches dev server URL. Pass `-NitroUIDevServerURL <url>` when launching the Debug binary directly. Release builds omit `NitroUIDev` entirely.
 
 ## macOS-only code patterns
 
-- Do **not** create `.macos.ts` or `.macos.tsx` files. `nitro-ui-bundler` does not resolve platform-specific file extensions.
+- For a larger difference, add a platform file: a macOS bundle takes `Header.macos.tsx`, then `Header.desktop.tsx`, then `Header.ios.tsx`, then `Header.tsx`. Import `./Header`, and keep a file that iOS and Android bundles can use.
 - Import `Platform` from `nitro-ui-macos` (not `nitro-ui-core`) when checking `'macos'` so TypeScript accepts `'macos'`. On macOS, `Platform.select` falls back to `ios` if `macos` is omitted. On iOS and Android it delegates to `nitro-ui-core`.
 - Do not put `Platform.OS` inside `Platform.select(...)` and do not nest `Platform.select(...)` calls; the `inlinePlatform` plugin rejects both at bundle time.
-- Importing `nitro-ui-desktop` is safe on iOS and Android (no eager native lookup), but always guard calls and rendered controls with `isDesktopSupported()` or `isMacOS()`.
+- Importing `nitro-ui-desktop` is safe on iOS and Android. Guard AppKit controls and macOS-only calls with `isMacOS()`. `isDesktopSupported()` also returns true on Windows.
 - Guard JS imports/calls to native modules that `prepare` skips on macOS using `Platform.OS`.
 - Check `isLiquidGlassSupported` from `nitro-ui-glass` before assuming Liquid Glass rendering (macOS 26+, interactive on macOS 27+).
+- `widgets/*.widget.tsx` files (`nitro-ui-widgets`) become a WidgetKit extension in the `.app`; no Xcode target is needed. Call `Widgets.setData` in the app and `Widgets.getData` in the widget. Rebuild with `bun run macos` after changing a widget. Set `appGroup` in `macos/config.json` only for a sandboxed app.
 
 ## Key requirements and limitations
 
