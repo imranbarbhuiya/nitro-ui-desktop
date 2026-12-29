@@ -91,6 +91,8 @@ private:
   winrt::Windows::Foundation::Point centroid() const;
   void startSequence(WinView& view, const winrt::Microsoft::UI::Input::PointerPoint& point, bool mouse);
   void endSequence(WinView& view);
+  /** Every recognizer of `view` is ready for the next sequence. */
+  static void resetRecognizers(WinView& view);
   /** Gives up every recognizer of this sequence: active ones are Cancelled, the rest Failed. */
   void cancel(WinView& view);
   /** The press is over for this view, without its release: every recognizer sits the rest out. */

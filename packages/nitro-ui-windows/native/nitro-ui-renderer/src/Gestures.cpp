@@ -881,16 +881,16 @@ void GestureTracker::startSequence(WinView& view, const PointerPoint& point, boo
   velocity = {};
   samples = {{point.FrameId(), point.Timestamp(), position}};
   lastMove = point.Timestamp();
-  for (const auto& tap : view._taps) {
-    tap->_state = State::POSSIBLE;
+  resetRecognizers(view);
+}
+
+void GestureTracker::resetRecognizers(WinView& view) {
+  for (const auto& recognizer : view.recognizers()) {
+    recognizer->_state = State::POSSIBLE;
   }
   for (const auto& longPress : view._longPresses) {
-    longPress->_state = State::POSSIBLE;
     longPress->_heldSince = -1;
     longPress->_waiting = false;
-  }
-  for (const auto& pan : view._pans) {
-    pan->_state = State::POSSIBLE;
   }
 }
 
@@ -902,17 +902,7 @@ void GestureTracker::endSequence(WinView& view) {
   mostContacts = 0;
   yielded = false;
   updateTouches(view);
-  for (const auto& tap : view._taps) {
-    tap->_state = State::POSSIBLE;
-  }
-  for (const auto& longPress : view._longPresses) {
-    longPress->_state = State::POSSIBLE;
-    longPress->_heldSince = -1;
-    longPress->_waiting = false;
-  }
-  for (const auto& pan : view._pans) {
-    pan->_state = State::POSSIBLE;
-  }
+  resetRecognizers(view);
 }
 
 void GestureTracker::cancel(WinView& view) {
@@ -1093,15 +1083,8 @@ void GestureTracker::forget(WinView& view, uint32_t pointerId) {
 }
 
 void GestureTracker::updateTouches(WinView& view) {
-  const auto touches = contacts.size();
-  for (const auto& tap : view._taps) {
-    tap->_touches = touches;
-  }
-  for (const auto& longPress : view._longPresses) {
-    longPress->_touches = touches;
-  }
-  for (const auto& pan : view._pans) {
-    pan->_touches = touches;
+  for (const auto& recognizer : view.recognizers()) {
+    recognizer->_touches = contacts.size();
   }
 }
 
