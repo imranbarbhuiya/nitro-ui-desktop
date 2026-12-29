@@ -95,19 +95,24 @@ void HybridDesktopSearchField::applyAccessibilityLabel() {
 void HybridDesktopSearchField::change(const std::string& text) {
   if (_disabled || text == _value) return;
   // A rejected edit stays until editing ends (ControlledText).
-  propose([&] { if (const auto listener = _onValueChange) listener->callSync(text); },
+  propose([&] { if (const auto listener = _onValueChange) partsOf<SearchParts>(*this).search.text->ask([&] { listener->callSync(text); }); },
           [&] { if (const auto field = partsOf<SearchParts>(*this).search.text; !field->isEditing()) field->showValue(); });
 }
 
 void HybridDesktopSearchField::submit() {
   if (_disabled) return;
-  const auto text = partsOf<SearchParts>(*this).search.text->text();
+  const auto field = partsOf<SearchParts>(*this).search.text;
+  const auto text = field->text();
   if (_sendsWholeSearchString) change(text);
-  if (const auto listener = _onSubmit) listener->callSync(text);
+  const auto listener = _onSubmit;
+  if (!listener) return;
+  if (_sendsWholeSearchString) listener->callSync(text);
+  else field->afterAnswer(text, [listener](const std::string& text) { listener->callSync(text); });
 }
 
 void HybridDesktopSearchField::cancel() {
   if (_disabled) return;
+  partsOf<SearchParts>(*this).search.text->settle();
   // Text that was never sent is not in the value, so JS has nothing to change.
   partsOf<SearchParts>(*this).search.text->write("");
   change("");

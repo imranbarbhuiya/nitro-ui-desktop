@@ -1,9 +1,25 @@
 #include "ControlledText.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
 #include <algorithm>
+#include <chrono>
 
 namespace margelo::nitro::desktop {
 namespace {
+
+/** How long JS has to answer an edit, once its listener returned. Most answers take a few ms, and an edit that JS rejects gets none. */
+constexpr std::chrono::milliseconds kAnswerTimeout{100};
+
+/** Runs `body(text)` in a task of its own, if the object is still alive then. */
+template <typename Body>
+void enqueue(const std::weak_ptr<ControlledText>& weak, Body body) {
+  windows::enqueueOnUIThread([weak, body = std::move(body)] {
+    try {
+      if (const auto self = weak.lock()) body(*self);
+    } catch (...) {
+      reportError();
+    }
+  });
+}
 
 /** A XAML event handler that calls `body(text, args)` while the object is alive. */
 template <typename Body>
@@ -78,9 +94,63 @@ std::string ControlledText::text() const {
   return _box ? renderer::toUtf8(_box.Text()) : _value.value_or("");
 }
 
+void ControlledText::ask(const std::function<void()>& send) {
+  settle();
+  // Text without a value is the user's alone.
+  _asked = _value.has_value();
+  ++_edit;
+  try {
+    send();
+  } catch (...) {
+    reportError();
+  }
+  if (!_asked) return;
+  if (!_timeout) {
+    _timeout = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+    _timeout.Interval(kAnswerTimeout);
+    _timeout.IsRepeating(false);
+    _timedOut = _timeout.Tick(winrt::auto_revoke, on(weak_from_this(), [](ControlledText& self, auto&&) {
+      // Behind the tasks that wait already: after a pause of the UI thread, the answer may be one of them.
+      enqueue(self.weak_from_this(), [edit = self._edit](ControlledText& self) {
+        if (!self._asked || self._edit != edit) return;
+        self.settle();
+        if (self._edit == edit) self._asked = false;
+      });
+    }));
+  }
+  _timeout.Stop();
+  _timeout.Start();
+}
+
+void ControlledText::afterAnswer(const std::string& text, std::function<void(const std::string&)> run) {
+  if (!_asked) {
+    settle();
+    return run(text);
+  }
+  if (_held) return;
+  _held = std::move(run);
+  _heldText = text;
+}
+
+void ControlledText::settle() {
+  const auto run = std::exchange(_held, nullptr);
+  if (!run) return;
+  try {
+    run(_asked ? _heldText : _value.value_or(_heldText));
+  } catch (...) {
+    reportError();
+  }
+}
+
 void ControlledText::setValue(const std::optional<std::string>& value) {
   if (value == _value) return;
   _value = value;
+  // Not from inside the React commit that sets the value.
+  if (std::exchange(_asked, false) && _held) {
+    enqueue(weak_from_this(), [edit = _edit](ControlledText& self) {
+      if (self._edit == edit) self.settle();
+    });
+  }
   if (!value) {
     _deferred = false;
     return;
@@ -109,6 +179,7 @@ void ControlledText::textChanged() {
   if (_composing) return;
   const auto next = text();
   if (next == _known) return;
+  settle();
   _known = next;
   if (_listener.changed) _listener.changed(next);
 }

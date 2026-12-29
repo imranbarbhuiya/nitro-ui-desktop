@@ -210,10 +210,21 @@ void HybridDesktopToolbar::rebuild() {
   const bool same = std::equal(items.begin(), items.end(), parts.items.begin(), parts.items.end(),
                                [](const auto& config, const auto& item) { return config.id == item->id && config.kind == item->kind; });
   if (!same) {
+    // The new items may be the answer to a search field's last edit, which it still waits for with a submit.
+    for (const auto& item : parts.items) {
+      const auto kept = std::find_if(items.begin(), items.end(), [&](const auto& config) { return item->search && config.id == item->id && config.kind == item->kind; });
+      if (kept != items.end()) item->search->text->setValue(kept->searchValue);
+    }
     parts.row.Children().Clear();
     parts.row.ColumnDefinitions().Clear();
     // JS can replace the items while one of them reports a click.
-    if (!parts.items.empty()) windows::enqueueOnUIThread([replaced = std::make_shared<decltype(parts.items)>(std::move(parts.items))] {});
+    if (!parts.items.empty()) {
+      windows::enqueueOnUIThread([replaced = std::make_shared<decltype(parts.items)>(std::move(parts.items))] {
+        for (const auto& item : *replaced) {
+          if (item->search) item->search->text->settle();
+        }
+      });
+    }
     parts.items.clear();
   }
   const auto listen = [owner = handlerOwner()](auto body) {
@@ -281,7 +292,9 @@ void HybridDesktopToolbar::rebuild() {
                     if (found == items.end()) return false;
                     const auto field = (*found)->search->text;
                     if (key == winrt::Windows::System::VirtualKey::Enter) {
-                      if (const auto listener = toolbar._onSearchSubmit) listener->callSync(id, field->text());
+                      if (const auto listener = toolbar._onSearchSubmit) {
+                        field->afterAnswer(field->text(), [listener, id](const std::string& text) { listener->callSync(id, text); });
+                      }
                       return true;
                     }
                     if (key != winrt::Windows::System::VirtualKey::Escape || field->text().empty()) return false;
@@ -385,7 +398,17 @@ void HybridDesktopToolbar::segmentPressed(const std::string& id, size_t index) {
 
 void HybridDesktopToolbar::searchChanged(const std::string& id, const std::string& text) {
   // A rejected edit stays until editing ends (ControlledText).
-  propose([&] { if (const auto listener = _onSearchChange) listener->callSync(id, text); }, [&] {
+  propose([&] {
+    const auto listener = _onSearchChange;
+    if (!listener) return;
+    const auto send = [&] { listener->callSync(id, text); };
+    const auto& items = partsOf<ToolbarParts>(*this).items;
+    const auto found = std::find_if(items.begin(), items.end(), [&](const auto& item) { return item->id == id && item->search; });
+    if (found == items.end()) return send();
+    // Held here: JS may replace the items meanwhile.
+    const auto field = (*found)->search->text;
+    field->ask(send);
+  }, [&] {
     for (const auto& item : partsOf<ToolbarParts>(*this).items) {
       if (item->id == id && item->search && !item->search->text->isEditing()) item->search->text->showValue();
     }

@@ -174,7 +174,7 @@ const evening = new Date(2026, 4, 15, 18, 45).getTime()
 function EdgeScene() {
   const theme = useExampleTheme()
   const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true, disabled: false, section: true })
-  const [values, setValues] = useState({ free: '', plain: '', tag: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
+  const [values, setValues] = useState({ free: '', plain: '', tag: '', query: '', find: 'AB', once: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
   const set = <Key extends keyof typeof values>(key: Key) => (value: (typeof values)[Key]) => {
     state.log += `${key}=${JSON.stringify(value)}|`
     setValues((current) => ({ ...current, [key]: value }))
@@ -186,11 +186,18 @@ function EdgeScene() {
   useEffect(() => { state.settings = JSON.stringify(settings) }, [settings])
   const press = (name: string) => () => { state.log += `pressed=${name}|` }
   const items = ['Calendar', 'Notes', 'Reminders']
-  const search: ToolbarItemConfig = { id: 'find', kind: 'search', label: 'Edge find', searchValue: '' }
+  const search: ToolbarItemConfig = { id: 'find', kind: 'search', label: 'Edge find', searchValue: values.find }
+  const upper = (text: string) => (text.includes(',') ? '' : text.toUpperCase())
+  const tagged = (text: string) => { state.log += `tagged=${text}|` }
   const row = { flexDirection: 'row', gap: 12, alignItems: 'center' } as const
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1 }}>
-      {settings.toolbar === 1 ? <WindowToolbar key="first" title="Nitro first toolbar" items={[search]} /> : null}
+      {settings.toolbar === 1 ? (
+        <WindowToolbar
+          key="first" title="Nitro first toolbar" items={values.find === '' ? [search] : [search, { id: 'found', kind: 'button', label: 'Found' }]}
+          onSearchChange={(_id, text) => set('find')(upper(text))} onSearchSubmit={(_id, text) => tagged(text)}
+        />
+      ) : null}
       {settings.toolbar >= 2 ? (
         <WindowToolbar
           key="second" title="Nitro second toolbar"
@@ -206,9 +213,10 @@ function EdgeScene() {
           />
           <ComboBox
             items={['AB', 'CD']} value={values.tag} accessibilityLabel="Tag combo" layout={{ width: 120 }}
-            onValueChange={(text) => { if (!text.startsWith('!')) set('tag')(text.includes(',') ? '' : text.toUpperCase()) }}
-            onSubmit={(text) => { state.log += `tagged=${text}|` }}
+            onValueChange={(text) => { if (!text.startsWith('!')) set('tag')(upper(text)) }}
+            onSubmit={tagged}
           />
+          {values.once === '' ? <ComboBox items={['One', 'Two']} value="" accessibilityLabel="Once combo" onValueChange={set('once')} onSubmit={tagged} layout={{ width: 80 }} /> : null}
           <Activity mode="hidden"><Button title="Hidden default" variant="default" onPress={press('hidden')} /></Activity>
           <Button title="Edge button" role="toggle" variant="default" onPressedChange={press('edge')} />
         </View>
@@ -216,6 +224,10 @@ function EdgeScene() {
           <Slider value={values.ticks} min={5} max={45} tickMarks={5} allowsTickMarkValuesOnly accessibilityLabel="Tick slider" onValueChange={set('ticks')} layout={{ width: 200 }} />
           <Slider value={values.held} min={0} max={100} continuous={false} accessibilityLabel="Held slider" onValueChange={set('held')} layout={{ width: 200 }} />
           <Stepper value={values.single} min={0} max={100} step={1} autorepeat={false} accessibilityLabel="Single stepper" onValueChange={set('single')} />
+          <SearchField
+            value={values.query} accessibilityLabel="Tag search" layout={{ width: 120 }}
+            onValueChange={(text) => set('query')(upper(text))} onSubmit={tagged}
+          />
         </View>
         <View layout={row}>
           <Button title="Borderless toggle" role="toggle" variant="borderless" />

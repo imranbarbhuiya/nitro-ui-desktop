@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Windows.System.h>
 
 namespace margelo::nitro::desktop {
@@ -16,6 +17,9 @@ namespace margelo::nitro::desktop {
  - An edit JS rejects (it sets no new value) stays while the user edits. The JS value shows again when editing ends.
  - Text being composed by an input method is sent when the composition ends. A JS value that arrives meanwhile, and
    differs, is written then, and replaces the composed text.
+ - React renders the state an edit sets in a later task, so JS answers after the listener returned. What is submitted
+   right after an edit waits for that answer (`afterAnswer`). An edit that JS turns back into the value it had looks like
+   one it rejects: React sets nothing, and the text is submitted as typed.
  */
 class ControlledText : public std::enable_shared_from_this<ControlledText> {
 public:
@@ -55,6 +59,15 @@ public:
   const std::string& known() const {
     return _known;
   }
+  /** Tells JS of an edit with `send`, which JS may answer with a value. */
+  void ask(const std::function<void()>& send);
+  /**
+   Calls `run` with the text to submit: with `text` at once, or, while the last edit has no answer, once it has one. That
+   is then the value JS set, or `text` if JS sets none in time. A call while another is held back adds nothing.
+   */
+  void afterAnswer(const std::string& text, std::function<void(const std::string&)> run);
+  /** Makes a call that `afterAnswer` still holds back: something else happens now that comes after it. */
+  void settle();
   bool isEditing() const;
   /** An input method is composing text, which a write would end. */
   bool isComposing() const {
@@ -71,6 +84,14 @@ private:
   std::string _known;
   bool _composing = false;
   bool _deferred = false;
+  /** JS has not answered the last edit, number `_edit`. */
+  bool _asked = false;
+  uint64_t _edit = 0;
+  /** What `afterAnswer` holds back, and the text it was called with. */
+  std::function<void(const std::string&)> _held;
+  std::string _heldText;
+  winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer _timeout{nullptr};
+  winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer::Tick_revoker _timedOut;
   controls::TextBox::TextChanged_revoker _changed;
   controls::TextBox::TextCompositionStarted_revoker _started;
   controls::TextBox::TextCompositionEnded_revoker _composed;

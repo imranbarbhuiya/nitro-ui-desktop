@@ -17762,12 +17762,35 @@ private:
           });
         };
       };
-      const auto typeInto = [=](const wchar_t* name, std::wstring typed) -> Step {
-        return [=](Done next) {
+      /** Types into a text box, and goes on once JS heard it (the log ends with `reported`) and the box shows `shown`. */
+      const auto typeInto = [=, this](const wchar_t* name, std::wstring typed, std::string reported, std::string shown) -> Step {
+        return [=, this](Done next) {
           focus(name);
-          AppHost::after(kLateReport, [=] {
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
             postText(inputSite(window), typed);
-            AppHost::after(2 * kLateReport, next);
+            waitUntilFor(3000, [=] { return log().substr(before).ends_with(reported) && text(name) == shown; }, [=](bool) { next(); });
+          });
+        };
+      };
+      /** Types into a text box and presses `key` at once: JS must be sent what it makes of the text, once. */
+      const auto typeAndPress = [=, this](std::string name, const wchar_t* box, std::wstring typed, UINT key, std::string submitted) -> Step {
+        return [=, this](Done next) {
+          focus(box);
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
+            postText(inputSite(window), typed);
+            postKey(inputSite(window), key);
+            const auto sent = [=] {
+              const auto heard = log().substr(before);
+              return heard.substr(std::min(heard.find("tagged="), heard.size()));
+            };
+            waitUntilFor(3000, [=] { return !sent().empty(); }, [=, this](bool) {
+              AppHost::after(2 * kLateReport, [=, this] {
+                record("desktop controls: " + name, sent() == submitted, "\"" + log().substr(before) + "\", expected to end with \"" + submitted + "\"");
+                next();
+              });
+            });
           });
         };
       };
@@ -17803,7 +17826,7 @@ private:
           openList(L"Free combo"),
           clickOutside("a click outside the list of a combo box with an item"),
           same("keeps it", [=] { return text(L"Free combo") + since(); }, "Reminders"),
-          typeInto(L"Free combo", L"Foo"),
+          typeInto(L"Free combo", L"Foo", "free=\"Foo\"|", "Foo"),
           mark,
           [=](Done next) {
             test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
@@ -17827,10 +17850,20 @@ private:
           }, "free=\"Quick\"|sent=Quick|"),
           types("a combo box submits the text JS made of the typed one", L"Tag combo", L"ab", "AB", "tagged=AB|"),
           types("a refused edit can be typed", L"Tag combo", L"!", "AB", "tagged=!|"),
-          typeInto(L"Tag combo", L"cd,"),
+          typeInto(L"Tag combo", L"cd,", "tag=\"\"|", ""),
           mark,
           send([](HWND site) { postKey(site, VK_TAB); }),
           same("a combo box that JS emptied submits nothing of what was typed", [=] { return text(L"Tag combo") + since(); }, "tagged=|"),
+          types("a combo box takes text again after that", L"Tag combo", L"ab", "AB", "tagged=AB|"),
+          typeAndPress("Tab right after typing submits the text JS made of it", L"Tag combo", L"cd,", VK_TAB, "tagged=|"),
+          types("a combo box takes text again after Tab", L"Tag combo", L"ab", "AB", "tagged=AB|"),
+          typeAndPress("Enter right after typing submits the text JS made of it", L"Tag combo", L"cd,", VK_RETURN, "tagged=|"),
+          typeAndPress("Enter right after typing submits an edit that JS refuses as it was typed", L"Tag combo", L"!", VK_RETURN, "tagged=!|"),
+          keys("a choice from the list is submitted though JS removes the combo box for it", [] {},
+               [=] { test::named<Controls::ComboBox>(window, L"Once combo").SelectedIndex(1); }, "once=\"Two\"|tagged=Two|"),
+          typeInto(L"Tag search", L"ab", "query=\"AB\"|", "AB"),
+          typeAndPress("Enter right after typing in a search field submits the text JS made of it", L"Tag search", L"cd,", VK_RETURN, "tagged=|"),
+          typeAndPress("and in a toolbar's search field, though its text decides which items the toolbar has", L"Edge find", L"cd,", VK_RETURN, "tagged=|"),
           keys("a combo box's list is used with the arrow keys and Enter", [=] {
             focus(L"Free combo");
             test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
@@ -17848,7 +17881,7 @@ private:
             postText(inputSite(window), L"Later");
           }, [=] { postKey(inputSite(window), VK_RETURN); }, "sent=Later|"),
           send([](HWND site) { postText(site, L"More"); }),
-          same("which the next typing replaces", [=] { return text(L"Free combo"); }, "More"),
+          same("which the next typing replaces", [=] { return text(L"Free combo") + (log().ends_with("free=\"More\"|") ? "" : ", not reported"); }, "More"),
           mark,
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           same("Escape goes back to the submitted text", [=] { return text(L"Free combo") + " " + since(); }, "Later free=\"Later\"|"),
@@ -17863,12 +17896,12 @@ private:
             return text(L"Free combo") + (test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen() ? " open" : " closed");
           }, "Later closed"),
           types("a combo box whose items follow the typing keeps the text", L"Plain combo", L"e", "e", "plain=\"e\"|"),
-          typeInto(L"Plain combo", L"no"),
+          typeInto(L"Plain combo", L"no", "plain=\"no\"|", "no"),
           send([](HWND site) { postText(site, L"te"); }),
           same("and can be typed in further", [=] { return text(L"Plain combo") + (test::textBox(window, L"Plain combo").FocusState() == FocusState::Unfocused ? " unfocused" : ""); }, "note"),
           types("also when no item is left", L"Plain combo", L"Cal x", "Cal x", "plain=\"Cal x\"|"),
           types("and when the items are back", L"Plain combo", L"\b", "", "plain=\"\"|"),
-          typeInto(L"Plain combo", L"Rem"),
+          typeInto(L"Plain combo", L"Rem", "plain=\"Rem\"|", "Rem"),
           mark,
           act("desktopControlsEdgeDisable", 1),
           same("a combo box disabled while it is typed in keeps the text", [=] {
@@ -17918,7 +17951,7 @@ private:
           act("desktopControlsIdle", 0),
           same("and stops at them again once they do", tabStops, "search radio"),
           picture,
-          typeInto(L"Idle search", L"abc"),
+          typeInto(L"Idle search", L"abc", "", "abc"),
           mark,
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           same("Escape clears what was typed in a search field that sends nothing before Enter", [=] { return "\"" + text(L"Idle search") + "\" " + since(); }, "\"\" cancelled|"),
