@@ -5,7 +5,7 @@
 namespace margelo::nitro::desktop {
 
 /**
- The up and down buttons of a WinUI NumberBox, without its text.
+ Two joined WinUI RepeatButtons, up and down, that look like those of a NumberBox.
  */
 class HybridDesktopStepper final : public InputControl<HybridNativeDesktopStepperStub> {
 public:
