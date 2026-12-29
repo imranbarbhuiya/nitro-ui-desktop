@@ -20,53 +20,28 @@ public struct NitroSplitDiagnosticsSnapshot {
 public enum NitroSplitDiagnostics {
   @MainActor
   public static func inspect(in root: NSView) -> [NitroSplitDiagnosticsSnapshot] {
-    var results: [NitroSplitDiagnosticsSnapshot] = []
-    collect(in: root, into: &results)
-    return results
+    return splits(in: root).map { $0.diagnosticsSnapshot() }
   }
 
   @MainActor
-  public static func setSidebarDividerPosition(
-    _ position: CGFloat,
-    at index: Int = 0,
-    in root: NSView
-  ) -> Bool {
-    var hosts: [NitroSplitViewController] = []
-    collectControllers(in: root, into: &hosts)
-    guard index >= 0, index < hosts.count else { return false }
-    let controller = hosts[index]
-    controller.splitView.setPosition(position, ofDividerAt: 0)
-    controller.splitView.layoutSubtreeIfNeeded()
+  public static func setSidebarDividerPosition(_ position: CGFloat, in root: NSView) -> Bool {
+    guard let splitView = splits(in: root).first?.splitController.splitView else { return false }
+    splitView.setPosition(position, ofDividerAt: 0)
+    splitView.layoutSubtreeIfNeeded()
     return true
   }
 
   @MainActor
-  public static func toggleSidebar(at index: Int = 0, in root: NSView) -> Bool {
-    var hosts: [NitroSplitViewController] = []
-    collectControllers(in: root, into: &hosts)
-    guard index >= 0, index < hosts.count else { return false }
-    hosts[index].toggleSidebar(nil)
+  public static func toggleSidebar(in root: NSView) -> Bool {
+    guard let split = splits(in: root).first else { return false }
+    split.splitController.toggleSidebar(nil)
     return true
   }
 
   @MainActor
-  private static func collect(in view: NSView, into out: inout [NitroSplitDiagnosticsSnapshot]) {
-    if let hostView = view as? SplitHostView, let owner = hostView.owner {
-      out.append(owner.diagnosticsSnapshot())
-    }
-    for sub in view.subviews {
-      collect(in: sub, into: &out)
-    }
-  }
-
-  @MainActor
-  private static func collectControllers(in view: NSView, into out: inout [NitroSplitViewController]) {
-    if let hostView = view as? SplitHostView, let controller = hostView.owner?.splitController {
-      out.append(controller)
-    }
-    for sub in view.subviews {
-      collectControllers(in: sub, into: &out)
-    }
+  private static func splits(in view: NSView) -> [HybridNavigationSplit] {
+    let own = (view as? SplitHostView)?.owner.map { [$0] } ?? []
+    return own + view.subviews.flatMap(splits(in:))
   }
 }
 

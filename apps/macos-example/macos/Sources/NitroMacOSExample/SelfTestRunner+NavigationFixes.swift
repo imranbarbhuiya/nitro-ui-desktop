@@ -118,7 +118,7 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroSplitBridge.setPrefersCollapsed(true); 'ok'")
     await sleepMs(250)
     let collapsed = NitroSplitDiagnostics.inspect(in: contentView).first
-    _ = NitroSplitDiagnostics.toggleSidebar(at: 0, in: contentView)
+    _ = NitroSplitDiagnostics.toggleSidebar(in: contentView)
     await sleepMs(250)
     let afterToggle = NitroSplitDiagnostics.inspect(in: contentView).first
     _ = evalJS("globalThis.__nitroSplitBridge.setPrefersCollapsed(false); 'ok'")
