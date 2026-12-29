@@ -15,6 +15,8 @@ internal import QuartzCore
 /// At most one frame waits on the main queue: when a frame overruns, the next one carries the
 /// newest timestamp instead of a backlog of stale ones. Frames pause while the app is hidden.
 /// `start()` and `stop()` apply on the main thread; calls from other threads hop to it.
+///
+/// `init` and `start()` never throw; upstream's scheduler calls both with `try`.
 final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
   private let callback: (Double) -> Void
   /// Written on the Core Video thread, read on main.
@@ -25,7 +27,7 @@ final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
   private var isAppHidden: Bool
   private var observers: [NSObjectProtocol] = []
 
-  init(callback: @escaping (Double) -> Void) {
+  init(callback: @escaping (Double) -> Void) throws {
     self.callback = callback
     isAppHidden = MainActor.assumeIsolated { NSApplication.shared.isHidden }
     super.init()
@@ -47,7 +49,7 @@ final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
     pauseOutput()
   }
 
-  func start() {
+  func start() throws {
     onMain {
       self.isRequested = true
       self.updateOutput()

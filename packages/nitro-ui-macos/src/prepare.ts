@@ -24,7 +24,6 @@ interface PrepareResult {
 /** nitro-ui-core Swift files replaced by the Mac versions in native/nitro-ui-core/Sources/NitroUICoreMac. */
 export const MAC_CORE_OVERRIDES = new Set([
   'AnimationFrameDisplayLink.swift',
-  'HybridAnimationFrameScheduler.swift',
   'HybridApplicationLifecycle.swift',
 ])
 
