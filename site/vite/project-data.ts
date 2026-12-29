@@ -40,8 +40,6 @@ export interface BenchEntry {
 	warmStartMs?: number;
 	/** Physical footprint (private working set on Windows) with the 100,000-row list open. */
 	memoryMB?: number;
-	/** The same right after scrolling. */
-	memoryAfterScrollMB?: number;
 	/**
 	 * CPU time over 30 idle seconds. Where the run also measured the compositor (`dwm.exe` on Windows), this counts it
 	 * with the app's own processes, and `idleCpuOwnMs` has the app's processes alone. So do the two below.
@@ -56,8 +54,6 @@ export interface BenchEntry {
 	updateCpuOwnMs?: number;
 	/** Mounting 2,000 rows that aren't virtualized. */
 	mountMs?: number;
-	/** The 99th percentile frame while scrolling. */
-	scrollP99Ms?: number;
 	/** Frames per second while scrolling. */
 	scrollFps?: number;
 	/** The samples behind each median above, by measure. */
@@ -79,9 +75,8 @@ export interface BenchRun {
 	date?: string;
 	/** The NitroUI package measured, such as "nitro-ui-macos 0.0.6". */
 	version?: string;
-	/** The run's summary tables and its chart image, on GitHub. */
+	/** The run's summary tables, on GitHub. */
 	summaryUrl: string;
-	chartUrl: string;
 }
 
 /** The latest run on each platform. A platform is missing when the bench repository has no run for it, or couldn't be read at build time. */
@@ -165,7 +160,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		spread: {
 			warmStartMs: spread(row.warmStartFirstFrameMs),
 			memoryMB: spread(row.memBaselineFootprintMB),
-			memoryAfterScrollMB: spread(row.memAfterScrollFootprintMB),
 			idleCpuMs: spread(idle.total),
 			idleCpuOwnMs: spread(idle.own),
 			scrollCpuMs: spread(scroll.total),
@@ -173,7 +167,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 			updateCpuMs: spread(update.total),
 			updateCpuOwnMs: spread(update.own),
 			mountMs: spread(row.mountMs),
-			scrollP99Ms: spread(row.scrollP99Ms),
 			scrollFps: spread(row.scrollEffectiveFps),
 		},
 		id: row.app,
@@ -183,7 +176,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		sizeBytes: median(size?.appDiskBytes),
 		warmStartMs: median(row.warmStartFirstFrameMs),
 		memoryMB: median(row.memBaselineFootprintMB),
-		memoryAfterScrollMB: median(row.memAfterScrollFootprintMB),
 		idleCpuMs: median(idle.total),
 		idleCpuOwnMs: median(idle.own),
 		scrollCpuMs: median(scroll.total),
@@ -191,7 +183,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		updateCpuMs: median(update.total),
 		updateCpuOwnMs: median(update.own),
 		mountMs: median(row.mountMs),
-		scrollP99Ms: median(row.scrollP99Ms),
 		scrollFps: median(row.scrollEffectiveFps),
 	};
 }
@@ -233,7 +224,6 @@ async function readRun(imageAlt: string, chart: string, section: string): Promis
 		date: /\*\*Last updated\*\*:\s*(\d{4}-\d{2}-\d{2})/.exec(section)?.[1],
 		version: /nitro-ui-(?:macos|windows) \d[\w.-]*/.exec(imageAlt)?.[0],
 		summaryUrl: `${benchBlob}${folder}summary.md`,
-		chartUrl: `${benchBlob}${chart}`,
 	};
 }
 
