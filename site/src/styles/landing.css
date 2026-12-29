@@ -1836,9 +1836,6 @@
 	/* the real app: captures the demo app writes while it runs */
 	.real {
 		margin: 40px 0 0;
-	}
-
-	.real:not(.real-fallback) {
 		display: grid;
 		grid-template-columns: 236px minmax(0, 1fr);
 		grid-template-rows: auto 1fr;
@@ -1900,7 +1897,7 @@
 		background: var(--accent);
 	}
 	@media (max-width: 900px) {
-		.real:not(.real-fallback) {
+		.real {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: repeat(3, auto);
 			gap: 16px;
@@ -1920,13 +1917,10 @@
 			font-size: 14px;
 		}
 	}
-	.real-shot,
-	.real-fallback > img {
+	.real-shot {
 		border: 1px solid var(--line);
 		border-radius: var(--radius-xl);
 		background: var(--stage);
-	}
-	.real-shot {
 		padding: clamp(12px, 2.6vw, 36px);
 		overflow: hidden;
 		animation: walk-in var(--dur-slow) ease-out;
@@ -2012,11 +2006,6 @@
 		.real-window input {
 			--handle: 32px;
 		}
-	}
-	.real-fallback > img {
-		display: block;
-		width: 100%;
-		height: auto;
 	}
 	.real figcaption {
 		display: flex;
