@@ -292,6 +292,10 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   }
 
   func clearMenu() throws {
+    detachMenu()
+  }
+
+  private func detachMenu() {
     if let existing = self.menu {
       if isOpeningMenu {
         existing.cancelTrackingWithoutAnimation()
@@ -395,21 +399,10 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
       reloadCleanupID = nil
     }
     clickListener = nil
-    if let existing = menu {
-      if isOpeningMenu {
-        existing.cancelTrackingWithoutAnimation()
-      }
-      if Self.activeTrayMenuForTesting === existing {
-        Self.activeTrayMenuForTesting = nil
-      }
-      existing.delegate = nil
-    }
-    menu = nil
-    menuTarget = nil
+    detachMenu()
     menuDelegate.owner = nil
     buttonTarget.owner = nil
     if let item = statusItem {
-      item.menu = nil
       item.button?.target = nil
       item.button?.action = nil
       NSStatusBar.system.removeStatusItem(item)
