@@ -57,11 +57,6 @@ final class AppDelegate: NitroUIAppDelegate {
     }
   }
 
-  override func applicationWillTerminate(_ notification: Notification) {
-    NSApp.dockTile.badgeLabel = nil
-    super.applicationWillTerminate(notification)
-  }
-
   private func finishSelfTest() {
     #if DEBUG
       let configName = "debug"
@@ -104,7 +99,6 @@ final class AppDelegate: NitroUIAppDelegate {
 
     print("SELF_TEST_OK config=\(configName) width=\(Int(size.width)) height=\(Int(size.height)) sidebarRows=\(sidebarRows)")
     fflush(stdout)
-    NSApp.dockTile.badgeLabel = nil
     exit(0)
   }
 }
