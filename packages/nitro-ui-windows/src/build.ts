@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
-import { join, resolve, win32 } from 'node:path'
+import { join, resolve, sep, win32 } from 'node:path'
 import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
@@ -127,16 +127,12 @@ export function outputStamp(options: { cliVersion: string; config: ResolvedWindo
   }
 }
 
-async function filesUnder(directory: string, prefix: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
-    if (isMissingFile(error)) return []
-    throw error
-  })
+/** Every file under `directory`, as paths relative to it. */
+export async function listFiles(directory: string): Promise<string[]> {
   const files: string[] = []
-  for (const entry of entries) {
-    const path = `${prefix}/${entry.name}`
-    if (entry.isDirectory()) files.push(...(await filesUnder(join(directory, entry.name), path)))
-    else files.push(path)
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) files.push(...(await listFiles(join(directory, entry.name))).map((file) => join(entry.name, file)))
+    else files.push(entry.name)
   }
   return files
 }
@@ -146,7 +142,10 @@ export async function outputHashes(outputDirectory: string, config: Pick<Resolve
   const allowlist = buildOutputAllowlist(config)
   const files: string[] = []
   for (const file of [...allowlist.required, ...allowlist.optional]) if (await fileExists(join(outputDirectory, file))) files.push(file)
-  for (const directory of allowlist.directories) files.push(...(await filesUnder(join(outputDirectory, directory), directory)))
+  for (const directory of allowlist.directories) {
+    if ((await directoryExists(join(outputDirectory, directory))) === false) continue
+    for (const file of await listFiles(join(outputDirectory, directory))) files.push(`${directory}/${file.split(sep).join('/')}`)
+  }
   const hashes: Record<string, string> = {}
   for (const file of files.sort()) hashes[file] = await sha256File(join(outputDirectory, ...file.split('/')))
   return hashes

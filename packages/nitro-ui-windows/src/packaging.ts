@@ -1,11 +1,11 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, join, relative, win32 } from 'node:path'
+import { basename, join, win32 } from 'node:path'
 import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runsOn, runtimeIdentifier, type WindowsArch } from './arch'
-import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
+import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, listFiles, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readAppIcon } from './appIcon'
 import { comClassId } from './comClassId'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
@@ -500,25 +500,6 @@ export interface PackageOptions {
   /** Replaces the app's `.env` files. */
   envFile?: string
   verbose?: boolean
-}
-
-export interface PackageResult {
-  /** The self-contained folder (every format lays it out, or the MSIX's layout). */
-  layout: string
-  /** The .zip or .msix, when the format makes one. */
-  artifact?: string
-  /** The exported public certificate when --test-cert signed it. */
-  testCertificate?: { cerPath: string; thumbprint: string }
-}
-
-async function listFiles(directory: string, base = directory): Promise<string[]> {
-  const files: string[] = []
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...(await listFiles(path, base)))
-    else files.push(relative(base, path))
-  }
-  return files
 }
 
 async function directorySize(directory: string): Promise<number> {
