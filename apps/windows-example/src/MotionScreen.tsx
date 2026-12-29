@@ -35,7 +35,7 @@ export function MotionScreen() {
   const moved = useRef(false)
   const spun = useRef(false)
   const [boxShown, setBoxShown] = useState(true)
-  const [values, setValues] = useState('opacity 1, x 0, scale 1, rotation 0')
+  const [values, setValues] = useState('opacity 1.00, x 0, scale 1.00, rotation 0')
 
   /** Copies the box's model values to the label and the probe. */
   const report = () => {
@@ -50,6 +50,16 @@ export function MotionScreen() {
     motion.rotation = box.rotation
     setValues(`opacity ${box.opacity.toFixed(2)}, x ${box.translation.x.toFixed(0)}, scale ${box.scale.x.toFixed(2)}, rotation ${box.rotation.toFixed(0)}`)
   }
+
+  // A box shown again is a new view, with the default values.
+  useEffect(() => {
+    if (boxShown) {
+      faded.current = false
+      moved.current = false
+      spun.current = false
+      report()
+    }
+  }, [boxShown])
 
   const fade = (duration: number, delay?: number) => {
     const box = boxRef.current
