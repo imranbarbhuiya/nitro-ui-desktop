@@ -63,7 +63,6 @@ final class DemoAutopilot {
     }
 
     let previousAppearance = NSApp.appearance
-    let previousBadge = NSApp.dockTile.badgeLabel
     let previousClipboardCount = NSPasteboard.general.changeCount
     if let captureDir = ProcessInfo.processInfo.environment["NITRO_DEMO_CAPTURE_DIR"], !captureDir.isEmpty {
       await runCaptures(window: window, contentView: contentView, directory: captureDir)
@@ -193,10 +192,7 @@ final class DemoAutopilot {
     }
     if let popUp = allSubviews(in: contentView).compactMap({ $0 as? NSPopUpButton }).first,
        popUp.numberOfItems > 1 {
-      popUp.selectItem(at: 1)
-      if let action = popUp.action {
-        _ = popUp.sendAction(action, to: popUp.target)
-      }
+      selectItem(at: 1, in: popUp)
       await sleepMs(Int(450 * scale))
     }
     await sleepUntil(targetSeconds: 24.0 * scale)
@@ -290,6 +286,13 @@ final class DemoAutopilot {
       await sleepMs(Int(300 * scale))
     }
 
+    var badgeShown = false
+    if let badgePopUp = allSubviews(in: contentView).compactMap({ $0 as? NSPopUpButton }).first {
+      selectItem(at: 1, in: badgePopUp)
+      await sleepMs(Int(300 * scale))
+      badgeShown = NSApp.dockTile.badgeLabel == "3"
+    }
+
     if let ctxZone = findViewContainingText(in: contentView, exact: "Right-Click for Native Context Menu") {
       let dismissTimer = Timer(timeInterval: 0.6 * scale, repeats: false) { _ in
         MainActor.assumeIsolated {
@@ -325,9 +328,11 @@ final class DemoAutopilot {
       await sleepMs(Int(450 * scale))
     }
 
-    // Restore original appearance, badge, extra windows, and verify clipboard unchanged.
+    // The walkthrough left the Desktop screen, which clears the badge chosen there.
+    let badgeCleared = NSApp.dockTile.badgeLabel == nil
+
+    // Restore original appearance, extra windows, and verify clipboard unchanged.
     NSApp.appearance = previousAppearance
-    NSApp.dockTile.badgeLabel = previousBadge
     for extraWindow in NSApp.windows where extraWindow !== window {
       extraWindow.close()
     }
@@ -338,12 +343,13 @@ final class DemoAutopilot {
     logSection("Tour Complete: Exiting Cleanly")
     let totalElapsed = CACurrentMediaTime() - startTime
     print(String(
-      format: "DEMO_AUTOPILOT_SUMMARY: elapsed=%.2fs sections=%d clipboardUnchanged=%@ remainingTrays=%d badgeRestored=%@",
+      format: "DEMO_AUTOPILOT_SUMMARY: elapsed=%.2fs sections=%d clipboardUnchanged=%@ remainingTrays=%d badgeShown=%@ badgeCleared=%@",
       totalElapsed,
       sections.count,
       clipboardUnchanged ? "true" : "false",
       remainingTrays,
-      (NSApp.dockTile.badgeLabel == previousBadge) ? "true" : "false"
+      badgeShown ? "true" : "false",
+      badgeCleared ? "true" : "false"
     ))
     fflush(stdout)
 
@@ -401,6 +407,13 @@ final class DemoAutopilot {
        let up = makeMouseEvent(upType, at: point, timestamp: ts + 0.02, window: window) {
       window.sendEvent(down)
       window.sendEvent(up)
+    }
+  }
+
+  private func selectItem(at index: Int, in popUp: NSPopUpButton) {
+    popUp.selectItem(at: index)
+    if let action = popUp.action {
+      _ = popUp.sendAction(action, to: popUp.target)
     }
   }
 
