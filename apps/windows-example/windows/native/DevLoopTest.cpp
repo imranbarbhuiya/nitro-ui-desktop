@@ -21,6 +21,7 @@
 #include "DevHttp.hpp"
 #include "NativeWindow.hpp"
 #include "DevInternal.hpp"
+#include "TestArguments.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroWindows/AppHost.hpp>
@@ -41,13 +42,8 @@
 namespace {
 
 using margelo::nitro::windows::AppHost;
+using nitro_example::env;
 namespace dev = margelo::nitro::dev;
-
-std::wstring env(const wchar_t* name) {
-  wchar_t buffer[2048];
-  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
-  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
-}
 
 std::string narrow(BSTR text) {
   return text == nullptr ? std::string() : winrt::to_string(std::wstring_view(text, SysStringLen(text)));

@@ -59,21 +59,11 @@ namespace {
 
 namespace mux = winrt::Microsoft::UI::Xaml;
 using margelo::nitro::windows::AppHost;
+using nitro_example::env;
 
 constexpr DWORD kCppException = 0xE06D7363;
 constexpr USHORT kMostFrames = 48;
 constexpr ULONGLONG kDbgHelpWaitMs = 2000;
-
-std::wstring env(const wchar_t* name) {
-  nitro_example::applyTestArguments();
-  const DWORD length = GetEnvironmentVariableW(name, nullptr, 0);
-  if (length == 0) {
-    return {};
-  }
-  std::wstring value(length, L'\0');
-  value.resize(GetEnvironmentVariableW(name, value.data(), length));
-  return value;
-}
 
 std::string utf8(const std::wstring& text) {
   if (text.empty()) {

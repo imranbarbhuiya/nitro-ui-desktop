@@ -28,4 +28,16 @@ inline void applyTestArguments() {
   (void)applied;
 }
 
+/** The environment variable `name` (set by a launch argument too), or empty. */
+inline std::wstring env(const wchar_t* name) {
+  applyTestArguments();
+  const DWORD length = GetEnvironmentVariableW(name, nullptr, 0);
+  if (length == 0) {
+    return {};
+  }
+  std::wstring value(length, L'\0');
+  value.resize(GetEnvironmentVariableW(name, value.data(), length));
+  return value;
+}
+
 } // namespace nitro_example

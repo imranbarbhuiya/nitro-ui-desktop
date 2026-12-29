@@ -112,19 +112,13 @@ using margelo::nitro::renderer::HybridWindow;
 using margelo::nitro::renderer::WinContext;
 using margelo::nitro::renderer::WinView;
 using margelo::nitro::windows::AppHost;
+using nitro_example::env;
 namespace jsi = facebook::jsi;
 namespace networking = margelo::nitro::networking;
 
 constexpr double kTolerance = 0.51;
 constexpr uint32_t kLightCard = 0xffffffffu;
 constexpr uint32_t kDarkCard = 0x1e293bffu;
-
-std::wstring env(const wchar_t* name) {
-  nitro_example::applyTestArguments();
-  wchar_t buffer[2048];
-  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
-  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
-}
 
 std::string jsonString(const std::string& text) {
   std::string out = "\"";

@@ -12,6 +12,7 @@
 //   chain    as caught, with a C++/WinRT to_hresult handler the app installs from a static initializer (as WIL does),
 //            before the report's: the report must call it, and the app prints how many times it ran.
 
+#include "TestArguments.hpp"
 #include <NitroWindows/AppHost.hpp>
 #include <winrt/Microsoft.UI.Dispatching.h>
 #include <winrt/Microsoft.UI.Xaml.h>
@@ -26,12 +27,6 @@
 namespace {
 
 using margelo::nitro::windows::AppHost;
-
-std::wstring probeKind() {
-  wchar_t buffer[64]{};
-  const DWORD length = GetEnvironmentVariableW(L"NITRO_WINDOWS_CRASH_PROBE", buffer, 64);
-  return length > 0 && length < 64 ? std::wstring(buffer, length) : std::wstring();
-}
 
 void say(const char* text) {
   std::printf("NITRO_CRASH_PROBE %s\n", text);
@@ -112,7 +107,7 @@ void run(const std::wstring& kind) {
 }
 
 const bool registered = [] {
-  const std::wstring kind = probeKind();
+  const std::wstring kind = nitro_example::env(L"NITRO_WINDOWS_CRASH_PROBE");
   if (kind.empty()) {
     return false;
   }
