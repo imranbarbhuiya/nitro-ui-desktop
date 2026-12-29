@@ -46,14 +46,6 @@ struct BoxShadowGeometry: Equatable {
   }
 }
 
-private struct RectCornerSet: OptionSet {
-  let rawValue: Int
-  static let topLeft = RectCornerSet(rawValue: 1 << 0)
-  static let topRight = RectCornerSet(rawValue: 1 << 1)
-  static let bottomLeft = RectCornerSet(rawValue: 1 << 2)
-  static let bottomRight = RectCornerSet(rawValue: 1 << 3)
-}
-
 final class NativeBoxShadow {
   let layer = CALayer()
   private(set) var options: BoxShadowOptions
@@ -98,7 +90,7 @@ final class NativeBoxShadow {
     let spread = CGFloat(inset ? -options.spreadDistance : options.spreadDistance)
     let expanded = edge.insetBy(dx: -spread, dy: -spread)
     let offset = expanded.offsetBy(dx: CGFloat(options.offsetX), dy: CGFloat(options.offsetY))
-    let corners = roundedCorners(content.maskedCorners)
+    let corners = content.maskedCorners
     let edgeRadius = max(content.cornerRadius - border, 0)
     let radius = spreadRadius(edgeRadius, spread: spread)
     let curve = content.cornerCurve
@@ -225,19 +217,10 @@ final class NativeBoxShadow {
     )
   }
 
-  private func roundedCorners(_ mask: CACornerMask) -> RectCornerSet {
-    var corners: RectCornerSet = []
-    if mask.contains(.layerMinXMinYCorner) { corners.insert(.topLeft) }
-    if mask.contains(.layerMaxXMinYCorner) { corners.insert(.topRight) }
-    if mask.contains(.layerMinXMaxYCorner) { corners.insert(.bottomLeft) }
-    if mask.contains(.layerMaxXMaxYCorner) { corners.insert(.bottomRight) }
-    return corners
-  }
-
   private func roundedPath(
     _ rect: CGRect,
     radius: CGFloat,
-    corners: RectCornerSet,
+    corners: CACornerMask,
     curve: CALayerCornerCurve
   ) -> CGPath {
     guard !rect.isNull, !rect.isEmpty else { return CGMutablePath() }
@@ -249,10 +232,12 @@ final class NativeBoxShadow {
     let style: RoundedCornerStyle = curve == .circular ? .circular : .continuous
     let shape = RoundedRectangle(cornerRadius: r, style: style)
     var path = shape.path(in: rect).cgPath
-    let selected: [RectCornerSet] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
-    for corner in selected where !corners.contains(corner) {
-      let left = corner == .topLeft || corner == .bottomLeft
-      let top = corner == .topLeft || corner == .topRight
+    let all: [CACornerMask] = [
+      .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+    ]
+    for corner in all where !corners.contains(corner) {
+      let left = corner == .layerMinXMinYCorner || corner == .layerMinXMaxYCorner
+      let top = corner == .layerMinXMinYCorner || corner == .layerMaxXMinYCorner
       let x = left ? rect.minX : rect.midX
       let y = top ? rect.minY : rect.midY
       let quadrant = CGRect(x: x, y: y, width: rect.width / 2, height: rect.height / 2)
