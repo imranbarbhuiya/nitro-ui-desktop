@@ -224,22 +224,9 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
       self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
     }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromRadius = session.currentPresentedValue(
-        for: imageContentLayer,
-        keyPath: "cornerRadius",
-        fallback: { imageContentLayer.cornerRadius }
-      )
+      let fromRadius = session.presentedValue(of: \.cornerRadius, "cornerRadius", on: imageContentLayer)
       NitroAnimationContext.performApplyingModel(apply)
-      let targetRadius = styledLayer.cornerRadius
-      session.recordLayerChange(
-        layer: imageContentLayer,
-        keyPath: "cornerRadius",
-        fromValue: fromRadius,
-        readToValue: { [weak imageContentLayer] in imageContentLayer?.cornerRadius ?? targetRadius },
-        syncModel: { [weak imageContentLayer] value in
-          if let num = value as? NSNumber { imageContentLayer?.cornerRadius = CGFloat(num.doubleValue) }
-        }
-      )
+      session.recordChange(of: \.cornerRadius, "cornerRadius", on: imageContentLayer, fromValue: fromRadius)
       return
     }
     NitroAnimationContext.performWithoutImplicitAnimations(apply)
@@ -268,41 +255,15 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
       self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
     }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromBounds = session.currentPresentedValue(
-        for: imageContentLayer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: imageContentLayer.bounds) }
-      )
-      let fromPos = session.currentPresentedValue(
-        for: imageContentLayer,
-        keyPath: "position",
-        fallback: { NSValue(point: imageContentLayer.position) }
-      )
+      let fromBounds = session.presentedValue(of: \.bounds, "bounds", on: imageContentLayer)
+      let fromPos = session.presentedValue(of: \.position, "position", on: imageContentLayer)
       NitroAnimationContext.performApplyingModel(apply)
-      let targetBounds = imageContentLayer.bounds
-      let targetPos = imageContentLayer.position
-      session.recordLayerChange(
-        layer: imageContentLayer,
-        keyPath: "bounds",
-        fromValue: fromBounds,
-        readToValue: { [weak imageContentLayer] in NSValue(rect: imageContentLayer?.bounds ?? targetBounds) },
-        syncModel: { [weak imageContentLayer, weak tintAnimationLayer, weak tintMaskLayer] value in
-          if let rect = (value as? NSValue)?.rectValue {
-            imageContentLayer?.bounds = rect
-            tintAnimationLayer?.frame = rect
-            tintMaskLayer?.frame = rect
-          }
-        }
-      )
-      session.recordLayerChange(
-        layer: imageContentLayer,
-        keyPath: "position",
-        fromValue: fromPos,
-        readToValue: { [weak imageContentLayer] in NSValue(point: imageContentLayer?.position ?? targetPos) },
-        syncModel: { [weak imageContentLayer] value in
-          if let pt = (value as? NSValue)?.pointValue { imageContentLayer?.position = pt }
-        }
-      )
+      session.recordChange(of: \.bounds, "bounds", on: imageContentLayer, fromValue: fromBounds) {
+        [weak tintAnimationLayer, weak tintMaskLayer] bounds in
+        tintAnimationLayer?.frame = bounds
+        tintMaskLayer?.frame = bounds
+      }
+      session.recordChange(of: \.position, "position", on: imageContentLayer, fromValue: fromPos)
       return
     }
     NitroAnimationContext.performWithoutImplicitAnimations(apply)

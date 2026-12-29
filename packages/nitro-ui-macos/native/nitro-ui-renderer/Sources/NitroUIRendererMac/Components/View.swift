@@ -178,25 +178,13 @@ public extension View {
         (self.view as? NativeContainerView)?.needsLayout = true
       }
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-        let fromWidth = session.currentPresentedValue(
-          for: layer,
-          keyPath: "borderWidth",
-          fallback: { layer.borderWidth }
-        )
+        let fromWidth = session.presentedValue(of: \.borderWidth, "borderWidth", on: layer)
         NitroAnimationContext.performApplyingModel {
           apply()
         }
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "borderWidth",
-          fromValue: fromWidth,
-          readToValue: { [weak layer] in layer?.borderWidth ?? width },
-          syncModel: { [weak view = self.view, weak layer] value in
-            guard let number = value as? NSNumber else { return }
-            layer?.borderWidth = CGFloat(number.doubleValue)
-            (view as? NativeContainerView)?.needsLayout = true
-          }
-        )
+        session.recordChange(of: \.borderWidth, "borderWidth", on: layer, fromValue: fromWidth) { [weak view = self.view] _ in
+          (view as? NativeContainerView)?.needsLayout = true
+        }
         return
       }
       apply()
@@ -272,27 +260,15 @@ public extension View {
         (self.view as? NitroImageView)?.updateImageCornerRadius()
       }
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-        let fromRadius = session.currentPresentedValue(
-          for: layer,
-          keyPath: "cornerRadius",
-          fallback: { layer.cornerRadius }
-        )
+        let fromRadius = session.presentedValue(of: \.cornerRadius, "cornerRadius", on: layer)
         NitroAnimationContext.performApplyingModel {
           layer.cornerRadius = radius
         }
         // Outside the block above, so that this records the change of its own layer.
         (view as? NitroImageView)?.updateImageCornerRadius()
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "cornerRadius",
-          fromValue: fromRadius,
-          readToValue: { [weak layer] in layer?.cornerRadius ?? radius },
-          syncModel: { [weak view = self.view, weak layer] value in
-            guard let number = value as? NSNumber else { return }
-            layer?.cornerRadius = CGFloat(number.doubleValue)
-            (view as? NitroImageView)?.updateImageCornerRadius()
-          }
-        )
+        session.recordChange(of: \.cornerRadius, "cornerRadius", on: layer, fromValue: fromRadius) { [weak view = self.view] _ in
+          (view as? NitroImageView)?.updateImageCornerRadius()
+        }
         return
       }
       apply()

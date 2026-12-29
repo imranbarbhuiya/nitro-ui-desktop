@@ -18,11 +18,7 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
   func setRequestedCornerRadius(_ radius: CGFloat) {
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let content = styledContent.ensureLayer()
-      let fromValue = session.currentPresentedValue(
-        for: content,
-        keyPath: "cornerRadius",
-        fallback: { content.cornerRadius }
-      )
+      let fromValue = session.presentedValue(of: \.cornerRadius, "cornerRadius", on: content)
       requestedCornerRadius = radius
       // Also when the radius stays the same, so that the gradient and the shadows follow this animation.
       updateBackgroundGradientCorners()
@@ -168,16 +164,8 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
         keyPath: "locations",
         fallback: { gradientLayer.locations }
       )
-      let fromStart = session.currentPresentedValue(
-        for: gradientLayer,
-        keyPath: "startPoint",
-        fallback: { NSValue(point: gradientLayer.startPoint) }
-      )
-      let fromEnd = session.currentPresentedValue(
-        for: gradientLayer,
-        keyPath: "endPoint",
-        fallback: { NSValue(point: gradientLayer.endPoint) }
-      )
+      let fromStart = session.presentedValue(of: \.startPoint, "startPoint", on: gradientLayer)
+      let fromEnd = session.presentedValue(of: \.endPoint, "endPoint", on: gradientLayer)
       NitroAnimationContext.performApplyingModel {
         self.opaqueFill = nativeColors.allSatisfy { $0.alpha == 1 }
         gradientLayer.colors = nativeColors
@@ -206,28 +194,8 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
           }
         )
       }
-      session.recordLayerChange(
-        layer: gradientLayer,
-        keyPath: "startPoint",
-        fromValue: fromStart,
-        readToValue: { [weak gradientLayer] in NSValue(point: gradientLayer?.startPoint ?? targetStart) },
-        syncModel: { [weak gradientLayer] value in
-          if let pt = (value as? NSValue)?.pointValue {
-            gradientLayer?.startPoint = pt
-          }
-        }
-      )
-      session.recordLayerChange(
-        layer: gradientLayer,
-        keyPath: "endPoint",
-        fromValue: fromEnd,
-        readToValue: { [weak gradientLayer] in NSValue(point: gradientLayer?.endPoint ?? targetEnd) },
-        syncModel: { [weak gradientLayer] value in
-          if let pt = (value as? NSValue)?.pointValue {
-            gradientLayer?.endPoint = pt
-          }
-        }
-      )
+      session.recordChange(of: \.startPoint, "startPoint", on: gradientLayer, fromValue: fromStart)
+      session.recordChange(of: \.endPoint, "endPoint", on: gradientLayer, fromValue: fromEnd)
       return
     }
 
@@ -378,39 +346,13 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
   private func updateGradientFrame() {
     guard let gradientLayer = backgroundGradientLayer else { return }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromBounds = session.currentPresentedValue(
-        for: gradientLayer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: gradientLayer.bounds) }
-      )
-      let fromPos = session.currentPresentedValue(
-        for: gradientLayer,
-        keyPath: "position",
-        fallback: { NSValue(point: gradientLayer.position) }
-      )
+      let fromBounds = session.presentedValue(of: \.bounds, "bounds", on: gradientLayer)
+      let fromPos = session.presentedValue(of: \.position, "position", on: gradientLayer)
       NitroAnimationContext.performApplyingModel {
         gradientLayer.frame = self.bounds
       }
-      let targetBounds = gradientLayer.bounds
-      let targetPos = gradientLayer.position
-      session.recordLayerChange(
-        layer: gradientLayer,
-        keyPath: "bounds",
-        fromValue: fromBounds,
-        readToValue: { [weak gradientLayer] in NSValue(rect: gradientLayer?.bounds ?? targetBounds) },
-        syncModel: { [weak gradientLayer] value in
-          if let rect = (value as? NSValue)?.rectValue { gradientLayer?.bounds = rect }
-        }
-      )
-      session.recordLayerChange(
-        layer: gradientLayer,
-        keyPath: "position",
-        fromValue: fromPos,
-        readToValue: { [weak gradientLayer] in NSValue(point: gradientLayer?.position ?? targetPos) },
-        syncModel: { [weak gradientLayer] value in
-          if let pt = (value as? NSValue)?.pointValue { gradientLayer?.position = pt }
-        }
-      )
+      session.recordChange(of: \.bounds, "bounds", on: gradientLayer, fromValue: fromBounds)
+      session.recordChange(of: \.position, "position", on: gradientLayer, fromValue: fromPos)
       return
     }
     CATransaction.begin()
@@ -423,24 +365,11 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
     updateShadowGeometryIfNeeded()
     guard let gradientLayer = backgroundGradientLayer else { return }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromRadius = session.currentPresentedValue(
-        for: gradientLayer,
-        keyPath: "cornerRadius",
-        fallback: { gradientLayer.cornerRadius }
-      )
+      let fromRadius = session.presentedValue(of: \.cornerRadius, "cornerRadius", on: gradientLayer)
       NitroAnimationContext.performApplyingModel {
         self.applyCorners(to: gradientLayer)
       }
-      let targetRadius = gradientLayer.cornerRadius
-      session.recordLayerChange(
-        layer: gradientLayer,
-        keyPath: "cornerRadius",
-        fromValue: fromRadius,
-        readToValue: { [weak gradientLayer] in gradientLayer?.cornerRadius ?? targetRadius },
-        syncModel: { [weak gradientLayer] value in
-          if let num = value as? NSNumber { gradientLayer?.cornerRadius = CGFloat(num.doubleValue) }
-        }
-      )
+      session.recordChange(of: \.cornerRadius, "cornerRadius", on: gradientLayer, fromValue: fromRadius)
       return
     }
     CATransaction.begin()

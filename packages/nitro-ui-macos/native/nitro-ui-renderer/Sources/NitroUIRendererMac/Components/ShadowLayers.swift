@@ -171,11 +171,7 @@ final class NativeBoxShadow {
       keyPath: "shadowColor",
       fallback: { layer.shadowColor ?? color }
     )
-    let fromRadius = session.currentPresentedValue(
-      for: layer,
-      keyPath: "shadowRadius",
-      fallback: { layer.shadowRadius }
-    )
+    let fromRadius = session.presentedValue(of: \.shadowRadius, "shadowRadius", on: layer)
     let fromPath = session.currentPresentedValue(
       for: layer,
       keyPath: "shadowPath",
@@ -192,16 +188,7 @@ final class NativeBoxShadow {
         if let color = extractCGColor(value) { layer?.shadowColor = color }
       }
     )
-    session.recordLayerChange(
-      layer: layer,
-      keyPath: "shadowRadius",
-      fromValue: fromRadius,
-      readToValue: { [weak layer] in layer?.shadowRadius ?? radius },
-      syncModel: { [weak layer] value in
-        guard let layer, let number = value as? NSNumber else { return }
-        layer.shadowRadius = CGFloat(number.doubleValue)
-      }
-    )
+    session.recordChange(of: \.shadowRadius, "shadowRadius", on: layer, fromValue: fromRadius)
     session.recordLayerChange(
       layer: layer,
       keyPath: "shadowPath",

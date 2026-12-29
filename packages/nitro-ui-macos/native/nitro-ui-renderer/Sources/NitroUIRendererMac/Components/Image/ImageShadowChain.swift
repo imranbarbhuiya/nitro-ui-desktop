@@ -60,16 +60,8 @@ final class ImageShadowChain {
         keyPath: "shadowColor",
         fallback: { stageLayer.shadowColor ?? nextColor }
       )
-      let fromRadius = session.currentPresentedValue(
-        for: stageLayer,
-        keyPath: "shadowRadius",
-        fallback: { stageLayer.shadowRadius }
-      )
-      let fromOffset = session.currentPresentedValue(
-        for: stageLayer,
-        keyPath: "shadowOffset",
-        fallback: { NSValue(size: stageLayer.shadowOffset) }
-      )
+      let fromRadius = session.presentedValue(of: \.shadowRadius, "shadowRadius", on: stageLayer)
+      let fromOffset = session.presentedValue(of: \.shadowOffset, "shadowOffset", on: stageLayer)
       NitroAnimationContext.performApplyingModel {
         stageLayer.shadowColor = nextColor
         stageLayer.shadowRadius = nextRadius
@@ -84,24 +76,8 @@ final class ImageShadowChain {
           if let color = extractCGColor(value) { stageLayer?.shadowColor = color }
         }
       )
-      session.recordLayerChange(
-        layer: stageLayer,
-        keyPath: "shadowRadius",
-        fromValue: fromRadius,
-        readToValue: { [weak stageLayer] in stageLayer?.shadowRadius ?? nextRadius },
-        syncModel: { [weak stageLayer] value in
-          if let num = value as? NSNumber { stageLayer?.shadowRadius = CGFloat(num.doubleValue) }
-        }
-      )
-      session.recordLayerChange(
-        layer: stageLayer,
-        keyPath: "shadowOffset",
-        fromValue: fromOffset,
-        readToValue: { [weak stageLayer] in NSValue(size: stageLayer?.shadowOffset ?? nextOffset) },
-        syncModel: { [weak stageLayer] value in
-          if let size = (value as? NSValue)?.sizeValue { stageLayer?.shadowOffset = size }
-        }
-      )
+      session.recordChange(of: \.shadowRadius, "shadowRadius", on: stageLayer, fromValue: fromRadius)
+      session.recordChange(of: \.shadowOffset, "shadowOffset", on: stageLayer, fromValue: fromOffset)
     }
     self.options = nextOptions
   }
