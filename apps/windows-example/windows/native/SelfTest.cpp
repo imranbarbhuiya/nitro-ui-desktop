@@ -8935,6 +8935,25 @@ private:
   };
 
   /**
+   Tells, poll by poll, whether a motion of the list `find` gives is over: the ScrollViewer said so (its final
+   ViewChanged), and the view stayed for a poll. Not the offset alone: on a slow machine the view can stay on one offset
+   for several frames in the middle of the wheel's motion.
+   */
+  static std::function<bool()> motionOver(std::function<ListView*()> find) {
+    auto last = std::make_shared<double>(NAN);
+    return [find = std::move(find), last] {
+      auto* list = find();
+      if (list == nullptr) {
+        return false;
+      }
+      const auto metrics = list->metrics();
+      const bool same = metrics.offset == *last && !metrics.moving;
+      *last = metrics.offset;
+      return same;
+    };
+  }
+
+  /**
    Wheel notches up over the scene list of `count` rows, each sent as soon as the one before stopped moving the view (its
    final ViewChanged, and one poll without change: the end of its motion, when a fold at rest sends its own scroll), until the first row in view is
    `stopAt` or less. How far a row in view moved on screen with each notch goes into `moves`.
@@ -8983,21 +9002,8 @@ private:
                 }
                 waitUntil([count, start] { return listOfCount(count) != nullptr && std::abs(listOfCount(count)->metrics().offset - start) > 0.5; },
                           [this, name, count, stopAt, left, snapshots, moves, log, then, row, before](bool moved) {
-                            auto last = std::make_shared<double>(NAN);
                             waitUntil(
-                                [count, last] {
-                                  auto* list = listOfCount(count);
-                                  if (list == nullptr) {
-                                    return false;
-                                  }
-                                  // The motion is over once the ScrollViewer said so (its final ViewChanged), and the view stayed
-                                  // for a poll. Not the offset alone: on a slow machine the view can stay on one offset for
-                                  // several frames in the middle of the wheel's motion.
-                                  const auto metrics = list->metrics();
-                                  const bool same = metrics.offset == *last && !metrics.moving;
-                                  *last = metrics.offset;
-                                  return same;
-                                },
+                                motionOver([count] { return listOfCount(count); }),
                                 [this, name, count, stopAt, left, snapshots, moves, log, then, row, before, moved](bool stopped) {
                                   auto* list = listOfCount(count);
                                   moves->push_back(list == nullptr || !moved ? NAN : shownAt(*list, row) - before);
@@ -10491,18 +10497,8 @@ private:
         then(Wheeled::NotSent);
         return;
       }
-      auto last = std::make_shared<double>(NAN);
       waitUntil(
-          [last] {
-            auto* list = listOfCount(302);
-            if (list == nullptr) {
-              return false;
-            }
-            const auto metrics = list->metrics();
-            const bool same = metrics.offset == *last && !metrics.moving && !metrics.pending;
-            *last = metrics.offset;
-            return same;
-          },
+          [over = motionOver([] { return listOfCount(302); })] { return over() && !listOfCount(302)->metrics().pending; },
           [this, name, gaps, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](bool stopped) {
             winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
             auto* list = listOfCount(302);
@@ -10819,18 +10815,8 @@ private:
                           result->path = line.substr(10);
                         }
                       }
-                      auto last = std::make_shared<double>(NAN);
                       waitUntil(
-                          [last] {
-                            auto* list = estLowList();
-                            if (list == nullptr) {
-                              return false;
-                            }
-                            const auto metrics = list->metrics();
-                            const bool same = metrics.offset == *last && !metrics.moving;
-                            *last = metrics.offset;
-                            return same;
-                          },
+                          motionOver(estLowList),
                           [then, row, before, result, added](bool) {
                             auto* list = estLowList();
                             result->moved = list == nullptr ? NAN : shownAt(*list, row + added) - before;
