@@ -1,5 +1,6 @@
 #pragma once
-// The dev tools' shared state and UI. Everything here runs on the UI thread (which is also the JS thread).
+// The dev tools' shared state and UI. Everything here runs on the UI thread (which is also the JS thread), but `isTestRun`
+// and `savedBundleDirectory`, which the workers call too.
 
 #include "DevHost.hpp"
 #include <NitroModules/Callback.hpp>

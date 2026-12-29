@@ -296,9 +296,8 @@ bool plainAuthority(std::string_view text) {
 
 /**
  What redactedServerURL hides of `input`: [from, to) becomes `***`. `afterHost` when the last `@` follows a plain host and
- port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around. A
- `%40` counts as an `@` (`marker` is its length): serverURL stores an `@` in the path as one, and in
- `http://admin:1234/secret@host` the path is a password.
+ port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around.
+ `marker` is the length of that `@`, or of the `%40` that counts as one.
  */
 struct Hidden {
   size_t from = 0;
@@ -402,9 +401,8 @@ std::optional<std::string> serverURL(const std::string& input) {
   while (trimmed.size() > scheme.size() + 3 && trimmed.back() == '/') {
     trimmed.pop_back();
   }
-  // An `@` in the path as `%40`, which a server reads the same: the address is stored, passed and copied in one form.
-  // redactedServerURL takes a `%40` for an `@`, so messages still hide what follows the host when the path may be a
-  // password (`http://admin:1234/secret@host:7000`).
+  // An `@` in the path as `%40`, which a server reads the same: the address is stored, passed and copied in one form,
+  // and redactedServerURL still hides what is around it.
   if (authorityEnd != std::string::npos) {
     std::string path;
     for (const char c : std::string_view(trimmed).substr(authorityEnd)) {

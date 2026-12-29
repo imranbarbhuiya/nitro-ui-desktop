@@ -50,7 +50,7 @@ class Cancellation {
 public:
   void cancel();
   bool cancelled() const;
-  /** Runs `abort` when cancelled (at once if it already is). False then: the request must not start. */
+  /** Runs `abort` when cancelled. False, without running it, if it already is: the request must not start. */
   bool onCancel(std::function<void()> abort);
 
 private:
