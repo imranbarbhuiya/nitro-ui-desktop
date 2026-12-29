@@ -128,11 +128,7 @@ bool HybridDesktopComboBox::holdsFocus() {
 
 void HybridDesktopComboBox::later(std::function<void(HybridDesktopComboBox&)> run) {
   windows::enqueueOnUIThread([owner = handlerOwner(), run = std::move(run)] {
-    try {
-      if (const auto self = owner->lock()) run(static_cast<HybridDesktopComboBox&>(*self));
-    } catch (...) {
-      reportError();
-    }
+    if (const auto self = owner->lock()) run(static_cast<HybridDesktopComboBox&>(*self));
   });
 }
 

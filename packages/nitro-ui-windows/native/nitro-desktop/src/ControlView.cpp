@@ -96,11 +96,7 @@ void ControlView::proposeInEvent(const std::function<void()>& send, const std::f
   propose(send, [] {});
   _reporting = false;
   windows::enqueueOnUIThread([owner = _owner, show] {
-    try {
-      if (const auto self = owner->lock()) show(*self);
-    } catch (...) {
-      reportError();
-    }
+    if (const auto self = owner->lock()) show(*self);
   });
 }
 
