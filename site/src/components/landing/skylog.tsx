@@ -3,7 +3,7 @@ import { cx } from './scenes/kit';
 import { StarChart } from './star-chart';
 
 import type { LayerKey, TargetKey } from './data';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 /** Skylog's state, shared by both devices: the same component tree drives the desktop and the phone. */
 export interface SkylogState {
@@ -69,7 +69,7 @@ function part(key: LayerKey, active: readonly LayerKey[], hue: string, className
 	return {
 		'data-key': key,
 		className: cx(className, active.includes(key) && 'pick'),
-		style: { '--hue': hue } as CSSProperties,
+		style: { '--hue': hue },
 	};
 }
 

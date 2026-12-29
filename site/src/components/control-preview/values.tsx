@@ -101,7 +101,7 @@ export function SliderPreview() {
 					setDragValue(undefined);
 				}}
 				role="slider"
-				style={{ '--fraction': fraction, ...(props.tintColor ? { '--tint': props.tintColor } : {}) }}
+				style={{ '--fraction': fraction, '--tint': props.tintColor }}
 				tabIndex={props.disabled ? -1 : 0}
 			>
 				<div className="mac-slider-track" ref={track}>

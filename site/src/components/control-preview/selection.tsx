@@ -2,13 +2,8 @@ import { controlSizes, PreviewFrame, usePreview } from './frame';
 import { cx, SfSymbol } from './mac';
 
 import type { ControlSize, Knob } from './frame';
-import type { CSSProperties } from 'react';
 
 const buttonVariants = ['push', 'default', 'destructive', 'borderless', 'inline', 'glass'] as const;
-
-function tint(color: string | undefined) {
-	return color ? ({ '--tint': color } as CSSProperties) : undefined;
-}
 
 interface ButtonState {
 	title: string;
@@ -71,7 +66,7 @@ export function ButtonPreview() {
 					}
 					emit('onPress');
 				}}
-				style={tint(props.tintColor)}
+				style={{ '--tint': props.tintColor }}
 				type="button"
 			>
 				{props.symbolName ? <SfSymbol name={props.symbolName} /> : null}
@@ -142,7 +137,7 @@ export function SegmentedControlPreview() {
 				aria-disabled={props.disabled}
 				className={cx('mac-segmented', `mac-${props.size}`, `mac-segmented-${props.trackingMode}`)}
 				role="group"
-				style={tint(props.tintColor)}
+				style={{ '--tint': props.tintColor }}
 			>
 				{segments.map((segment, index) => (
 					<button
@@ -257,7 +252,7 @@ export function CheckboxPreview() {
 					set({ checked: next, mixed: false });
 				}}
 				role="checkbox"
-				style={tint(props.tintColor)}
+				style={{ '--tint': props.tintColor }}
 				type="button"
 			>
 				<span className="mac-check-box">
@@ -327,7 +322,7 @@ export function RadioGroupPreview() {
 			<div
 				className={cx('mac-radios', `mac-${props.size}`, props.orientation === 'horizontal' && 'is-row')}
 				role="radiogroup"
-				style={{ ...tint(props.tintColor), gap: props.spacing }}
+				style={{ '--tint': props.tintColor, gap: props.spacing }}
 			>
 				{radioOptions.map((option) => (
 					<button

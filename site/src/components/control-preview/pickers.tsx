@@ -6,11 +6,6 @@ import { cx, MacMenu, MacPopover, SfSymbol } from './mac';
 
 import type { ControlSize } from './frame';
 import type { MenuEntry } from './mac';
-import type { CSSProperties } from 'react';
-
-function tint(color: string | undefined) {
-	return color ? ({ '--tint': color } as CSSProperties) : undefined;
-}
 
 function Chevrons() {
 	return (
@@ -114,7 +109,7 @@ export function PopUpButtonPreview() {
 					)}
 					disabled={props.disabled}
 					onClick={() => setOpen(!open)}
-					style={tint(props.tintColor)}
+					style={{ '--tint': props.tintColor }}
 					type="button"
 				>
 					<span>{props.pullsDown ? props.placeholder : (selected?.label ?? '')}</span>
