@@ -58,7 +58,7 @@ Totals: 298 `works`, 50 `Windows equivalent`, 21 `no-op by design`.
 | `Timers` | `constructor` | `works` | Thread-pool timers that post to the UI thread |
 | `Timers` | `setTimeout()` | `works` | Thread-pool timers that post to the UI thread |
 | `Timers` | `clearTimeout()` | `works` | Thread-pool timers that post to the UI thread |
-| `Timers` | `setInterval()` | `works` | Thread-pool timers that post to the UI thread |
+| `Timers` | `setInterval()` | `works` | Thread-pool timers that post to the UI thread; ticks missed while it is busy become one call |
 | `Timers` | `clearInterval()` | `works` | Thread-pool timers that post to the UI thread |
 
 ## nitro-links
