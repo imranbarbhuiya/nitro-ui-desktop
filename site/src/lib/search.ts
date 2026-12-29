@@ -53,19 +53,17 @@ interface Term {
 	start: RegExp;
 }
 
-function escape(text: string) {
-	return text.replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`);
-}
-
 /** A word without its plural ending, so `menu` and `menus` count as the same word. */
 function singular(word: string) {
 	return word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word;
 }
 
-function term(words: string[]): Term {
-	const any = words.map((word) => escape(singular(word))).join('|');
+/** Every word here came from `wordsOf`, so it needs no escaping in a pattern. */
+function term(typed: string[]): Term {
+	const words = typed.map((word) => singular(word));
+	const any = words.join('|');
 	return {
-		words: words.map((word) => singular(word)),
+		words,
 		whole: new RegExp(String.raw`(?<![a-z\d])(?:${any})s?(?![a-z\d])`),
 		start: new RegExp(String.raw`(?<![a-z\d])(?:${any})`),
 	};
