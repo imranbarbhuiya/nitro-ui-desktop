@@ -192,8 +192,6 @@ final class HybridLabel: HybridLabelSpec {
   private var needsStyleUpdate = true
   private var cachedStyle: LabelResolvedStyle?
   private var cachedStyleAlignment: NSTextAlignment = .natural
-  private var cachedLines: Int = 0
-  private var cachedBreakMode: NSLineBreakMode = .byTruncatingTail
 
   /// The iOS renderer the label was created with. AppKit draws every label with `LabelView`, which already
   /// shapes a one-line label once with Core Text, so this only keeps the `core-text` line limit check.
@@ -322,9 +320,8 @@ final class HybridLabel: HybridLabelSpec {
     guard needsTextUpdate else { return }
 
     let styleChanged = needsStyleUpdate || cachedStyle == nil || cachedStyleAlignment != view.resolvedParagraphAlignment
+    let breakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
     let style: LabelResolvedStyle
-    let lines: Int
-    let containerBreakMode: NSLineBreakMode
 
     if styleChanged {
       guard fontSize.isFinite && fontSize > 0 else {
@@ -347,7 +344,6 @@ final class HybridLabel: HybridLabelSpec {
       }
 
       let alignment = view.resolvedParagraphAlignment
-      let breakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
       style = try LabelStyleCache.resolve(
         rgba: rgba,
         fontSize: fontSize,
@@ -361,23 +357,18 @@ final class HybridLabel: HybridLabelSpec {
       )
       cachedStyle = style
       cachedStyleAlignment = alignment
-      cachedLines = validatedLines
-      cachedBreakMode = breakMode
-      lines = validatedLines
-      containerBreakMode = breakMode
       needsStyleUpdate = false
     } else {
       style = cachedStyle!
-      lines = cachedLines
-      containerBreakMode = cachedBreakMode
     }
 
     let content = text ?? ""
     view.applyRenderedContent(
       content: content,
       style: style,
-      numberOfLines: lines,
-      lineBreakMode: containerBreakMode
+      // Validated with the style above, which any change of it resolves again.
+      numberOfLines: Int(numberOfLines),
+      lineBreakMode: breakMode
     )
     needsTextUpdate = false
     NitroMaskedView.invalidateMask(containing: view)
