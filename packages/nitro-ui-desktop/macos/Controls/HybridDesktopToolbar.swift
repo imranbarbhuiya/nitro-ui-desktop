@@ -497,11 +497,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .button:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? config.id
-      item.paletteLabel = config.label ?? config.id
+      Self.applyCommonProperties(to: item, config: config)
       item.title = config.label ?? ""
-      item.toolTip = config.tooltip
-      item.isNavigational = config.navigational ?? false
       item.isBordered = config.bordered ?? true
       item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
       item.isEnabled = !(config.disabled ?? false)
@@ -524,10 +521,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .toggle:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? config.id
-      item.paletteLabel = config.label ?? config.id
-      item.toolTip = config.tooltip
-      item.isNavigational = config.navigational ?? false
+      Self.applyCommonProperties(to: item, config: config)
       let btn = NSButton()
       Self.applyTitleAndImage(to: btn, config: config)
       btn.bezelStyle = .toolbar
@@ -557,10 +551,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .segmented:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? config.id
-      item.paletteLabel = config.label ?? config.id
-      item.toolTip = config.tooltip
-      item.isNavigational = config.navigational ?? false
+      Self.applyCommonProperties(to: item, config: config)
       let seg = NSSegmentedControl()
       seg.trackingMode = .selectOne
       seg.segmentStyle = .automatic
@@ -589,9 +580,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .search:
       let searchItem = NSSearchToolbarItem(itemIdentifier: identifier)
-      searchItem.label = config.label ?? "Search"
-      searchItem.paletteLabel = config.label ?? "Search"
-      searchItem.toolTip = config.tooltip ?? "Search"
+      Self.applyCommonProperties(to: searchItem, config: config)
       searchItem.resignsFirstResponderWithCancel = true
       searchItem.searchField.placeholderString = config.placeholder ?? "Search"
       searchItem.searchField.stringValue = config.searchValue ?? ""
