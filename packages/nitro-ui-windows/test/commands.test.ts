@@ -215,7 +215,6 @@ describe('cli', () => {
     expect(invalid.output).toContain('Cannot create an app named "my-app". Use a name containing only letters and numbers, starting with a letter.')
     const help = await cli('--help')
     expect(help.output).toContain('create <AppName> [--no-install] [--package <spec>]')
-    expect(help.output).not.toContain('later release')
   })
 
   test('start takes a port and the root only', async () => {

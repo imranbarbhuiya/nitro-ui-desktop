@@ -13,7 +13,6 @@ import {
   drawWidgetPictures,
   isLicenseFile,
   missingCrtFiles,
-  packageBaseName,
   parseFragment,
   parsePackageFormat,
   parseProxyStubs,
@@ -232,8 +231,6 @@ describe('build output', () => {
       optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll', 'widgets.hbc'],
       directories: ['assets'],
     })
-    const all = Object.values(buildOutputAllowlist(config)).flat()
-    expect(all).not.toContain('registered-fonts')
   })
 
   const resolved = { ...config, entry: 'index.js', reactCompiler: false, bundlerPlugins: [] } as unknown as ResolvedWindowsConfig

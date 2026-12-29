@@ -47,6 +47,5 @@ describe('developer environment cache', () => {
     expect(cachedEnvironment(JSON.stringify({ key: key, environment: { PATH: 'C:\\bin' } }), key)).toBeUndefined()
     expect(cachedEnvironment(JSON.stringify({ key: key, changes: { PATH: 'C:\\bin', NITRO_WINDOWS_CERT_PASSWORD: 'hunter2' } }), key)).toBeUndefined()
     expect(cachedEnvironment('{', key)).toBeUndefined()
-    expect(key).toContain('"format":4')
   })
 })

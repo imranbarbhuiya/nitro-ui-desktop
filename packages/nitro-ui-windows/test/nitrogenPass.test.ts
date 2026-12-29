@@ -34,7 +34,7 @@ describe('windowsNitroJson', () => {
   })
 
   test('names the library after android.cxxLibName', () => {
-    expect(cxxLibName(module.nitroJson)).toBe('NitroGlass')
+    expect(cxxLibName({ ...module.nitroJson, apple: { moduleName: 'Other' } })).toBe('NitroGlass')
   })
 })
 
