@@ -258,7 +258,7 @@
 	}
 }
 
-/* The site footer under every docs page: the same links and credit as the landing page's. */
+/* The site footer under every docs page. */
 
 .nd-docs-footer {
 	display: flex;

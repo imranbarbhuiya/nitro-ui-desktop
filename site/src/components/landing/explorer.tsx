@@ -38,9 +38,9 @@ function shownBy(app: SkylogState, change: keyof SkylogState) {
 	}
 }
 
-/** Keep the last choice for each device when switching between split and single views. */
 export type Desktop = 'mac' | 'win';
 export type Mobile = 'ios' | 'android';
+/** `desktop` and `mobile` keep the last choice of each kind, for the view that shows both; `device` is the latest. */
 export interface PlatformSelection {
 	readonly desktop: Desktop;
 	readonly mobile: Mobile;

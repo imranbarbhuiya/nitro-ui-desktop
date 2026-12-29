@@ -247,7 +247,7 @@ export function SearchFieldPreview() {
 		size: 'regular',
 	});
 	const { props, set, emit } = state;
-	// With `sendsWholeSearchString` the field holds the typed text until Return.
+	// With `sendsWholeSearchString`, the field holds the typed text until Return, the clear button or Escape.
 	const [typed, setTyped] = useState<string>();
 	const text = props.sendsWholeSearchString ? (typed ?? props.value) : props.value;
 
@@ -282,7 +282,6 @@ export function SearchFieldPreview() {
 					aria-label="Search notes"
 					disabled={props.disabled}
 					onChange={(event) => {
-						// With `sendsWholeSearchString`, text is reported on Return or by the clear button and Escape.
 						if (props.sendsWholeSearchString) setTyped(event.target.value);
 						else {
 							setTyped(undefined);

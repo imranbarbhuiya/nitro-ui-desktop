@@ -182,7 +182,7 @@ export function Win({
 	);
 }
 
-/** The night sky Skylog shows; the hero draws it once for the whole page. */
+/** The night sky Skylog shows. `SkyDefs`, which the explorer renders, defines it once for the whole page. */
 export function Sky() {
 	return (
 		<svg aria-hidden="true" className="s-sky" preserveAspectRatio="xMidYMid slice" viewBox="0 0 480 200">
