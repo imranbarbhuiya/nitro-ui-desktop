@@ -302,7 +302,7 @@ final class DemoAutopilot {
         }
       }
       RunLoop.main.add(dismissTimer, forMode: .common)
-      sendRightClick(in: window, view: ctxZone)
+      sendClick(in: window, view: ctxZone, down: .rightMouseDown, up: .rightMouseUp)
       await sleepMs(Int(450 * scale))
     }
     await sleepUntil(targetSeconds: 40.5 * scale)
@@ -388,23 +388,17 @@ final class DemoAutopilot {
     )
   }
 
-  private func sendClick(in window: NSWindow, view: NSView) {
+  private func sendClick(
+    in window: NSWindow,
+    view: NSView,
+    down downType: NSEvent.EventType = .leftMouseDown,
+    up upType: NSEvent.EventType = .leftMouseUp
+  ) {
     let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
     let point = view.convert(center, to: nil)
     let ts = ProcessInfo.processInfo.systemUptime
-    if let down = makeMouseEvent(.leftMouseDown, at: point, timestamp: ts, window: window),
-       let up = makeMouseEvent(.leftMouseUp, at: point, timestamp: ts + 0.02, window: window) {
-      window.sendEvent(down)
-      window.sendEvent(up)
-    }
-  }
-
-  private func sendRightClick(in window: NSWindow, view: NSView) {
-    let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-    let point = view.convert(center, to: nil)
-    let ts = ProcessInfo.processInfo.systemUptime
-    if let down = makeMouseEvent(.rightMouseDown, at: point, timestamp: ts, window: window),
-       let up = makeMouseEvent(.rightMouseUp, at: point, timestamp: ts + 0.02, window: window) {
+    if let down = makeMouseEvent(downType, at: point, timestamp: ts, window: window),
+       let up = makeMouseEvent(upType, at: point, timestamp: ts + 0.02, window: window) {
       window.sendEvent(down)
       window.sendEvent(up)
     }
