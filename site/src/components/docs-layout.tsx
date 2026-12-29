@@ -2,7 +2,7 @@ import { Link, useRouter } from '@tanstack/react-router';
 import { TanstackProvider } from 'fumadocs-core/framework/tanstack';
 import { useSidebar as useSidebarState } from 'fumadocs-ui/components/sidebar/base';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
-import { DocsPage, EditOnGitHub, useDocsPage } from 'fumadocs-ui/layouts/docs/page';
+import { DocsPage, EditOnGitHub } from 'fumadocs-ui/layouts/docs/page';
 import { Sidebar, SidebarProvider, SidebarTrigger, useSidebar } from 'fumadocs-ui/layouts/docs/slots/sidebar';
 import { useEffect } from 'react';
 import lastModified from 'virtual:last-modified';
@@ -97,11 +97,9 @@ function DocsFooter() {
 
 /** Fumadocs' page container (`<main>` around the `<article>`), with the site footer under the article. */
 function PageContainer({ className, children, ...props }: ComponentProps<'article'>) {
-	const { full } = useDocsPage();
 	return (
 		<main className="grid [grid-area:main] justify-items-center content-start" data-layout-main="">
 			<article
-				data-full={full}
 				data-layout-content=""
 				{...props}
 				className={`flex flex-col min-w-0 w-full max-w-[900px] px-4 py-6 gap-4 md:px-6 md:pt-8 xl:px-8 xl:pt-14 md:in-data-[sidebar-collapsed=true]:pt-16 xl:in-data-[sidebar-collapsed=true]:pt-14 ${className ?? ''}`}
