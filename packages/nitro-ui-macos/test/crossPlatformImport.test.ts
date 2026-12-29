@@ -123,7 +123,7 @@ function evaluateBundleInFakeMobileRuntime(
   return { result: parsed, lookups: lookups }
 }
 
-describe('iOS and Android cross-platform import safety (A6)', () => {
+describe('iOS and Android cross-platform import safety', () => {
   for (const targetOS of ['ios', 'android'] as const) {
     for (const mode of ['development', 'production'] as const) {
       test(`unmodified nitro-ui-bundler (${mode}) bundles nitro-ui-desktop + nitro-ui-macos for ${targetOS} without touching desktop HybridObjects`, async () => {

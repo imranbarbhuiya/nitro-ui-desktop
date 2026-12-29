@@ -363,9 +363,9 @@ async function processesMentioning(text: string): Promise<{ pid: number; command
 }
 
 describe('nitro-ui-macos test, when it is stopped', () => {
-  /** An app with the harness, a build, and the given test servers; `start` runs the CLI on it. */
-  async function setUp(servers: { command: string[]; port: number }[]) {
-    const root = await createApp({ harness: { servers: servers } })
+  /** An app with the harness and a build; `start` runs the CLI on it. */
+  async function setUp() {
+    const root = await createApp()
     await installNitroUI(root)
     await installHarness(root)
     const executable = await installBuiltApp(root)
@@ -388,7 +388,7 @@ describe('nitro-ui-macos test, when it is stopped', () => {
 
   test.skipIf(notMacOS)('SIGTERM during a run stops the app and the servers, and exits with 143', async () => {
     const port = freePort()
-    const { root, executable, start } = await setUp([])
+    const { root, executable, start } = await setUp()
     const pidFile = join(root, 'server.pid')
     await writeFile(join(root, 'app.json'), JSON.stringify({ harness: { servers: [{ command: recordingServer(pidFile, listen(port)), port: port }] } }))
     const cli = start({ FAKE_HARNESS_HANG: '1' })
@@ -412,7 +412,7 @@ describe('nitro-ui-macos test, when it is stopped', () => {
   test.skipIf(notMacOS)('SIGTERM while the servers start stops the ones already started', async () => {
     const port = freePort()
     const neverListens = freePort()
-    const { root, start } = await setUp([])
+    const { root, start } = await setUp()
     const first = join(root, 'first.pid')
     const second = join(root, 'second.pid')
     await writeFile(
@@ -445,7 +445,7 @@ describe('nitro-ui-macos test, when it is stopped', () => {
   test.skipIf(notMacOS)('a server that ignores SIGTERM, or leaves a child behind, is still stopped when the run ends', async () => {
     const stubborn = freePort()
     const nested = freePort()
-    const { root, start } = await setUp([])
+    const { root, start } = await setUp()
     const stubbornPid = join(root, 'stubborn.pid')
     const nestedPid = join(root, 'nested.pid')
     const nestedServer = recordingServer(nestedPid, listen(nested)).map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')
@@ -476,7 +476,7 @@ describe('nitro-ui-macos test, when it is stopped', () => {
 
   test.skipIf(notMacOS)('a worker that is killed outright leaves no app and no server', async () => {
     const port = freePort()
-    const { root, executable, start } = await setUp([])
+    const { root, executable, start } = await setUp()
     const pidFile = join(root, 'server.pid')
     await writeFile(join(root, 'app.json'), JSON.stringify({ harness: { servers: [{ command: recordingServer(pidFile, listen(port)), port: port }] } }))
     const cli = start({ FAKE_HARNESS_HANG: '1' })
@@ -501,7 +501,7 @@ describe('nitro-ui-macos test, when it is stopped', () => {
 
   test.skipIf(notMacOS)('a CLI that is killed outright leaves no app and no server: its worker ends the run', async () => {
     const port = freePort()
-    const { root, executable, start } = await setUp([])
+    const { root, executable, start } = await setUp()
     const pidFile = join(root, 'server.pid')
     await writeFile(join(root, 'app.json'), JSON.stringify({ harness: { servers: [{ command: recordingServer(pidFile, listen(port)), port: port }] } }))
     const cli = start({ FAKE_HARNESS_HANG: '1' })

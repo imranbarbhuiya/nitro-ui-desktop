@@ -8,7 +8,7 @@ import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
-describe('CLI error diagnostics (A9)', () => {
+describe('CLI error diagnostics', () => {
   test('missing macos/ folder exits non-zero with one clear message', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-missing-'))
     try {
@@ -39,7 +39,7 @@ describe('CLI error diagnostics (A9)', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-    // The real `xcrun --show-sdk-version` runs first and takes about 4 s on a cold CI runner.
+    // The real `xcrun --show-sdk-version` runs alongside and takes about 4 s on a cold CI runner.
   }, 30_000)
 
   test('port already in use gives one clear message and non-zero exit', async () => {
