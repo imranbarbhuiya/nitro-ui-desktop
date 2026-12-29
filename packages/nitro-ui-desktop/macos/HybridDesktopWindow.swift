@@ -429,44 +429,36 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   }
 
   func addOnFocusListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = focusListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.focusListeners.remove(token)
-    })
+    return subscribe(\.focusListeners, listener)
   }
 
   func addOnBlurListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = blurListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.blurListeners.remove(token)
-    })
+    return subscribe(\.blurListeners, listener)
   }
 
   func addOnMoveListener(listener: any Callback<WindowPosition, Void>) throws -> DesktopSubscription {
-    let token = moveListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.moveListeners.remove(token)
-    })
+    return subscribe(\.moveListeners, listener)
   }
 
   func addOnResizeListener(listener: any Callback<WindowSize, Void>) throws -> DesktopSubscription {
-    let token = resizeListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.resizeListeners.remove(token)
-    })
+    return subscribe(\.resizeListeners, listener)
   }
 
   func addOnCloseListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = closeListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.closeListeners.remove(token)
-    })
+    return subscribe(\.closeListeners, listener)
   }
 
   func addOnFullscreenChangeListener(listener: any Callback<Bool, Void>) throws -> DesktopSubscription {
-    let token = fullscreenListeners.add(listener)
+    return subscribe(\.fullscreenListeners, listener)
+  }
+
+  private func subscribe<Listener>(
+    _ listeners: ReferenceWritableKeyPath<HybridDesktopWindow, OrderedListeners<Listener>>,
+    _ listener: Listener
+  ) -> DesktopSubscription {
+    let token = self[keyPath: listeners].add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.fullscreenListeners.remove(token)
+      self?[keyPath: listeners].remove(token)
     })
   }
 
