@@ -336,6 +336,12 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
   private func syncItems(previous: [ToolbarItemConfig]) {
     guard let toolbar else { return }
+    // Before a change of structure replaces the fields and their state.
+    for config in items {
+      if let value = config.searchValue, value != previous.first(where: { $0.id == config.id })?.searchValue {
+        searchDelegates[config.id]?.textState.answerEdit(with: value)
+      }
+    }
     let nextSig = structureSignature()
     if nextSig != lastStructureSignature {
       lastStructureSignature = nextSig
@@ -600,14 +606,21 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
               }) else {
           return
         }
-        // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
-        let isEditing = field.currentEditor() != nil
-        self.controlled.propose(restore: {
-          if !isEditing {
-            self.restoreSearchValue(of: searchItem, itemId: itemId)
+        let send = {
+          // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
+          let isEditing = field.currentEditor() != nil
+          self.controlled.propose(restore: {
+            if !isEditing {
+              self.restoreSearchValue(of: searchItem, itemId: itemId)
+            }
+          }) {
+            try self.onSearchChangeListener?.callSync(itemId, text)
           }
-        }) {
-          try self.onSearchChangeListener?.callSync(itemId, text)
+        }
+        if self.items.first(where: { $0.id == itemId })?.searchValue == nil {
+          send()
+        } else {
+          del.textState.sendEdit(text, send)
         }
       }
       del.onEndEditing = { [weak self, weak searchItem, weak del] in
@@ -615,9 +628,10 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         del.textState.reset()
         self.restoreSearchValue(of: searchItem, itemId: itemId)
       }
-      del.onSubmit = { [weak self] text in
-        guard let self else { return }
-        if let listener = self.onSearchSubmitListener {
+      del.onSubmit = { [weak self, weak del] text in
+        // React can clear the listener while the submit waits.
+        guard let self, let del, let listener = self.onSearchSubmitListener else { return }
+        del.textState.submit(text) { text in
           do {
             try listener.callSync(itemId, text)
           } catch {

@@ -78,7 +78,7 @@ const [enabled, setEnabled] = useState(true)
 
 This also lets you reject or adjust a change, such as snapping a slider to a step or refusing to turn off the last enabled option.
 
-Text fields work a little differently, so typing stays smooth. `ComboBox`, `SearchField`, and toolbar `search` items with `searchValue` keep what the person types while they edit, so the caret and input-method composition aren't disturbed. A value you never accept is reverted when editing ends. A value you set that differs from the field's text is written right away, even while the person edits. During input-method composition, such as typing Japanese, `onValueChange` receives only committed text, not the marked text; a value you set while the person composes replaces the composed text when composition ends.
+Text fields work a little differently, so typing stays smooth. `ComboBox`, `SearchField`, and toolbar `search` items with `searchValue` keep what the person types while they edit, so the caret and input-method composition aren't disturbed. A value you never accept is reverted when editing ends. A value you set that differs from the field's text is written right away, even while the person edits. A submit right after typing waits up to 100 ms for the value you set, so it carries your version of the text; without one it carries the text as typed. A submit from choosing a list item, or from a `SearchField` with `sendsWholeSearchString`, doesn't wait. During input-method composition, such as typing Japanese, `onValueChange` receives only committed text, not the marked text; a value you set while the person composes replaces the composed text when composition ends.
 
 ## Common props
 

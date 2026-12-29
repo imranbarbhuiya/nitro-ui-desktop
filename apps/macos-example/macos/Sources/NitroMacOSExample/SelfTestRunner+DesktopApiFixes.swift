@@ -298,8 +298,126 @@ extension SelfTestRunner {
         && text.fieldEvents().count == wholeSearchEvents,
       detail: "cleared=\(cleared) cancels=\(text.cancels() - wholeSearchCancels) events=\(text.fieldEvents().count - wholeSearchEvents)"
     )
+    await runSubmitRightAfterTypingChecks(text)
 
     _ = apiFixBridge("closeControlledTextWindow()")
+    await sleepMs(60)
+  }
+
+  /// A submit right after typing, before React rendered what `onValueChange` made of the text, has JS's text.
+  private func runSubmitRightAfterTypingChecks(_ text: ControlledTextHarness) async {
+    let window = text.window
+    func log() -> [String] { apiFixJSON("getControlledTextLog()") as? [String] ?? [] }
+    func field(_ name: String) -> NSTextField? {
+      if name == "toolbar" {
+        return window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first
+      }
+      let fields = window.contentView.map { allSubviews(of: $0) } ?? []
+      return name == "combo" ? fields.compactMap { $0 as? NSComboBox }.first : fields.compactMap { $0 as? NSSearchField }.first
+    }
+    /// Types `typed` after the text `start`, which JS has accepted, and calls `then` in the same turn of the main
+    /// thread. Returns what JS heard until 250 ms later.
+    func typing(
+      _ typed: String = "ab", after start: String = "", into name: String, mode: String, then: (NSTextView) -> Void
+    ) async -> [String] {
+      text.endEditing()
+      _ = apiFixBridge("resetControlledText()")
+      _ = await waitUntil { field(name)?.stringValue == "" }
+      await sleepMs(60)
+      guard let editor = field(name).flatMap(text.editor) else { return ["no editor"] }
+      if !start.isEmpty {
+        editor.insertText(start, replacementRange: editor.selectedRange())
+        await text.waitForJS(name, start)
+      }
+      _ = apiFixBridge("setControlledTextMode('\(mode)', 0)")
+      editor.insertText(typed, replacementRange: editor.selectedRange())
+      then(editor)
+      await sleepMs(250)
+      // After a stall of the main thread, a held submit can still be one turn away.
+      await sleepMs(1)
+      return log()
+    }
+    let pressReturn = { (_: NSTextView) in self.sendKeyDown(in: window, characters: "\r", keyCode: 36) }
+    let pressTab = { (_: NSTextView) in self.sendKeyDown(in: window, characters: "\t", keyCode: 48) }
+    let pressEscape = { (editor: NSTextView) in editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+    let chooseBanana = { (_: NSTextView) in
+      guard let combo = field("combo") as? NSComboBox else { return }
+      let item = combo.indexOfItem(withObjectValue: "banana")
+      guard item != NSNotFound else { return }
+      combo.selectItem(at: item)
+      combo.objectValue = combo.objectValueOfSelectedItem
+      combo.sendAction(combo.action, to: combo.target)
+    }
+
+    var failures: [String] = []
+    func expect(_ step: String, _ actual: [String], _ expected: [String]) {
+      if actual != expected { failures.append("\(step): \(actual)") }
+    }
+    for name in ["field", "combo", "toolbar"] {
+      let heard = await typing(into: name, mode: "upper", then: pressReturn)
+      expect("\(name) return", heard, ["\(name) change ab", "\(name) submit AB"])
+    }
+    let tabbed = await typing(into: "combo", mode: "upper", then: pressTab)
+    expect("combo tab", tabbed, ["combo change ab", "combo submit AB"])
+    let rebuilt = await typing(into: "toolbar", mode: "upperAndRebuild", then: pressReturn)
+    expect("toolbar rebuilt", rebuilt, ["toolbar change ab", "toolbar submit AB"])
+    // JS still has the text from before the edits, but it was told about "ab".
+    for name in ["field", "combo"] {
+      let emptied = await typing(into: name, mode: "accept") { editor in
+        editor.insertText("", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        pressReturn(editor)
+      }
+      expect("\(name) emptied", emptied, ["\(name) change ab", "\(name) change ", "\(name) submit "])
+    }
+    record(
+      "desktopApi.controls.submitRightAfterTyping", passed: failures.isEmpty,
+      detail: failures.isEmpty ? "ok" : failures.joined(separator: "; ")
+    )
+
+    failures = []
+    // JS sets no value, so there is nothing to wait for but the time limit.
+    let rejected = await typing(into: "field", mode: "reject", then: pressReturn)
+    expect("rejected", rejected, ["field change ab", "field submit ab"])
+    let unmounted = await typing(into: "field", mode: "unmount", then: pressReturn)
+    expect("unmounted", unmounted, ["field change ab", "field submit ab"])
+    // What the user does next comes after the submit.
+    let cancelled = await typing(into: "field", mode: "reject") { editor in
+      pressReturn(editor)
+      pressEscape(editor)
+    }
+    expect("cancelled", cancelled, ["field change ab", "field submit ab", "field change ", "field cancel"])
+    let typedOn = await typing(into: "field", mode: "accept") { editor in
+      pressReturn(editor)
+      editor.insertText("c", replacementRange: editor.selectedRange())
+    }
+    expect("typed on", typedOn, ["field change ab", "field submit ab", "field change abc"])
+    // A choice from the list is submitted at once, also right after typing.
+    var afterChoice: [String] = []
+    _ = await typing(into: "combo", mode: "upper") { editor in
+      chooseBanana(editor)
+      afterChoice = log()
+    }
+    expect("choice", [afterChoice.last ?? "nothing"], ["combo submit banana"])
+    record(
+      "desktopApi.controls.submitWithoutAnswer", passed: failures.isEmpty,
+      detail: failures.isEmpty ? "ok" : failures.joined(separator: "; ")
+    )
+
+    failures = []
+    // Both bring back the text JS still has, but it was told about the typed text in between.
+    let escaped = await typing(into: "field", mode: "accept", then: pressEscape)
+    expect("escape", escaped + [field("field")?.stringValue ?? "no field"], ["field change ab", "field change ", "field cancel", ""])
+    let chosen = await typing("x", after: "banana", into: "combo", mode: "accept", then: chooseBanana)
+    expect(
+      "choice", chosen + [field("combo")?.stringValue ?? "no field"],
+      ["combo change banana", "combo change bananax", "combo change banana", "combo submit banana", "banana"]
+    )
+    record(
+      "desktopApi.controls.typedTextReplacedRightAway", passed: failures.isEmpty,
+      detail: failures.isEmpty ? "ok" : failures.joined(separator: "; ")
+    )
+    text.endEditing()
+    _ = apiFixBridge("resetControlledText()")
     await sleepMs(60)
   }
 

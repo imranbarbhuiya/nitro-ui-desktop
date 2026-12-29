@@ -81,7 +81,7 @@ function NonFiniteNumbersFixture() {
   )
 }
 
-type ControlledTextMode = 'accept' | 'reject' | 'upper'
+type ControlledTextMode = 'accept' | 'reject' | 'upper' | 'upperAndRebuild' | 'unmount'
 
 const controlledText = {
   mode: 'accept' as ControlledTextMode,
@@ -91,6 +91,9 @@ const controlledText = {
   combo: '',
   fieldEvents: [] as string[],
   cancels: 0,
+  /** The changes and submits of every field, in order. */
+  log: [] as string[],
+  reset: undefined as (() => void) | undefined,
   setField: undefined as ((text: string) => void) | undefined,
   setWholeSearch: undefined as ((whole: boolean) => void) | undefined,
   setToolbar: undefined as ((text: string) => void) | undefined,
@@ -104,7 +107,9 @@ function answer(text: string): string | undefined {
     case 'accept':
       return text
     case 'upper':
+    case 'upperAndRebuild':
       return text.toUpperCase()
+    case 'unmount':
     case 'reject':
       return undefined
   }
@@ -115,6 +120,7 @@ function ControlledTextFixture() {
   const [toolbar, setToolbar] = useState('')
   const [combo, setCombo] = useState('')
   const [wholeSearch, setWholeSearch] = useState(false)
+  const [fieldShown, setFieldShown] = useState(true)
   const [toolbarControlled, setToolbarControlled] = useState(true)
   const [renders, setRenders] = useState(0)
   controlledText.field = field
@@ -126,12 +132,20 @@ function ControlledTextFixture() {
     while (Date.now() < end) {}
   }
   useEffect(() => {
+    controlledText.reset = () => {
+      setField('')
+      setToolbar('')
+      setCombo('')
+      setWholeSearch(false)
+      setFieldShown(true)
+    }
     controlledText.setField = setField
     controlledText.setWholeSearch = setWholeSearch
     controlledText.setToolbar = setToolbar
     controlledText.setToolbarControlled = setToolbarControlled
     controlledText.rerender = () => setRenders((count) => count + 1)
     return () => {
+      controlledText.reset = undefined
       controlledText.setField = undefined
       controlledText.setWholeSearch = undefined
       controlledText.setToolbar = undefined
@@ -139,10 +153,17 @@ function ControlledTextFixture() {
       controlledText.rerender = undefined
     }
   }, [])
-  const accept = (set: (text: string) => void) => (text: string) => {
+  const accept = (name: string, set: (text: string) => void) => (text: string) => {
+    controlledText.log.push(`${name} change ${text}`)
+    if (controlledText.mode === 'unmount') setFieldShown(false)
     const next = answer(text)
     if (next !== undefined) set(next)
   }
+  const submit = (name: string) => (text: string) => {
+    controlledText.log.push(`${name} submit ${text}`)
+  }
+  const extraItems: ToolbarItemConfig[] =
+    controlledText.mode === 'upperAndRebuild' && toolbar !== '' ? [{ id: 'extra', kind: 'button', label: 'Extra' }] : []
   return createElement(
     View,
     { layout: { flex: 1, padding: 12, gap: 8 } },
@@ -156,27 +177,32 @@ function ControlledTextFixture() {
           placeholder: 'Toolbar',
           searchValue: toolbarControlled ? toolbar : undefined,
         },
+        ...extraItems,
       ],
-      onSearchChange: (_id: string, text: string) => accept(setToolbar)(text),
+      onSearchChange: (_id: string, text: string) => accept('toolbar', setToolbar)(text),
+      onSearchSubmit: (_id: string, text: string) => submit('toolbar')(text),
     }),
-    createElement(SearchField, {
+    fieldShown ? createElement(SearchField, {
       value: field,
       placeholder: 'Field',
       sendsWholeSearchString: wholeSearch,
       onValueChange: (text: string) => {
         controlledText.fieldEvents.push(text)
-        accept(setField)(text)
+        accept('field', setField)(text)
       },
+      onSubmit: submit('field'),
       onCancel: () => {
         controlledText.cancels += 1
+        controlledText.log.push('field cancel')
       },
-    }),
+    }) : null,
     // Typeahead: the suggestions include the value, so they change with every accepted keystroke.
     createElement(ComboBox, {
       value: combo,
       items: [combo, ...comboSuggestions.filter((item) => item.startsWith(combo))],
       completes: false,
-      onValueChange: accept(setCombo),
+      onValueChange: accept('combo', setCombo),
+      onSubmit: submit('combo'),
     }),
   )
 }
@@ -300,6 +326,8 @@ export interface DesktopApiFixBridge {
   openControlledTextWindow: () => string
   setControlledTextMode: (mode: ControlledTextMode, slowRenderMs: number) => string
   getControlledText: () => string
+  resetControlledText: () => string
+  getControlledTextLog: () => string
   setControlledField: (text: string) => string
   setControlledWholeSearch: (whole: boolean) => string
   setControlledToolbar: (text: string, controlled: boolean) => string
@@ -411,6 +439,15 @@ export function installDesktopApiFixBridge(): void {
         fieldEvents: controlledText.fieldEvents,
         cancels: controlledText.cancels,
       }),
+
+    resetControlledText: () => {
+      controlledText.mode = 'accept'
+      controlledText.reset?.()
+      controlledText.log = []
+      return String(controlledText.reset !== undefined)
+    },
+
+    getControlledTextLog: () => JSON.stringify(controlledText.log),
 
     setControlledField: (text) => {
       controlledText.setField?.(text)
