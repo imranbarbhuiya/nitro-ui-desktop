@@ -110,15 +110,9 @@ final class DemoAppDelegate: NitroUIAppDelegate {
   private func configureWindowChrome() {
     guard let window else { return }
 
-    // Standard macOS full-height sidebar + unified toolbar chrome with native traffic lights.
+    // The sidebar reaches the top of the window, behind the toolbar.
     window.styleMask.insert(.fullSizeContentView)
-    window.titlebarAppearsTransparent = false
-    window.titleVisibility = .visible
-    window.toolbarStyle = .unified
-    window.isMovableByWindowBackground = false
     window.minSize = NSSize(width: 900, height: 600)
-    window.isOpaque = true
-    window.backgroundColor = .windowBackgroundColor
   }
 
   private func installAboutMenuItem() {
