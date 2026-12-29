@@ -2,18 +2,6 @@ internal import AppKit
 internal import Foundation
 internal import NitroModules
 
-private final class PanActionTarget: NSObject {
-  let onTrigger: () -> Void
-
-  init(onTrigger: @escaping () -> Void) {
-    self.onTrigger = onTrigger
-  }
-
-  @objc func handlePan(_ recognizer: NitroPanGestureRecognizer) {
-    onTrigger()
-  }
-}
-
 final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer, NitroPointerTrackingRecognizer {
   var minimumNumberOfTouches: Int = 1
   var maximumNumberOfTouches: Int = Int.max
@@ -146,7 +134,7 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
 
 final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGestureRecognizer, RelatedGestureRecognizer {
   let gestureRecognizer = NitroPanGestureRecognizer()
-  private var actionTarget: PanActionTarget?
+  private var actionTarget: GestureActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridViewSpec), Bool>)?
   var shouldRecognizeSimultaneouslyWith: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
@@ -158,7 +146,7 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
 
   override init() throws {
     try super.init()
-    let target = PanActionTarget { [weak self] in
+    let target = GestureActionTarget { [weak self] in
       self?.handlePan()
     }
     actionTarget = target
@@ -167,7 +155,7 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
     }
     gestureRecognizer.delegate = relationDelegate
     gestureRecognizer.target = target
-    gestureRecognizer.action = #selector(PanActionTarget.handlePan(_:))
+    gestureRecognizer.action = #selector(GestureActionTarget.handle(_:))
   }
 
   func dispose() {

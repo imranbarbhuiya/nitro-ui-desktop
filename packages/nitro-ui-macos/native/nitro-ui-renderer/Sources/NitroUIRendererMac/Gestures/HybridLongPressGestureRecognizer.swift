@@ -2,18 +2,6 @@ internal import AppKit
 internal import Foundation
 internal import NitroModules
 
-private final class LongPressActionTarget: NSObject {
-  let onTrigger: () -> Void
-
-  init(onTrigger: @escaping () -> Void) {
-    self.onTrigger = onTrigger
-  }
-
-  @objc func handleLongPress(_ recognizer: NitroLongPressGestureRecognizer) {
-    onTrigger()
-  }
-}
-
 final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer, NitroPointerTrackingRecognizer {
   var minimumPressDuration: TimeInterval = 0.5
   var allowableMovement: CGFloat = 10.0
@@ -144,7 +132,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
 
 final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSpec, HybridGestureRecognizer, RelatedGestureRecognizer {
   let gestureRecognizer = NitroLongPressGestureRecognizer()
-  private var actionTarget: LongPressActionTarget?
+  private var actionTarget: GestureActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridViewSpec), Bool>)?
   var shouldRecognizeSimultaneouslyWith: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
@@ -156,7 +144,7 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
 
   override init() throws {
     try super.init()
-    let target = LongPressActionTarget { [weak self] in
+    let target = GestureActionTarget { [weak self] in
       self?.handleLongPress()
     }
     actionTarget = target
@@ -165,7 +153,7 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
     }
     gestureRecognizer.delegate = relationDelegate
     gestureRecognizer.target = target
-    gestureRecognizer.action = #selector(LongPressActionTarget.handleLongPress(_:))
+    gestureRecognizer.action = #selector(GestureActionTarget.handle(_:))
   }
 
   func dispose() {

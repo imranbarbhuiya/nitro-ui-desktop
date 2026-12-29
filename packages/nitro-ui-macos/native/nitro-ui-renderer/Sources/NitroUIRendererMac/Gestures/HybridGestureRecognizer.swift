@@ -6,6 +6,19 @@ protocol NitroPointerTrackingRecognizer: NSGestureRecognizer {
   var pointerWindowPoint: NSPoint? { get }
 }
 
+/// Calls `onTrigger` when a recognizer sends its action.
+final class GestureActionTarget: NSObject {
+  let onTrigger: () -> Void
+
+  init(onTrigger: @escaping () -> Void) {
+    self.onTrigger = onTrigger
+  }
+
+  @objc func handle(_ recognizer: NSGestureRecognizer) {
+    onTrigger()
+  }
+}
+
 public protocol HybridGestureRecognizer: AnyObject {
   associatedtype Recognizer: NSGestureRecognizer
   var gestureRecognizer: Recognizer { get }
