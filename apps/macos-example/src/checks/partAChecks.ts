@@ -521,7 +521,7 @@ export async function runProgrammaticChecks(
       a4.stopAnimation(false)
       stage.removeChild(box)
 
-      const reverseFromPres = midX > 45 && midX < 195 && afterReverseX <= midX + 8 && afterReverseX < 180
+      const reverseFromPres = midX > 45 && midX < 195 && afterReverseX > 30 && afterReverseX <= midX + 8 && afterReverseX < 180
       const sameTargetRetargeted = sameTargetMidX < 150 && approxEqual(sameTargetFinalX, 220, 4)
       outcomes.push({
         name: 'partA2.retargetFromPresentation',
