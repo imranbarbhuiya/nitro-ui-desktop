@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runCapture } from '#tooling/run'
 import {
   cppwinrtCommand,
   nugetDownloadUrl,
@@ -71,6 +72,39 @@ describe('restorePackages', () => {
       },
     })
     expect(restored.get(pin.id)).toBe(directory)
+  })
+
+  test('leaves nothing in the cache when extracting fails', async () => {
+    const cacheRoot = join(root, 'cache')
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // The pin's bytes are no archive.
+      await expect(restorePackages([pin], { cacheRoot: cacheRoot, nugetFolder: join(root, 'nuget'), download: async () => bytes })).rejects.toThrow('tar')
+    } finally {
+      log.mockRestore()
+    }
+    expect(await readdir(join(cacheRoot, 'example.package'))).toEqual([])
+  })
+
+  test('keeps the package another command restored while this one was downloading', async () => {
+    await writeFile(join(root, 'file.txt'), 'content')
+    await runCapture([tarExecutable(), '-cf', 'package.tar', 'file.txt'], { cwd: root })
+    const archive = new Uint8Array(await readFile(join(root, 'package.tar')))
+    const packed = { ...pin, sha512: sha512Base64(archive) }
+    const cacheRoot = join(root, 'cache')
+    const options = { cacheRoot: cacheRoot, nugetFolder: join(root, 'nuget'), download: async () => archive }
+    const directory = join(cacheRoot, 'example.package', '1.2.3')
+    const restored = await restorePackages([packed], {
+      ...options,
+      download: async () => {
+        await restorePackages([packed], options)
+        await writeFile(join(directory, 'in use'), '')
+        return archive
+      },
+    })
+    expect(restored.get(pin.id)).toBe(directory)
+    expect((await readdir(directory)).toSorted()).toEqual(['.nitro-ui-windows.sha512', 'file.txt', 'in use'])
+    expect(await readdir(join(cacheRoot, 'example.package'))).toEqual(['1.2.3'])
   })
 })
 
