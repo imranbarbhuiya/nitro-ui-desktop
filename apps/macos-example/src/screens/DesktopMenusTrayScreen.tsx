@@ -10,6 +10,8 @@ import { TextButton } from '../TextButton'
 let persistedAppMenuInstalled = false
 let persistedDockMenuInstalled = false
 let persistedCheckedItem = false
+/** Set by the mounted screen: the App and Dock menus stay installed while another tab shows. */
+let onMenuEvent: ((event: string) => void) | undefined
 
 export function resetPersistedMenusScreenStateForTest(): void {
   persistedAppMenuInstalled = false
@@ -30,7 +32,9 @@ export function DesktopMenusTrayScreen() {
   const contextAnchorRef = useRef<ViewRef | null>(null)
 
   useEffect(() => {
+    onMenuEvent = setMenuEvents
     return () => {
+      onMenuEvent = undefined
       trayRef.current?.remove()
       trayRef.current = null
       if (shortcutIdRef.current !== undefined) {
@@ -70,7 +74,7 @@ export function DesktopMenusTrayScreen() {
                   label: 'Ping from Menu',
                   shortcut: 'CmdOrCtrl+Shift+P',
                   onClick: () => {
-                    setMenuEvents('Menu item: actions.ping clicked')
+                    onMenuEvent?.('Menu item: actions.ping clicked')
                   },
                 },
                 {
@@ -78,10 +82,9 @@ export function DesktopMenusTrayScreen() {
                   label: 'Toggle Checkmark',
                   checked: persistedCheckedItem,
                   onClick: () => {
-                    const next = !persistedCheckedItem
-                    persistedCheckedItem = next
-                    DesktopMenu.updateMenuItem('actions.toggle', { checked: next })
-                    setMenuEvents(`Toggled check -> ${String(next)}`)
+                    persistedCheckedItem = !persistedCheckedItem
+                    DesktopMenu.updateMenuItem('actions.toggle', { checked: persistedCheckedItem })
+                    onMenuEvent?.(`Toggled check -> ${String(persistedCheckedItem)}`)
                   },
                 },
                 { id: 'actions.sep', type: 'separator' },
@@ -121,7 +124,7 @@ export function DesktopMenusTrayScreen() {
             id: 'dock.hello',
             label: 'Say Hello from Dock',
             onClick: () => {
-              setMenuEvents('Dock menu item clicked')
+              onMenuEvent?.('Dock menu item clicked')
             },
           },
         ])
