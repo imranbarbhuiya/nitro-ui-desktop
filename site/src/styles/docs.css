@@ -10,12 +10,7 @@
 	--nd-edge: color-mix(in srgb, var(--color-fd-foreground) 28%, var(--color-fd-border));
 }
 
-/* Reading measure. Fumadocs caps the whole article at 65ch; the cap here is on running text only. */
-
-#nd-page .prose {
-	max-width: none;
-}
-
+/* The reading measure is on running text only. */
 #nd-page .prose > :where(p, ul, ol, dl, blockquote, h2, h3, h4, h5, h6, .nd-alert):not(.not-prose) {
 	max-width: var(--nd-measure);
 }
@@ -85,15 +80,13 @@
 
 /* A scrollbar that is always drawn, so a line that runs past the edge shows it can be scrolled to. */
 #nd-page .fd-scroll-container::-webkit-scrollbar,
-#nd-page .prose div:has(> table)::-webkit-scrollbar,
-.nd-scroll::-webkit-scrollbar {
+#nd-page .prose div:has(> table)::-webkit-scrollbar {
 	width: 8px;
 	height: 8px;
 }
 
 #nd-page .fd-scroll-container::-webkit-scrollbar-thumb,
-#nd-page .prose div:has(> table)::-webkit-scrollbar-thumb,
-.nd-scroll::-webkit-scrollbar-thumb {
+#nd-page .prose div:has(> table)::-webkit-scrollbar-thumb {
 	border: 2px solid transparent;
 	border-radius: 999px;
 	background: color-mix(in srgb, var(--color-fd-muted-foreground) 55%, transparent);
@@ -101,22 +94,19 @@
 }
 
 #nd-page .fd-scroll-container::-webkit-scrollbar-thumb:hover,
-#nd-page .prose div:has(> table)::-webkit-scrollbar-thumb:hover,
-.nd-scroll::-webkit-scrollbar-thumb:hover {
+#nd-page .prose div:has(> table)::-webkit-scrollbar-thumb:hover {
 	background: var(--color-fd-muted-foreground);
 	background-clip: content-box;
 }
 
 #nd-page .fd-scroll-container::-webkit-scrollbar-track,
-#nd-page .prose div:has(> table)::-webkit-scrollbar-track,
-.nd-scroll::-webkit-scrollbar-track {
+#nd-page .prose div:has(> table)::-webkit-scrollbar-track {
 	background: transparent;
 }
 
 @supports not selector(::-webkit-scrollbar) {
 	#nd-page .fd-scroll-container,
-	#nd-page .prose div:has(> table),
-	.nd-scroll {
+	#nd-page .prose div:has(> table) {
 		scrollbar-width: thin;
 		scrollbar-color: color-mix(in srgb, var(--color-fd-muted-foreground) 55%, transparent) transparent;
 	}
