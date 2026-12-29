@@ -1,5 +1,5 @@
 name: Bug report
-description: Something doesn't work on macOS
+description: Something doesn't work on macOS or Windows
 labels: [bug]
 body:
   - type: textarea
@@ -20,7 +20,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: nitro-ui-macos, nitro-ui-desktop, NitroUI, macOS, and the output of `swift --version`.
+      description: nitro-ui-macos or nitro-ui-windows, nitro-ui-desktop, NitroUI, and macOS or Windows with its architecture. Add the output of `swift --version` on macOS, or of `nitro-ui-windows doctor` on Windows.
     validations:
       required: true
   - type: dropdown
