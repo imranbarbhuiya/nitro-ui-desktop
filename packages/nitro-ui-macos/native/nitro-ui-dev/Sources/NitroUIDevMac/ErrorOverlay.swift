@@ -294,17 +294,7 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
   }
 
   private func buildUI() {
-    guard let rootView = window?.contentView else { return }
-
-    let container = NSView()
-    container.translatesAutoresizingMaskIntoConstraints = false
-    rootView.addSubview(container)
-    NSLayoutConstraint.activate([
-      container.topAnchor.constraint(equalTo: rootView.topAnchor),
-      container.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-      container.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-      container.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-    ])
+    guard let container = window?.contentView else { return }
 
     // Header
     let header = NSVisualEffectView()
