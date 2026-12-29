@@ -716,15 +716,6 @@ void SheetHost::requestDismiss() {
 }
 
 void SheetHost::startTransition(bool opening, bool animated, std::function<void()> done) {
-  // A transition still running ends first (its completion runs): an open that is closed at once completes, then closes.
-  finishTransition();
-  if (!_open) {
-    // The finished transition closed the sheet.
-    if (done) {
-      done();
-    }
-    return;
-  }
   const bool animate = animated && HybridAnimator::animationsEnabled() && _host.ActualHeight() > 0;
   const double seconds = animate ? (opening ? kOpenSeconds : kCloseSeconds) : 0;
   const float offscreen = static_cast<float>(std::max(_sheet.Height(), 0.0) + 1);
