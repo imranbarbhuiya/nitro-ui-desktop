@@ -4,7 +4,7 @@ import { controlSizes, PreviewFrame, usePreview } from './frame';
 import { cx, MacMenu, SfSymbol } from './mac';
 
 import type { ControlSize } from './frame';
-import type { ReactNode } from 'react';
+import type { ReactNode, SyntheticEvent } from 'react';
 
 interface Row {
 	id: string;
@@ -52,6 +52,9 @@ const sourceListPreamble = [
 	),
 	']',
 ].join('\n');
+
+/** The context menu is drawn inside its row, so its clicks and keys reach the row and the list too. */
+const isFromMenu = (event: SyntheticEvent) => (event.target as Element).closest('.mac-menu') !== null;
 
 export function SourceListPreview() {
 	const state = usePreview<{
@@ -120,7 +123,8 @@ export function SourceListPreview() {
 				aria-disabled={props.disabled}
 				className={cx('mac-sidebar', `mac-${props.size}`)}
 				onKeyDown={(event) => {
-					if (props.disabled || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+					if (props.disabled || isFromMenu(event)) return;
+					if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 					event.preventDefault();
 					const index = selectable.findIndex((row) => row.id === props.selectedId);
 					const next = selectable.at(Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)));
@@ -141,7 +145,9 @@ export function SourceListPreview() {
 							aria-selected={props.selectedId === row.id}
 							className={cx('mac-sidebar-row', props.selectedId === row.id && 'is-selected')}
 							key={row.id}
-							onClick={() => !props.disabled && select(row.id)}
+							onClick={(event) => {
+								if (!props.disabled && !isFromMenu(event)) select(row.id);
+							}}
 							onContextMenu={(event) => {
 								event.preventDefault();
 								if (!props.disabled) setMenuFor(row.id);
@@ -153,6 +159,7 @@ export function SourceListPreview() {
 								<button
 									aria-label={props.expandedIds.includes(row.id) ? 'Collapse' : 'Expand'}
 									className={cx('mac-disclosure', props.expandedIds.includes(row.id) && 'is-open')}
+									disabled={props.disabled}
 									onClick={(event) => {
 										event.stopPropagation();
 										const expanded = !props.expandedIds.includes(row.id);
