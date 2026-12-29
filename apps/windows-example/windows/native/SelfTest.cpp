@@ -7360,24 +7360,29 @@ private:
   }
 
   void checkSplitInspectorWidths(Done done) {
-    // The inspector in its column; then a minimum for the detail's width that leaves no room for it, and none again.
-    splitStart([this, done](bool ready) {
-      actAndWait("splitShowInspector", {}, [] { return splitView() != nullptr && splitView()->inspectorInColumn() && probeBool("split.inspector"); }, [this, done, ready](bool shown, std::string error) {
-        const double width = splitView() == nullptr ? 0 : splitView()->detailWidth() + 40;
-        actAndWait("splitMinimumDetailWidth", {width}, [] {
-          auto* split = splitView();
-          return split != nullptr && !split->getIsCollapsed() && split->inspectorInSheet() && !split->inspectorInColumn() && SheetHost::transitionCount() == 0;
-        },
-                   [this, done, ready, shown, error, width](bool sheet, std::string sheetError) {
-          const auto narrow = splitState();
-          actAndWait("splitMinimumDetailWidth", {0}, [] {
+    // The sidebar hidden, so the inspector is in its column (checkSplitInspectorFits); then a minimum for the detail's
+    // width that leaves no room for it, and none again.
+    splitStart([this, done](bool start) {
+      actAndWait("splitHideSidebar", {}, [] { return splitView() != nullptr && splitView()->sidebarWidth() == 0; }, [this, done, start](bool hidden, std::string hideError) {
+        const bool ready = start && hidden;
+        actAndWait("splitShowInspector", {}, [] { return splitView() != nullptr && splitView()->inspectorInColumn() && probeBool("split.inspector"); }, [this, done, ready, hideError](bool shown, std::string showError) {
+          const auto before = splitState() + hideError + showError;
+          const double width = splitView() == nullptr ? 0 : splitView()->detailWidth() + 40;
+          actAndWait("splitMinimumDetailWidth", {width}, [] {
             auto* split = splitView();
-            return split != nullptr && split->inspectorInColumn() && !split->inspectorInSheet() && SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0;
+            return split != nullptr && !split->getIsCollapsed() && split->inspectorInSheet() && !split->inspectorInColumn() && SheetHost::transitionCount() == 0;
           },
-                     [this, done, ready, shown, error, width, sheet, sheetError, narrow](bool column, std::string columnError) {
-            record("split: a minimum detail width that leaves no room for the inspector's column moves it to a sheet, and back without it", ready && shown && sheet && column,
-                   format("a minimum of %.0f: ", width) + narrow + "; then " + splitState() + error + sheetError + columnError);
-            splitStart([done](bool) { done(); });
+                     [this, done, ready, shown, before, width](bool sheet, std::string sheetError) {
+            const auto narrow = splitState() + sheetError;
+            actAndWait("splitMinimumDetailWidth", {0}, [] {
+              auto* split = splitView();
+              return split != nullptr && split->inspectorInColumn() && !split->inspectorInSheet() && SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0;
+            },
+                       [this, done, ready, shown, before, width, sheet, narrow](bool column, std::string columnError) {
+              record("split: a minimum detail width that leaves no room for the inspector's column moves it to a sheet, and back without it", ready && shown && sheet && column,
+                     before + format("; with a minimum of %.0f: ", width) + narrow + "; then " + splitState() + columnError);
+              splitStart([done](bool) { done(); });
+            });
           });
         });
       });
@@ -7395,12 +7400,16 @@ private:
       const size_t sheets = SheetHost::openCount();
       const auto routes = [] { return probeString("split.sheetRoutes"); };
       const auto open = [sheets](size_t count) { return SheetHost::openCount() == sheets + count && SheetHost::transitionCount() == 0; };
-      actAndWait("sheetSplit", {}, [routes, open] { return routes() == "SheetLibrary" && open(1); }, [this, done, routes, open, sheets](bool shown, std::string error) {
+      // Not the label of a screen React removed, which lives until JS collects it.
+      const auto inspectorLabel = [] {
+        return anyView([](WinView& view) { return view.ownText() == "Sheet inspector" && SheetHost::inWindow(view.native().element); });
+      };
+      actAndWait("sheetSplit", {}, [routes, open] { return routes() == "SheetLibrary" && open(1); }, [this, done, routes, open, inspectorLabel, sheets](bool shown, std::string error) {
         actInJs("sheetSplitPush", {});
-        actAndWait("sheetSplitPush", {}, [routes] { return routes() == "SheetLibrary,SheetItem,SheetItem"; }, [this, done, routes, open, sheets, shown, error](bool pushed, std::string pushError) {
-          actAndWait("sheetSplitInspector", {}, [open] { return open(2) && anyLabel("Sheet inspector") != nullptr; },
-                     [this, done, routes, open, sheets, shown, error, pushed, pushError](bool inspector, std::string inspectorError) {
-            auto screen = anyLabel("Sheet inspector");
+        actAndWait("sheetSplitPush", {}, [routes] { return routes() == "SheetLibrary,SheetItem,SheetItem"; }, [this, done, routes, open, inspectorLabel, sheets, shown, error](bool pushed, std::string pushError) {
+          actAndWait("sheetSplitInspector", {}, [open, inspectorLabel] { return open(2) && inspectorLabel() != nullptr; },
+                     [this, done, routes, open, inspectorLabel, sheets, shown, error, pushed, pushError](bool inspector, std::string inspectorError) {
+            auto screen = inspectorLabel();
             while (screen != nullptr && std::string_view(screen->typeName()) != "NavigationScreen") {
               screen = screen->parentView();
             }
@@ -7409,9 +7418,11 @@ private:
                        [this, done, open, sheets, shown, error, pushed, pushError, inspector, inspectorError, screen, holder](bool popped, std::string popError) {
               // Frames for a sheet that would close and open again.
               afterFrames(3, [this, done, open, sheets, shown, error, pushed, pushError, inspector, inspectorError, screen, holder, popped, popError] {
-                const bool kept = holder != nullptr && holderOf(screen) == holder && open(2);
-                record("split: a pop in a split that is in a sheet itself leaves its inspector's sheet open", shown && pushed && inspector && popped && kept,
-                       format("%zu sheets over %zu; the inspector %s", SheetHost::openCount() - sheets, sheets, kept ? "stayed" : "moved") + error + pushError + inspectorError + popError);
+                const auto now = holderOf(screen);
+                const bool kept = holder != nullptr && now == holder;
+                record("split: a pop in a split that is in a sheet itself leaves its inspector's sheet open", shown && pushed && inspector && popped && kept && open(2),
+                       format("%zu sheets over %zu, %zu opening or closing; the inspector %s", SheetHost::openCount() - sheets, sheets, SheetHost::transitionCount(),
+                              kept ? "stayed" : holder == nullptr ? "was in none" : now == nullptr ? "left its sheet" : "moved to another") + error + pushError + inspectorError + popError);
                 actAndWait("sheetSplitClose", {}, [open] { return open(0); }, [this, done, sheets, inspector](bool closed, std::string closeError) {
                   record("split: its inspector's sheet closes with the sheet the split is in", inspector && closed,
                          format("%zu sheets open, %zu before", SheetHost::openCount(), sheets) + closeError);
