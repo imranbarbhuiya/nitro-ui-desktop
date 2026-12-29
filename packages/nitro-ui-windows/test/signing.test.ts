@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -271,14 +271,16 @@ describe('import record', () => {
     ])
   })
 
-  // Windows has no permission bits to make a file unreadable with.
-  test.skipIf(process.platform === 'win32')('is not taken for empty when it cannot be read', async () => {
+  test('is not taken for empty when it cannot be read', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'nitro-signing-'))
     try {
       const record = join(folder, 'imported-certificates.json')
       expect(await removeLeftoverImports(folder, record)).toEqual({ removed: [], running: [] })
-      writeFileSync(record, JSON.stringify({ imports: [] }), { mode: 0o200 })
-      await expect(removeLeftoverImports(folder, record)).rejects.toThrow('EACCES')
+      // A folder there cannot be read as a file on any system.
+      mkdirSync(record)
+      await expect(removeLeftoverImports(folder, record)).rejects.toThrow(
+        `Could not read ${record}, which lists the certificates an earlier \`package\` imported: make it readable and run \`package\` again.`,
+      )
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }

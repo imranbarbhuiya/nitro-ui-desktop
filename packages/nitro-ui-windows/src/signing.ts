@@ -463,7 +463,7 @@ export function parseImportRecord(text: string | undefined): RecordedImport[] {
 async function readImportRecord(path: string): Promise<RecordedImport[]> {
   return parseImportRecord(await readFile(path, 'utf8').catch((error: unknown) => {
     if (isMissingFile(error)) return undefined
-    throw error
+    throw new Error(`Could not read ${path}, which lists the certificates an earlier \`package\` imported: make it readable and run \`package\` again.`, { cause: error })
   }))
 }
 
