@@ -376,6 +376,19 @@ extension SelfTestRunner {
       passed: sidebarToggles == "1" && itemIds.last == "NitroToolbarItem.add",
       detail: "toggles=\(sidebarToggles) items=\(itemIds)"
     )
+    func toggle(_ id: String) -> NSButton? {
+      window.toolbar?.items.first { $0.itemIdentifier.rawValue == "NitroToolbarItem.\(id)" }?.view as? NSButton
+    }
+    let togglesBefore = [toggle("info")?.imagePosition, toggle("pin")?.imagePosition]
+    _ = apiFixBridge("completeChromeToggles()")
+    let togglesUpdated = await waitUntil { toggle("info")?.image != nil && toggle("pin")?.title == "Pin" }
+    let togglesAfter = [toggle("info")?.imagePosition, toggle("pin")?.imagePosition]
+    record(
+      "desktopApi.toolbar.toggleGainsLabelOrSymbol",
+      passed: togglesBefore == [.noImage, .imageOnly] && togglesUpdated && togglesAfter == [.imageLeading, .imageLeading],
+      detail: "before=\(togglesBefore.map { $0?.rawValue ?? 99 }) updated=\(togglesUpdated) "
+        + "after=\(togglesAfter.map { $0?.rawValue ?? 99 })"
+    )
     _ = apiFixBridge("unmountChromeToolbar()")
     await sleepMs(120)
     let restored = window.toolbar == nil && window.title == "Chrome Host" && window.toolbarStyle == .automatic

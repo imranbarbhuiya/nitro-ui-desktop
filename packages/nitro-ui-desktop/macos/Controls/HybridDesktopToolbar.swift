@@ -370,8 +370,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         }
       case .toggle:
         if let btn = toggleButtons[config.id] {
-          btn.title = config.label ?? ""
-          btn.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
+          Self.applyTitleAndImage(to: btn, config: config)
           btn.isEnabled = !(config.disabled ?? false)
           btn.state = (config.active == true) ? .on : .off
           btn.toolTip = config.tooltip
@@ -434,6 +433,18 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.isEnabled = !(config.disabled ?? false)
     case .sidebartrackingseparator, .flexiblespace, .space:
       break
+    }
+  }
+
+  private static func applyTitleAndImage(to button: NSButton, config: ToolbarItemConfig) {
+    let title = config.label ?? ""
+    let image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
+    button.title = title
+    button.image = image
+    if image == nil {
+      button.imagePosition = .noImage
+    } else {
+      button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
     }
   }
 
@@ -511,17 +522,11 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.paletteLabel = config.label ?? config.id
       item.toolTip = config.tooltip
       item.isNavigational = config.navigational ?? false
-      let btn = NSButton(title: config.label ?? "", target: nil, action: nil)
+      let btn = NSButton()
+      Self.applyTitleAndImage(to: btn, config: config)
       btn.bezelStyle = .toolbar
       btn.setButtonType(.pushOnPushOff)
       btn.state = (config.active == true) ? .on : .off
-      let img = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
-      btn.image = img
-      if img != nil && (config.label ?? "").isEmpty {
-        btn.imagePosition = .imageOnly
-      } else if img != nil {
-        btn.imagePosition = .imageLeading
-      }
       btn.isEnabled = !(config.disabled ?? false)
       btn.toolTip = config.tooltip
       let itemId = config.id

@@ -217,16 +217,23 @@ function SourceListFixture() {
 }
 
 let unmountChromeToolbar: (() => void) | undefined
+let completeChromeToggles: (() => void) | undefined
 let sidebarToggles = 0
 
 function ChromeToolbarFixture() {
   const [mounted, setMounted] = useState(true)
+  // At first one toggle has only a label and the other only a symbol.
+  const [togglesComplete, setTogglesComplete] = useState(false)
   useEffect(() => {
     unmountChromeToolbar = () => {
       setMounted(false)
     }
+    completeChromeToggles = () => {
+      setTogglesComplete(true)
+    }
     return () => {
       unmountChromeToolbar = undefined
+      completeChromeToggles = undefined
     }
   }, [])
   return createElement(
@@ -239,6 +246,8 @@ function ChromeToolbarFixture() {
           items: [
             { id: 'sidebar', kind: 'sidebarToggle' },
             { id: 'tracking', kind: 'sidebarTrackingSeparator' },
+            { id: 'info', kind: 'toggle', label: 'Info', symbolName: togglesComplete ? 'info.circle' : undefined },
+            { id: 'pin', kind: 'toggle', label: togglesComplete ? 'Pin' : undefined, symbolName: 'pin' },
             { id: 'add', kind: 'button', label: 'Add', symbolName: 'plus' },
           ],
           onSidebarToggle: () => {
@@ -290,6 +299,7 @@ export interface DesktopApiFixBridge {
   closeSourceListWindow: () => string
   openChromeToolbarWindow: () => string
   unmountChromeToolbar: () => string
+  completeChromeToggles: () => string
   getSidebarToggleCount: () => string
   closeChromeToolbarWindow: () => string
   checkWindowGeometry: () => string
@@ -447,6 +457,11 @@ export function installDesktopApiFixBridge(): void {
     unmountChromeToolbar: () => {
       unmountChromeToolbar?.()
       return String(unmountChromeToolbar !== undefined)
+    },
+
+    completeChromeToggles: () => {
+      completeChromeToggles?.()
+      return String(completeChromeToggles !== undefined)
     },
 
     getSidebarToggleCount: () => String(sidebarToggles),
