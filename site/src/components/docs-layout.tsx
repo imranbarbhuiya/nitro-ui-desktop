@@ -87,6 +87,7 @@ function DocsFooter() {
 			<nav aria-label="Footer">
 				<a href={repositoryUrl}>GitHub</a>
 				<a href={site.npm.macos}>nitro-ui-macos on npm</a>
+				<a href={site.npm.windows}>nitro-ui-windows on npm</a>
 				<a href={site.npm.desktop}>nitro-ui-desktop on npm</a>
 				<a href={`${repositoryUrl}/blob/main/LICENSE`}>MIT License</a>
 			</nav>

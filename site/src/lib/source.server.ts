@@ -167,6 +167,7 @@ export function llmsIndex() {
 		'## Optional',
 		'',
 		`- [nitro-ui-macos on npm](${site.npm.macos}): The macOS target and its CLI.`,
+		`- [nitro-ui-windows on npm](${site.npm.windows}): The Windows target and its CLI.`,
 		`- [nitro-ui-desktop on npm](${site.npm.desktop}): The desktop APIs and AppKit controls.`,
 		`- [Benchmark](${site.bench}): The method, raw samples and how to run it.`,
 		'',
