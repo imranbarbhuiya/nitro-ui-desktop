@@ -67,4 +67,14 @@ inline HWND windowHandle(const mux::Window& window) {
   return hwnd;
 }
 
+/** Whether `ancestor` is `node` or one of its visual parents. */
+inline bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
+  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace margelo::nitro::renderer

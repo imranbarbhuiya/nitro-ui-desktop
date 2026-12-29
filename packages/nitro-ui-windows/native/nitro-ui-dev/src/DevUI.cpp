@@ -686,15 +686,7 @@ winrt::weak_ref<mux::DependencyObject> appFocus() {
 }
 
 bool hasFocusWithin(const mux::UIElement& element) {
-  if (element == nullptr) {
-    return false;
-  }
-  for (auto node = focusedElement(); node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == element) {
-      return true;
-    }
-  }
-  return false;
+  return renderer::within(focusedElement(), element);
 }
 
 void restoreFocus(const winrt::weak_ref<mux::DependencyObject>& element) {

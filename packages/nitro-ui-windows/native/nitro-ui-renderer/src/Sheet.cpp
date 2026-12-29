@@ -105,16 +105,6 @@ T part(const controls::Grid& root, const wchar_t* name) {
   return root.FindName(name).as<T>();
 }
 
-/** Whether `ancestor` is `node` or one of its visual parents. */
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** The content grid of the window `element` is shown in, or null. */
 controls::Grid hostOf(const mux::UIElement& element) {
   if (element == nullptr) {
@@ -850,17 +840,8 @@ void SheetHost::removeOverlay() {
     return;
   }
   // Focus back where it was before the sheet opened, if that is still in the window and the sheet had it.
-  bool hadFocus = false;
-  if (auto root = _host.XamlRoot()) {
-    if (auto focused = mux::Input::FocusManager::GetFocusedElement(root)) {
-      for (auto node = focused.try_as<mux::DependencyObject>(); node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-        if (node == _overlay) {
-          hadFocus = true;
-          break;
-        }
-      }
-    }
-  }
+  const auto root = _host.XamlRoot();
+  const bool hadFocus = root != nullptr && within(mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>(), _overlay);
   // The content may have moved elsewhere while the sheet closed: its size is then no longer the sheet's to reset.
   if (_content != nullptr && mux::Media::VisualTreeHelper::GetParent(_content) == _contentArea) {
     _content.Width(std::numeric_limits<double>::quiet_NaN());

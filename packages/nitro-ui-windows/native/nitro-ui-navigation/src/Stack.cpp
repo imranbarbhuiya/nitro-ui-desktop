@@ -16,6 +16,7 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::within;
 
 namespace {
 
@@ -146,15 +147,6 @@ mux::FrameworkElement sharedElement(HybridNavigationScreen& screen, const std::s
 
 bool contains(const std::vector<std::shared_ptr<HybridNavigationScreen>>& list, const std::shared_ptr<HybridNavigationScreen>& screen) {
   return std::find(list.begin(), list.end(), screen) != list.end();
-}
-
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Where keyboard focus is in a stack: the card it is in (or the bar), and the element. */

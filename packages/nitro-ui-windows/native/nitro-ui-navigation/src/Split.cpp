@@ -16,6 +16,7 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::within;
 
 namespace {
 
@@ -240,15 +241,6 @@ ListenerSubscription subscribe(const std::shared_ptr<std::map<int, Listener>>& l
       alive->erase(id);
     }
   }));
-}
-
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** The element with keyboard focus, if it is inside `outer`. */

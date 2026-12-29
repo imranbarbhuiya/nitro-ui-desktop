@@ -35,18 +35,10 @@ mux::DependencyObject focused(const controls::Grid& host) {
   return mux::Input::FocusManager::GetFocusedElement(host.XamlRoot()).try_as<mux::DependencyObject>();
 }
 
-bool inside(mux::DependencyObject child, const mux::DependencyObject& parent) {
-  while (child) {
-    if (child == parent) return true;
-    child = mux::Media::VisualTreeHelper::GetParent(child);
-  }
-  return false;
-}
-
 bool contentFocus(const mux::DependencyObject& element, const controls::Grid& host) {
-  if (!element || !inside(element, host) || renderer::inOverlayLayer(element)) return false;
+  if (!element || !renderer::within(element, host) || renderer::inOverlayLayer(element)) return false;
   const auto slot = renderer::windowMenuSlot(host);
-  return !slot || !inside(element, slot);
+  return !slot || !renderer::within(element, slot);
 }
 
 bool activate(const std::shared_ptr<Bar>& bar, size_t index, bool shortcut = false) {

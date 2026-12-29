@@ -156,16 +156,6 @@ ListNative& listNative(NativeElement& native) {
   return *std::static_pointer_cast<ListNative>(native.extension);
 }
 
-/** Whether `node` is `ancestor` or inside it. */
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
-}
-
 /** Whether the keyboard focus is in `element`. */
 bool focusWithin(const mux::UIElement& element) {
   const auto root = element.XamlRoot();

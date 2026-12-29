@@ -521,13 +521,7 @@ void HybridContainerView::installShadowContent() {
   // before it adds its children. A focused descendant gets its focus back.
   const auto root = outer.XamlRoot();
   const auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::UIElement>();
-  bool focusInside = false;
-  for (mux::DependencyObject node = focused; node != nullptr; node = media::VisualTreeHelper::GetParent(node)) {
-    if (node == outer) {
-      focusInside = true;
-      break;
-    }
-  }
+  const bool focusInside = within(focused, outer);
   const auto focusState = focusInside ? focused.FocusState() : mux::FocusState::Unfocused;
   std::vector<mux::UIElement> children;
   for (const auto& child : outer.Children()) {
