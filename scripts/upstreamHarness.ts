@@ -209,15 +209,11 @@ export function parseSkipList(contents: string, path: string): SkipList {
   return result.data
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-}
-
 /** A test file pattern that matches every file in `folder` except the listed ones. The harness only includes files by pattern. */
 export function suiteFilePattern(folder: string, files: SkipList['files']): string {
-  const prefix = `^${escapeRegExp(folder)}/`
+  const prefix = `^${RegExp.escape(folder)}/`
   if (files.length === 0) return prefix
-  return `${prefix}(?!(?:${files.map((entry) => escapeRegExp(entry.file)).join('|')})$)`
+  return `${prefix}(?!(?:${files.map((entry) => RegExp.escape(entry.file)).join('|')})$)`
 }
 
 /** The name the harness matches `--test-name-pattern` against. */
@@ -231,7 +227,7 @@ function fullTestName(entry: SkipEntry): string {
  */
 export function skipTestNamePattern(entries: readonly SkipEntry[]): string | undefined {
   if (entries.length === 0) return undefined
-  const names = entries.map((entry) => escapeRegExp(fullTestName(entry)))
+  const names = entries.map((entry) => RegExp.escape(fullTestName(entry)))
   return `^(?!(?:${names.join('|')})$)`
 }
 

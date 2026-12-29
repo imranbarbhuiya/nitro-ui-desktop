@@ -330,7 +330,9 @@ describe('the skip list', () => {
   })
 
   test('the file pattern matches every file of the suite except the listed ones', () => {
-    expect(suiteFilePattern('upstream', [])).toBe('^upstream/')
+    const everyFile = new RegExp(suiteFilePattern('upstream', []))
+    expect(everyFile.test('upstream/apps/example/__tests__/ota.harness.ts')).toBe(true)
+    expect(everyFile.test('src/upstream/fetch.harness.ts')).toBe(false)
     const pattern = new RegExp(suiteFilePattern('upstream', [{ file: 'apps/example/__tests__/ota.harness.ts', reason: 'because' }]))
     expect(pattern.test('upstream/apps/example/__tests__/ota.harness.ts')).toBe(false)
     for (const file of ['ota.harness.tsx', 'otaXharness.ts', 'my-ota.harness.ts', 'fetch.harness.ts']) {

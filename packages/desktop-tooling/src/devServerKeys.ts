@@ -26,33 +26,25 @@ interface KeypressSource {
 
 /**
  * Hands each `keypress` event on `stream` to `handle` first. A key `handle` returns `true` for never reaches the
- * stream's listeners; every other key and event is emitted unchanged. Returns a function that undoes it.
+ * stream's listeners; every other key and event is emitted unchanged.
  *
  * The NitroUI dev server reads keys with a fixed list of `if`s and has no way to add one, so the CLI takes its keys
  * before the dev server's listener sees them. It doesn't matter which of the two is set up first.
  */
-export function interceptKeypresses(stream: KeypressSource, handle: (text: string) => boolean): () => void {
+export function interceptKeypresses(stream: KeypressSource, handle: (text: string) => boolean): void {
   const emit = stream.emit
-  const intercepting: KeypressSource['emit'] = function (this: unknown, event, ...args) {
+  stream.emit = function (this: unknown, event, ...args) {
     if (event === 'keypress') {
       const text = keypressText(args[0], args[1])
       if (text !== undefined && handle(text)) return true
     }
     return emit.call(this, event, ...args)
   }
-  stream.emit = intercepting
-  return () => {
-    if (stream.emit === intercepting) stream.emit = emit
-  }
 }
 
 function helpLine(key: Pick<DevServerKey, 'label' | 'description'>): string {
   // The dev server's help pads its keys to this width: `  shift+i  Open iOS without building`.
   return `  ${key.label.padEnd(9)}${key.description}`
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /**
@@ -63,7 +55,7 @@ export function addHelpLines(text: string, keys: readonly Pick<DevServerKey, 'la
   const lines = text.split('\n')
   const showHelp = lines.findIndex((line) => /^ {2}\?\s+Show help\s*$/.test(line))
   if (showHelp === -1) return text
-  const missing = keys.filter((key) => lines.some((line) => new RegExp(`^ {2}${escapeRegExp(key.label)}\\s`).test(line)) === false)
+  const missing = keys.filter((key) => lines.some((line) => new RegExp(`^ {2}${RegExp.escape(key.label)}\\s`).test(line)) === false)
   if (missing.length === 0) return text
   const lastIOSKey = lines.findLastIndex((line) => /^ {2}(?:shift\+)?i\s/.test(line))
   const insertAt = lastIOSKey === -1 ? showHelp : lastIOSKey + 1
@@ -77,7 +69,7 @@ export function addHelpLines(text: string, keys: readonly Pick<DevServerKey, 'la
 export function removeHelpLines(text: string, labels: readonly string[]): string {
   const lines = text.split('\n')
   if (labels.length === 0 || lines.some((line) => /^ {2}\?\s+Show help\s*$/.test(line)) === false) return text
-  return lines.filter((line) => labels.some((label) => new RegExp(`^ {2}${escapeRegExp(label)}\\s`).test(line)) === false).join('\n')
+  return lines.filter((line) => labels.some((label) => new RegExp(`^ {2}${RegExp.escape(label)}\\s`).test(line)) === false).join('\n')
 }
 
 /** A dev server key the CLI takes and refuses, printing `message` instead: a platform this dev server can't build. */
@@ -93,21 +85,14 @@ interface LogTarget {
   log(...args: unknown[]): void
 }
 
-/**
- * Adds the keys to the dev server's help whenever it prints it, and takes the lines labelled `removed` out. Returns a
- * function that undoes it.
- */
-export function interceptHelp(target: LogTarget, keys: readonly Pick<DevServerKey, 'label' | 'description'>[], removed: readonly string[] = []): () => void {
+/** Adds the keys to the dev server's help whenever it prints it, and takes the lines labelled `removed` out. */
+export function interceptHelp(target: LogTarget, keys: readonly Pick<DevServerKey, 'label' | 'description'>[], removed: readonly string[] = []): void {
   const log = target.log
-  const intercepting: LogTarget['log'] = function (this: unknown, ...args) {
+  target.log = function (this: unknown, ...args) {
     const [first, ...rest] = args
     // Added first, after the iOS keys, then those go: the new keys take their place.
     if (typeof first === 'string' && rest.length === 0) return log.call(this, removeHelpLines(addHelpLines(first, keys), removed))
     return log.call(this, ...args)
-  }
-  target.log = intercepting
-  return () => {
-    if (target.log === intercepting) target.log = log
   }
 }
 
