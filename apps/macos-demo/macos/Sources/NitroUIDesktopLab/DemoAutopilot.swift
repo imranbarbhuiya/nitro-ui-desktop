@@ -1,11 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import Metal
 import NitroDesktop
 @_spi(Testing) import NitroUINavigation
 @_spi(Testing) import NitroUIRenderer
-import NitroUIRuntime
 import QuartzCore
 
 /// Env-gated (`NITRO_DEMO_AUTOPILOT=1`) ~45-second in-process tour of Desktop Lab.
