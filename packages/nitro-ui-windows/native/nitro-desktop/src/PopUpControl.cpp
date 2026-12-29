@@ -1,8 +1,10 @@
 #include "OptionMenu.hpp"
+#include "SymbolGlyphs.hpp"
 #include <NitroDesktop/HybridDesktopPopUpButton.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 
 namespace margelo::nitro::desktop {
 
@@ -42,6 +44,22 @@ struct PopUpParts : ControlParts {
   controls::MenuFlyout menu{nullptr};
   primitives::Selector::SelectionChanged_revoker changed;
 };
+
+/**
+ Draws a list item whose content is its label. The content is never an element: WinUI moves the selected item's element
+ into the closed ComboBox, and loses it when it measures the ComboBox before that is in the window, as in a scroll view.
+ */
+mux::DataTemplate optionTemplate(const std::optional<std::string>& symbolName, double fontSize) {
+  // Points stay points, as in `textBlock`.
+  const auto look = [](double size) {
+    return L" FontSize=\"" + std::to_wstring(std::lround(size)) + L"\" IsTextScaleFactorEnabled=\"False\" VerticalAlignment=\"Center\"/>";
+  };
+  const wchar_t glyph = symbolName ? renderer::symbolGlyph(*symbolName) : 0;
+  const auto icon = glyph == 0 ? std::wstring() : std::wstring(L"<FontIcon Glyph=\"") + glyph + L"\"" + look(fontSize + 2);
+  const auto xaml = L"<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><StackPanel Orientation=\"Horizontal\" Spacing=\"8\">" + icon +
+                    L"<TextBlock Text=\"{Binding}\"" + look(fontSize) + L"</StackPanel></DataTemplate>";
+  return mux::Markup::XamlReader::Load(xaml).as<mux::DataTemplate>();
+}
 } // namespace
 
 HybridDesktopPopUpButton::HybridDesktopPopUpButton() {
@@ -117,9 +135,9 @@ void HybridDesktopPopUpButton::fill() {
         item.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
         mux::Automation::AutomationProperties::SetAccessibilityView(item, mux::Automation::Peers::AccessibilityView::Raw);
       } else {
-        const auto content = labelContent(option.label, option.symbolName, metrics.fontSize);
-        measured(content);
-        item.Content(content);
+        measured(labelContent(option.label, option.symbolName, metrics.fontSize));
+        item.Content(winrt::box_value(renderer::toHString(option.label)));
+        item.ContentTemplate(optionTemplate(option.symbolName, metrics.fontSize));
         item.IsEnabled(!option.disabled.value_or(false));
         mux::Automation::AutomationProperties::SetName(item, renderer::toHString(option.label));
       }

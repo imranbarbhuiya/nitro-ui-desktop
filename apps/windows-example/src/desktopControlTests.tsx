@@ -5,7 +5,7 @@ import {
   type DesktopWindow, type SelectOption, type SourceListItem, type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
 import { createSplitNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { renderRoot, Text, useRootContext, View, ViewController } from 'nitro-ui-renderer'
+import { renderRoot, ScrollView, ScrollViewContent, Text, useRootContext, View, ViewController } from 'nitro-ui-renderer'
 import { probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
@@ -182,7 +182,7 @@ function subscribeToTagText(changed: () => void) {
 function EdgeScene() {
   const theme = useExampleTheme()
   const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true, disabled: false, section: true })
-  const [values, setValues] = useState({ free: '', plain: '', tag: '', query: '', find: 'AB', once: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
+  const [values, setValues] = useState({ free: '', plain: '', tag: '', query: '', find: 'AB', once: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening, folder: 'archive' })
   const set = <Key extends keyof typeof values>(key: Key) => (value: (typeof values)[Key]) => {
     state.log += `${key}=${JSON.stringify(value)}|`
     setValues((current) => ({ ...current, [key]: value }))
@@ -257,6 +257,12 @@ function EdgeScene() {
           <DatePicker timestampMs={values.date} maxTimestampMs={settings.lastDay} mode="time" accessibilityLabel="Edge time" onValueChange={set('date')} />
           <DatePicker timestampMs={values.date} maxTimestampMs={settings.lastDay} accessibilityLabel="Edge date" onValueChange={set('date')} />
         </View>
+        <ScrollView layout={{ height: 34 }}>
+          <ScrollViewContent layout={row}>
+            <PopUpButton options={folders} selectedId={values.folder} accessibilityLabel="Scrolled pop-up" onSelect={set('folder')} />
+            <PopUpButton options={[{ id: 'none', label: 'No badge' }, { id: 'one', label: 'One' }]} selectedId="none" accessibilityLabel="Scrolled plain pop-up" />
+          </ScrollViewContent>
+        </ScrollView>
         <View layout={{ ...row, alignItems: 'flex-start' }}>
           <DatePicker
             timestampMs={values.calendar} maxTimestampMs={settings.lastDay} pickerStyle="graphical" accessibilityLabel="Edge calendar" onValueChange={set('calendar')}
@@ -340,7 +346,7 @@ export const desktopControlActions = {
   },
   desktopControlsEdges() {
     state.log = state.settings = tagText = ''
-    edges = createDesktopWindow({ title: 'Nitro control edges', width: 760, height: 760 }, () => <EdgeScene />)
+    edges = createDesktopWindow({ title: 'Nitro control edges', width: 760, height: 808 }, () => <EdgeScene />)
   },
   desktopControlsEdgeToolbar(toolbar = 0) { edge({ toolbar }) },
   desktopControlsLastDay(day = 0) { edge({ lastDay: day === 0 ? undefined : new Date(2026, 4, day, 12).getTime() }) },
