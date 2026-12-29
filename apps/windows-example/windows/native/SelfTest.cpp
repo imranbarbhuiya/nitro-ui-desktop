@@ -5631,14 +5631,8 @@ private:
 
   void checkPresentAtReload(Done done) {
     // A present still animating when the runtime reloads: its completion runs once, before the old runtime goes.
-    auto window = AppHost::rootWindow();
-    if (window == nullptr) {
-      done();
-      return;
-    }
     const auto stats = margelo::nitro::renderer::HybridViewController::completionStats();
     const size_t reloads = AppHost::reloadCount();
-    window.reset();
     HybridAnimator::overrideAnimationsEnabled(true);
     const auto present = actInJs("presentOverRoot", {1});
     const bool running = SheetHost::animatingCount() > 0;
