@@ -27,6 +27,7 @@ extension SelfTestRunner {
     await runAnimatedFrameChecks(contentView: contentView)
     await runAnimatedCornerRadiusCheck(contentView: contentView)
     await runRejectedAnimatedShadowsCheck(contentView: contentView)
+    await runPresentedControllerTeardownCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
     await runAnimationFramesPauseWhileHiddenCheck(window: window)
@@ -517,6 +518,57 @@ extension SelfTestRunner {
       detail: "before=\(before) afterInvalid=\(afterInvalid) afterValid=\(afterValid)"
     )
     await sleepMs(60)
+  }
+
+  // MARK: - Teardown
+
+  /// Tearing a window down also strips the controllers inside a presented controller.
+  private func runPresentedControllerTeardownCheck(contentView: NSView) async {
+    let name = "viewFixes.teardownReachesPresentedControllers"
+    let views = await buildOnStage("""
+      const ViewController = native('ViewController');
+      const controllers = ['root', 'modal', 'inner'].map(() => new ViewController());
+      const tap = new (native('TapGestureRecognizer'))();
+      controllers[2].view.setGestureRecognizers([tap]);
+      for (const controller of controllers) stage.appendChild(controller.view);
+      Object.assign(keep, { controllers, tap });
+      """, in: contentView)
+    let controllers = views.compactMap { $0.nextResponder as? NSViewController }
+    guard controllers.count == 3 else {
+      record(name, passed: false, detail: "controllers=\(controllers.count)")
+      clearStage(views)
+      return
+    }
+    for view in views {
+      view.removeFromSuperview()
+    }
+    let (root, modal, inner) = (controllers[0], controllers[1], controllers[2])
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = root
+    modal.addChild(inner)
+    modal.view.addSubview(inner.view)
+    _ = evalJS("""
+    (function() {
+      const [root, modal] = globalThis.__vfKeep.controllers;
+      root.present(modal, false, () => {});
+      return 'ok';
+    })();
+    """)
+    await sleepMs(60)
+    let presented = root.presentedViewControllers?.contains(modal) ?? false
+    let recognizersBefore = inner.view.gestureRecognizers.count
+    NitroWindowTeardown.teardown(window)
+    let recognizersAfter = inner.view.gestureRecognizers.count
+    let stillPresented = !(root.presentedViewControllers ?? []).isEmpty
+    record(
+      name,
+      passed: presented && recognizersBefore == 1 && recognizersAfter == 0 && !stillPresented,
+      detail: "presented=\(presented) recognizers=\(recognizersBefore)->\(recognizersAfter) stillPresented=\(stillPresented)"
+    )
+    _ = evalJS("globalThis.__vfKeep = undefined; 'ok'")
   }
 
   // MARK: - Animator
