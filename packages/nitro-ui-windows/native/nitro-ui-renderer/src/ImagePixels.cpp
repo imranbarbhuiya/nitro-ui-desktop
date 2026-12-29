@@ -852,15 +852,7 @@ SharedPixels cropped(const Pixels& pixels, uint32_t left, uint32_t top, uint32_t
 }
 
 SharedPixels mirrored(const Pixels& pixels) {
-  auto result = allocate(pixels.width, pixels.height);
-  for (uint32_t row = 0; row < pixels.height; row++) {
-    const auto* from = pixels.data.data() + static_cast<size_t>(row) * stride(pixels.width);
-    auto* to = result->data.data() + static_cast<size_t>(row) * stride(pixels.width);
-    for (uint32_t column = 0; column < pixels.width; column++) {
-      std::copy(from + static_cast<size_t>(column) * 4, from + static_cast<size_t>(column) * 4 + 4, to + static_cast<size_t>(pixels.width - 1 - column) * 4);
-    }
-  }
-  return result;
+  return oriented(pixels, 2);
 }
 
 SharedPixels composited(const Pixels& base, const Pixels& top, double x, double y, double width, double height) {
