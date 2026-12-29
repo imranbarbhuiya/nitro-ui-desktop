@@ -746,15 +746,17 @@ struct Host {
     timer.IsRepeating(false);
     timer.Tick([this, pending = std::move(task)](auto const& sender, auto&&) mutable {
       sender.Stop();
-      // Nothing keeps the timer, or what the task captured, once it has fired.
+      // Held until this Tick is over: `sender` is no reference of its own, and the task can clear `timers` (shutdown).
+      // What the task captured goes once it ran.
+      const winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer = sender;
       const auto task = std::move(pending);
-      std::erase(timers, sender);
       // An exception (a std::exception or a winrt::hresult_error) must not unwind into XAML's timer dispatch.
       try {
         task();
       } catch (...) {
         nitroui::UncaughtErrorReporter::report(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
       }
+      queue.TryEnqueue([this, timer] { std::erase(timers, timer); });
     });
     timer.Start();
     timers.push_back(timer);

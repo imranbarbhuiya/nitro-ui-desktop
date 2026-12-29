@@ -19560,8 +19560,13 @@ private:
     auto captured = std::make_shared<bool>(false);
     const std::weak_ptr<bool> held = captured;
     AppHost::after(0, [captured = std::move(captured)] { *captured = true; });
+    static constexpr int kDelayed = 50;
+    auto ran = std::make_shared<int>(0);
+    for (int delay = 1; delay <= kDelayed; ++delay) {
+      AppHost::after(delay, [ran] { ++*ran; });
+    }
     const auto error = actInJs("timersWhileBusy", {});
-    waitUntil([] { return probeBool("timers.finished"); }, [this, done, held, error](bool met) {
+    waitUntil([] { return probeBool("timers.finished"); }, [this, done, held, ran, error](bool met) {
       const auto counts = format("%.0f cancelled frame callbacks and %.0f cancelled timeouts ran, the interval %.0f times", probeNumber("timers.cancelledFrames"),
                                  probeNumber("timers.cancelledTimeouts"), probeNumber("timers.intervals")) +
                           error + waited(met);
@@ -19570,7 +19575,10 @@ private:
       record("timers: an interval that fell due many times while JS was busy runs once for them", met && probeNumber("timers.intervals") >= 1 && probeNumber("timers.intervals") <= 2,
              counts);
       record("timers: the host lets go of a delayed task once it ran", met && held.expired(), held.expired() ? "released" : "still held");
-      done();
+      waitUntil([ran] { return *ran == kDelayed; }, [this, done, ran](bool met) {
+        record("timers: the host's delayed tasks run while later ones wait", met, format("%d of %d ran", *ran, kDelayed) + waited(met));
+        done();
+      });
     });
   }
 
