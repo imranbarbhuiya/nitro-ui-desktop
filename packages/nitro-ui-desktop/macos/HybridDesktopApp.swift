@@ -9,11 +9,11 @@ private final class DesktopAppState {
   nonisolated(unsafe) static let shared = DesktopAppState()
 
   var shouldQuitHandler: (any Callback<(), Bool>)?
-  var openFilesListeners: [UUID: any Callback<[String], Void>] = [:]
-  var openUrlListeners: [UUID: any Callback<String, Void>] = [:]
-  var secondInstanceListeners: [UUID: any Callback<[String], Void>] = [:]
-  var screenListeners: [UUID: any Callback<[DisplayInfo], Void>] = [:]
-  var powerListeners: [UUID: any Callback<PowerEventType, Void>] = [:]
+  var openFilesListeners = OrderedListeners<any Callback<[String], Void>>()
+  var openUrlListeners = OrderedListeners<any Callback<String, Void>>()
+  var secondInstanceListeners = OrderedListeners<any Callback<[String], Void>>()
+  var screenListeners = OrderedListeners<any Callback<[DisplayInfo], Void>>()
+  var powerListeners = OrderedListeners<any Callback<PowerEventType, Void>>()
   /// Opened files and URLs that arrived while no listener of that kind was registered.
   private let openFilesEvents = EventQueue<[String]>()
   private let openUrlEvents = EventQueue<String>()
@@ -58,14 +58,14 @@ private final class DesktopAppState {
   }
 
   func removeScreenListener(_ token: UUID) {
-    screenListeners.removeValue(forKey: token)
+    screenListeners.remove(token)
     if screenListeners.isEmpty {
       removeScreenObserver()
     }
   }
 
   func removePowerListener(_ token: UUID) {
-    powerListeners.removeValue(forKey: token)
+    powerListeners.remove(token)
     if powerListeners.isEmpty {
       removePowerObservers()
     }
@@ -105,15 +105,11 @@ private final class DesktopAppState {
   }
 
   private func emitOpenFiles(_ files: [String]) {
-    for listener in openFilesListeners.values {
-      do { try listener.callSync(files) } catch { DesktopErrorHandler.report(error) }
-    }
+    openFilesListeners.forEach { try $0.callSync(files) }
   }
 
   private func emitOpenUrl(_ url: String) {
-    for listener in openUrlListeners.values {
-      do { try listener.callSync(url) } catch { DesktopErrorHandler.report(error) }
-    }
+    openUrlListeners.forEach { try $0.callSync(url) }
   }
 
   /// Delivers files opened before the first `onOpenFiles` listener (for example at launch),
@@ -154,9 +150,7 @@ private final class DesktopAppState {
     ) { [weak self] _ in
       guard let self else { return }
       let screens = Self.currentScreens()
-      for listener in self.screenListeners.values {
-        do { try listener.callSync(screens) } catch { DesktopErrorHandler.report(error) }
-      }
+      self.screenListeners.forEach { try $0.callSync(screens) }
     }
   }
 
@@ -174,9 +168,7 @@ private final class DesktopAppState {
     for (name, eventType) in pairs {
       let observer = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         guard let self else { return }
-        for listener in self.powerListeners.values {
-          do { try listener.callSync(eventType) } catch { DesktopErrorHandler.report(error) }
-        }
+        self.powerListeners.forEach { try $0.callSync(eventType) }
       }
       powerObservers.append(observer)
     }
@@ -221,9 +213,7 @@ private final class DesktopAppState {
       guard let self else { return }
       // Any process in the login session can post this notification, so `args` is untrusted.
       let args = (notification.userInfo?["args"] as? [String]) ?? []
-      for listener in self.secondInstanceListeners.values {
-        do { try listener.callSync(args) } catch { DesktopErrorHandler.report(error) }
-      }
+      self.secondInstanceListeners.forEach { try $0.callSync(args) }
     }
     return true
   }
@@ -359,30 +349,27 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnSecondInstanceListener(listener: any Callback<[String], Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    DesktopAppState.shared.secondInstanceListeners[token] = listener
+    let token = DesktopAppState.shared.secondInstanceListeners.add(listener)
     return DesktopSubscription(remove: .native {
-      DesktopAppState.shared.secondInstanceListeners.removeValue(forKey: token)
+      DesktopAppState.shared.secondInstanceListeners.remove(token)
     })
   }
 
   static func addOnOpenFilesListener(listener: any Callback<[String], Void>) throws -> DesktopSubscription {
     try DesktopAppState.shared.installHostHandlers(for: "DesktopApp.onOpenFiles")
-    let token = UUID()
-    DesktopAppState.shared.openFilesListeners[token] = listener
+    let token = DesktopAppState.shared.openFilesListeners.add(listener)
     DesktopAppState.shared.flushPendingOpenFiles()
     return DesktopSubscription(remove: .native {
-      DesktopAppState.shared.openFilesListeners.removeValue(forKey: token)
+      DesktopAppState.shared.openFilesListeners.remove(token)
     })
   }
 
   static func addOnOpenUrlListener(listener: any Callback<String, Void>) throws -> DesktopSubscription {
     try DesktopAppState.shared.installHostHandlers(for: "DesktopApp.onOpenUrl")
-    let token = UUID()
-    DesktopAppState.shared.openUrlListeners[token] = listener
+    let token = DesktopAppState.shared.openUrlListeners.add(listener)
     DesktopAppState.shared.flushPendingOpenUrls()
     return DesktopSubscription(remove: .native {
-      DesktopAppState.shared.openUrlListeners.removeValue(forKey: token)
+      DesktopAppState.shared.openUrlListeners.remove(token)
     })
   }
 
@@ -444,8 +431,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
 
   static func addOnScreensChangedListener(listener: any Callback<[DisplayInfo], Void>) throws -> DesktopSubscription {
     DesktopAppState.shared.ensureScreenObserver()
-    let token = UUID()
-    DesktopAppState.shared.screenListeners[token] = listener
+    let token = DesktopAppState.shared.screenListeners.add(listener)
     return DesktopSubscription(remove: .native {
       DesktopAppState.shared.removeScreenListener(token)
     })
@@ -453,8 +439,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
 
   static func addOnPowerEventListener(listener: any Callback<PowerEventType, Void>) throws -> DesktopSubscription {
     DesktopAppState.shared.ensurePowerObservers()
-    let token = UUID()
-    DesktopAppState.shared.powerListeners[token] = listener
+    let token = DesktopAppState.shared.powerListeners.add(listener)
     return DesktopSubscription(remove: .native {
       DesktopAppState.shared.removePowerListener(token)
     })
