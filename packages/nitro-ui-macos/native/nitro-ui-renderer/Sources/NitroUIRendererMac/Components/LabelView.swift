@@ -12,7 +12,6 @@ private let labelBitmapInfo: UInt32 =
 /// Immutable resolved text styling shared across labels with identical typography props.
 final class LabelResolvedStyle {
   let font: NSFont
-  let color: NSColor
   let lineHeight: CGFloat?
   let defaultLineHeight: CGFloat
   let textKitAttributes: [NSAttributedString.Key: Any]
@@ -26,7 +25,6 @@ final class LabelResolvedStyle {
     paragraphStyle: NSParagraphStyle
   ) {
     self.font = font
-    self.color = color
     self.lineHeight = lineHeight
     let fontMetricsHeight = max(0, font.ascender - font.descender + font.leading)
     self.defaultLineHeight = fontMetricsHeight
