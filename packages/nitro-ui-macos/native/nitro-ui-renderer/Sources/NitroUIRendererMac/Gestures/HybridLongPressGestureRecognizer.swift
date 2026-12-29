@@ -182,10 +182,8 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
   var minimumPressDuration: Double {
     get { gestureRecognizer.minimumPressDuration }
     set {
-      do {
-        gestureRecognizer.minimumPressDuration = try gestureLength(newValue, name: "minimumPressDuration")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureLength(newValue, name: "minimumPressDuration") {
+        gestureRecognizer.minimumPressDuration = value
       }
     }
   }
@@ -193,10 +191,8 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
   var allowableMovement: Double {
     get { Double(gestureRecognizer.allowableMovement) }
     set {
-      do {
-        gestureRecognizer.allowableMovement = CGFloat(try gestureLength(newValue, name: "allowableMovement"))
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureLength(newValue, name: "allowableMovement") {
+        gestureRecognizer.allowableMovement = CGFloat(value)
       }
     }
   }
@@ -204,10 +200,8 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
   var numberOfTapsRequired: Double {
     get { Double(gestureRecognizer.numberOfTapsRequired) }
     set {
-      do {
-        gestureRecognizer.numberOfTapsRequired = try gestureCount(newValue, atLeast: 0, name: "numberOfTapsRequired")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureCount(newValue, atLeast: 0, name: "numberOfTapsRequired") {
+        gestureRecognizer.numberOfTapsRequired = value
       }
     }
   }
@@ -215,10 +209,8 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
   var numberOfTouchesRequired: Double {
     get { Double(gestureRecognizer.numberOfTouchesRequired) }
     set {
-      do {
-        gestureRecognizer.numberOfTouchesRequired = try gestureCount(newValue, atLeast: 1, name: "numberOfTouchesRequired")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureCount(newValue, atLeast: 1, name: "numberOfTouchesRequired") {
+        gestureRecognizer.numberOfTouchesRequired = value
       }
     }
   }

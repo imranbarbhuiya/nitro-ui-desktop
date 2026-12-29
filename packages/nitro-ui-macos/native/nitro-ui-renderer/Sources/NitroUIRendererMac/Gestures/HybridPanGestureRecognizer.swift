@@ -184,10 +184,8 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
   var maximumNumberOfTouches: Double {
     get { Double(gestureRecognizer.maximumNumberOfTouches) }
     set {
-      do {
-        gestureRecognizer.maximumNumberOfTouches = try gestureCount(newValue, atLeast: 0, name: "maximumNumberOfTouches")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureCount(newValue, atLeast: 0, name: "maximumNumberOfTouches") {
+        gestureRecognizer.maximumNumberOfTouches = value
       }
     }
   }
@@ -195,10 +193,8 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
   var minimumNumberOfTouches: Double {
     get { Double(gestureRecognizer.minimumNumberOfTouches) }
     set {
-      do {
-        gestureRecognizer.minimumNumberOfTouches = try gestureCount(newValue, atLeast: 0, name: "minimumNumberOfTouches")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureCount(newValue, atLeast: 0, name: "minimumNumberOfTouches") {
+        gestureRecognizer.minimumNumberOfTouches = value
       }
     }
   }

@@ -23,19 +23,23 @@ extension HybridGestureRecognizer where Recognizer: NitroShouldBeginRecognizer {
   }
 }
 
-/// Rejects NaN from JS for a gesture length or duration.
-func gestureLength(_ value: Double, name: String) throws -> Double {
-  guard !value.isNaN else {
-    throw RuntimeError("\(name) must be a number, got NaN.")
-  }
+/// Reports NaN from JS for the gesture number `name`.
+private func isGestureNumber(_ value: Double, name: String) -> Bool {
+  guard value.isNaN else { return true }
+  UIErrorHandler.report(RuntimeError("\(name) must be a number, got NaN."))
+  return false
+}
+
+/// A gesture length or duration from JS. For NaN it reports an error and returns nil.
+func gestureLength(_ value: Double, name: String) -> Double? {
+  guard isGestureNumber(value, name: name) else { return nil }
   return max(0, value)
 }
 
-/// Converts a JS count to an `Int` without trapping on NaN or values outside `Int`'s range.
-func gestureCount(_ value: Double, atLeast minimum: Int, name: String) throws -> Int {
-  guard !value.isNaN else {
-    throw RuntimeError("\(name) must be a number, got NaN.")
-  }
+/// Converts a JS count to an `Int` without trapping on values outside `Int`'s range. For NaN it reports an error and
+/// returns nil.
+func gestureCount(_ value: Double, atLeast minimum: Int, name: String) -> Int? {
+  guard isGestureNumber(value, name: name) else { return nil }
   // Bounded so that callers can add to the count.
   return Int(min(max(value, Double(minimum)), Double(Int32.max)))
 }
