@@ -30,7 +30,7 @@ declare global {
   var __nitroParityBridge: ParityTestBridge | undefined
 }
 
-let screenActions: ParityScreenActions = {
+const notMounted: ParityScreenActions = {
   pushDetail: () => {},
   pushHiddenHeader: () => {},
   openSheet: () => {},
@@ -39,17 +39,12 @@ let screenActions: ParityScreenActions = {
   stopAnimatedPropsTest: () => 'ok',
 }
 
+let screenActions = notMounted
+
 export function registerParityScreenActions(actions: ParityScreenActions): () => void {
   screenActions = actions
   return () => {
-    screenActions = {
-      pushDetail: () => {},
-      pushHiddenHeader: () => {},
-      openSheet: () => {},
-      goBack: () => {},
-      startAnimatedPropsTest: () => 'error:ParityScreen not mounted',
-      stopAnimatedPropsTest: () => 'ok',
-    }
+    screenActions = notMounted
   }
 }
 
