@@ -2978,21 +2978,15 @@ final class SelfTestRunner {
             mipmapLevel: 0
           )
 
-          let pixelBytes: [UInt8]
-          if host.isGeometryFlipped {
-            pixelBytes = bgra
-          } else {
-            var flipped = [UInt8](repeating: 0, count: bytesPerRow * height)
-            for row in 0 ..< height {
-              let srcStart = (height - 1 - row) * bytesPerRow
-              let dstStart = row * bytesPerRow
-              flipped.replaceSubrange(dstStart ..< (dstStart + bytesPerRow), with: bgra[srcStart ..< (srcStart + bytesPerRow)])
-            }
-            pixelBytes = flipped
+          var flipped = [UInt8](repeating: 0, count: bytesPerRow * height)
+          for row in 0 ..< height {
+            let srcStart = (height - 1 - row) * bytesPerRow
+            let dstStart = row * bytesPerRow
+            flipped.replaceSubrange(dstStart ..< (dstStart + bytesPerRow), with: bgra[srcStart ..< (srcStart + bytesPerRow)])
           }
 
           let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-          if let provider = CGDataProvider(data: Data(pixelBytes) as CFData),
+          if let provider = CGDataProvider(data: Data(flipped) as CFData),
              let cgImage = CGImage(
                width: width,
                height: height,
