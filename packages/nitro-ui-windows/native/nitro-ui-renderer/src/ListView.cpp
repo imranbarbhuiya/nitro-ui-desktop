@@ -580,27 +580,6 @@ void HybridListView::setOnScroll(const std::optional<OnScroll>& callback) {
 }
 
 void HybridListView::setHorizontal(bool horizontal) {
-  if (_horizontal != horizontal) {
-    _lastRange.reset();
-    // The shift was along the other axis: the rows are placed from the new axis' start, at the ScrollViewer's offset
-    // along it.
-    _shift = 0;
-    _foldInFlight.reset();
-    _pendingOffset.reset();
-    // A motion along the old axis is over, with whatever held it.
-    _moving = false;
-    _inputAhead = false;
-    _manipulating = false;
-    _scrollBarHeld = false;
-    auto scroller = listNative(*_native).scroller;
-    _offset = horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
-    _lastSyncOffset = _offset - (horizontal ? _padding.left : _padding.top);
-    // The window goes back to the content's origin, along either axis.
-    _windowBase = 0;
-    auto window = listNative(*_native).window;
-    controls::Canvas::SetLeft(window, 0);
-    controls::Canvas::SetTop(window, 0);
-  }
   _horizontal = horizontal;
   updateScrollBars();
 }
