@@ -7756,11 +7756,7 @@ private:
   void checkListKeyboard(Done done) {
     // From the top, where the rows in view measured themselves: Page Down goes exactly a viewport down (the rows above
     // the new view are the measured ones it left), End reaches the end on the first press, Home the start.
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil(listStill(), [this, done](bool top) {
+    listToTop([this, done](bool top) {
       bringToFront();
       const std::string unready = clearTextFocus();
       const bool focused = focusList();
@@ -11585,11 +11581,7 @@ private:
     // Pressed on row 1, then wheeled until row 1 left the list and its cell went to the pool (and may show another row),
     // then released: not a tap, on any row. A click after it is one, on the row it lands on.
     const std::string name = "list: a press held while the wheel scrolls its row out of the list ends without a tap; a click after it taps its row";
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil(listStill(), [this, done, name](bool ready) {
+    listToTop([this, done, name](bool ready) {
       auto* list = bigList();
       auto cell = list == nullptr ? nullptr : list->cellAt(1);
       if (cell == nullptr) {
@@ -11716,11 +11708,7 @@ private:
       const std::string name = "list: without refreshControl, a vertical touch drag scrolls the list";
       actInJs("listBigRefresh", {0});
       waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()); }, [this, done, name](bool unwrapped) {
-        auto* list = bigList();
-        if (list != nullptr) {
-          list->scrollTo(0, false);
-        }
-        waitUntil(listStill(), [this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
+        listToTop([this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
       });
     });
   }
@@ -12386,11 +12374,7 @@ private:
     const std::string name = "list: refreshControl given back in the middle of a touch pull: nothing fails, the rows end in place, and the list is wrapped again";
     actInJs("listBigRefresh", {0});
     waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()) && listSettled(bigList()); }, [this, done, name](bool away) {
-      auto* list = bigList();
-      if (list != nullptr) {
-        list->scrollTo(0, false);
-      }
-      waitUntil(listStill(), [this, done, name, away](bool top) {
+      listToTop([this, done, name, away](bool top) {
         auto* list = bigList();
         if (list == nullptr) {
           record(name, false, "no list");
@@ -12760,11 +12744,7 @@ private:
     // An animated insert at the top, and a jump away while its fades and slides run: the cells that go back to their
     // pools stop animating (they would fade or slide the rows they show next).
     HybridAnimator::overrideAnimationsEnabled(true);
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil(listStill(), [this, done](bool top) {
+    listToTop([this, done](bool top) {
       const double count = probeNumber("list.count");
       const auto before = ListView::stats();
       auto seen = std::make_shared<std::pair<bool, size_t>>(false, 0);
@@ -12786,11 +12766,7 @@ private:
                    top && inserted && seen->first && seen->second == 0 && error.empty(),
                    format("insert animating at the jump %s; %zu animations on pooled cells; ", seen->first ? "yes" : "no", seen->second) + listState(bigList()) +
                        error + waited(inserted));
-            auto* list = bigList();
-            if (list != nullptr) {
-              list->scrollTo(0, false);
-            }
-            waitUntil(listStill(), [this, done, count](bool) {
+            listToTop([this, done, count](bool) {
               listChange("listRemove", {2}, count, [] { return cellText(2).find("Row 2 ") != std::string::npos; }, [done](bool, size_t, size_t) { done(); });
             });
           });
@@ -12841,11 +12817,7 @@ private:
                  ready && focused && removed && added && outside && same,
                  "without: " + removedText + (outside ? ", out of the container" : ", still in a container") + "; with it again: " + addedText + "; " +
                      (first == nullptr ? "no container before" : again == nullptr ? "no container after" : same ? "the same container" : "a new container"));
-          auto* list = bigList();
-          if (list != nullptr) {
-            list->scrollTo(0, false);
-          }
-          waitUntil(listStill(), [done](bool) { done(); });
+          listToTop([done](bool) { done(); });
         });
       });
     });
