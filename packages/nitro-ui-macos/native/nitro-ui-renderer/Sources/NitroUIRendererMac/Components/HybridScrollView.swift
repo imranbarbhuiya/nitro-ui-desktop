@@ -49,7 +49,6 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
   private var hasAppliedNonIdentityTransform = false
   private var deferredLabels: [WeakDeferredLabel] = []
   private var deferredBoundsObserver: NSObjectProtocol?
-  private var previousPostsBoundsChanged: Bool?
   private var isCountedActive = false
   private var isCountedUnscheduled = false
   private var isFlushScheduled = false
@@ -90,10 +89,6 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     guard deferredLabels.isEmpty, let observer = deferredBoundsObserver else { return }
     NotificationCenter.default.removeObserver(observer)
     deferredBoundsObserver = nil
-    if let previous = previousPostsBoundsChanged {
-      contentView.postsBoundsChangedNotifications = previous || onScroll != nil
-      previousPostsBoundsChanged = nil
-    }
   }
 
   func registerDeferredLabel(_ label: LabelView) {
@@ -107,8 +102,6 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     label.deferredScrollView = self
     deferredLabels.append(WeakDeferredLabel(label: label))
     if deferredBoundsObserver == nil {
-      previousPostsBoundsChanged = contentView.postsBoundsChangedNotifications
-      contentView.postsBoundsChangedNotifications = true
       deferredBoundsObserver = NotificationCenter.default.addObserver(
         forName: NSView.boundsDidChangeNotification,
         object: contentView,

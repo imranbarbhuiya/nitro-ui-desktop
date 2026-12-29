@@ -93,8 +93,7 @@ extension SelfTestRunner {
       detail: "moved to \(movedAfterRemoval), events=\(describe(afterRemoval))"
     )
 
-    // Setting a callback again turns posting back on, whatever turned it off while there was none
-    // (ScrollView's deferred-label cleanup restores the value it found).
+    // Setting a callback again turns posting back on, whatever turned it off while there was none.
     scrollView.contentView.postsBoundsChangedNotifications = false
     _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(true); 'ok'")
     await settle(window: window, contentView: contentView)
