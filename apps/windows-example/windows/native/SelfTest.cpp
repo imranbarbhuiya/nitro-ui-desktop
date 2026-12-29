@@ -662,10 +662,6 @@ POINT screenPoint(const winrt::Microsoft::UI::Xaml::UIElement& element, HWND win
   return result;
 }
 
-#ifndef PW_RENDERFULLCONTENT
-#define PW_RENDERFULLCONTENT 0x00000002
-#endif
-
 /**
  The client area of `window` as composed, Composition visuals included (RenderTargetBitmap leaves those out): 0xRRGGBB
  pixels, row by row from the top. Empty if the window could not be printed. Reads only this app's own window.
