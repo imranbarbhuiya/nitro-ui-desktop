@@ -43,7 +43,6 @@ extension SelfTestRunner {
       window.displayIfNeeded()
       CATransaction.flush()
       await sleepMs(60)
-      autoreleasepool {}
     }
     let toolbarDetached = window.toolbar == nil
     let stillAlive = weakRefs.compactMap { name, box -> String? in
@@ -520,7 +519,6 @@ extension SelfTestRunner {
     for _ in 0 ..< 8 {
       await sleepMs(60)
       _ = evalJS("if (typeof gc === 'function') gc(); 'ok'")
-      autoreleasepool {}
     }
     window.setContentSize(NSSize(width: 760, height: 560))
     record(

@@ -2402,7 +2402,6 @@ final class SelfTestRunner {
     for _ in 0 ..< 10 {
       delegate.activeRuntime?.handleMemoryPressure()
       await sleepMs(40)
-      autoreleasepool {}
     }
     let wave1CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
     let wave1AfterOpen = (wave1CloseDict["openCount"] as? Int) ?? -1
@@ -2420,7 +2419,6 @@ final class SelfTestRunner {
     for _ in 0 ..< 10 {
       delegate.activeRuntime?.handleMemoryPressure()
       await sleepMs(40)
-      autoreleasepool {}
     }
     let wave2CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
     let wave2AfterOpen = (wave2CloseDict["openCount"] as? Int) ?? -1
@@ -2552,10 +2550,9 @@ final class SelfTestRunner {
   private func runReloadLifecycleCheck() async {
     guard let boxes = await triggerReloadAndCaptureWeakRefs() else { return }
 
-    // Drain main runloop & autorelease pools so AppKit releases torn-down window/views.
+    // Let the main run loop turn a few times so AppKit releases the torn-down window and views.
     for _ in 0 ..< 10 {
       await sleepMs(60)
-      autoreleasepool {}
     }
 
     let runtimeReleased = boxes.runtime.value == nil
