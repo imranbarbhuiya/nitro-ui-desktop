@@ -25,18 +25,6 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
 	);
 }
 
-export function CopyCommand({ command }: { readonly command: string }) {
-	return (
-		<div className="cmd">
-			<span aria-hidden="true" className="prompt">
-				$
-			</span>
-			<span className="text">{command}</span>
-			<CopyButton label={`Copy ${command}`} text={command} />
-		</div>
-	);
-}
-
 /** A shell snippet with a Copy button in its corner. */
 export function CopyBlock({ code, label }: { readonly code: string; readonly label: string }) {
 	return (

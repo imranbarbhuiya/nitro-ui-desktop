@@ -251,30 +251,6 @@
 		gap: 10px;
 		align-items: center;
 	}
-	.cmd {
-		display: inline-flex;
-		align-items: center;
-		background: var(--sunk);
-		border: 1px solid var(--line);
-		border-radius: var(--radius-md);
-		padding: 5px 5px 5px 14px;
-		font: 500 var(--text-sm) / 1 var(--mono);
-		max-width: 100%;
-	}
-	.cmd .prompt {
-		color: var(--faint);
-		margin-right: 8px;
-		user-select: none;
-	}
-	.cmd .text {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.cmd .copy {
-		margin-left: 14px;
-		flex: none;
-	}
 	.copy {
 		/* Wide enough for "Copied", so the button doesn't grow when its label changes. */
 		min-width: 4.6em;
@@ -2384,16 +2360,6 @@
 		.brand {
 			font-size: 17px;
 			gap: 8px;
-		}
-		.cmd {
-			font-size: var(--text-xs);
-			padding-left: 12px;
-		}
-		.cmd .prompt {
-			display: none;
-		}
-		.cmd .copy {
-			margin-left: 8px;
 		}
 		.cta .btn {
 			flex: 1 1 auto;
