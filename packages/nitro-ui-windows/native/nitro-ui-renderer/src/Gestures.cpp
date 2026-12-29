@@ -551,7 +551,7 @@ void GestureTracker::moved(WinView& view, const input::PointerRoutedEventArgs& a
       pan->_state = State::FAILED;
       continue;
     }
-    tracker.claim(view, pan);
+    tracker.claim(pan);
     deliver(*pan, State::BEGAN, self);
   }
 }
@@ -647,7 +647,7 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
           }
           if (fired && view._native->gestures != nullptr) {
             // Another tap on the same release, in this view or an ancestor, does not fire too.
-            tracker.claim(view, tap);
+            tracker.claim(tap);
             // The claim made this tap's rivals give up, not the tap: a press has one release.
           }
         }
@@ -945,7 +945,7 @@ std::vector<std::shared_ptr<WinGestureRecognizer>> GestureTracker::rivals() cons
   return result;
 }
 
-void GestureTracker::claim(WinView& view, const std::shared_ptr<WinGestureRecognizer>& winner) {
+void GestureTracker::claim(const std::shared_ptr<WinGestureRecognizer>& winner) {
   for (const auto& [id, point] : contacts) {
     sessions()[id].claims.push_back(winner);
   }
@@ -1182,7 +1182,7 @@ void GestureTracker::beginLongPresses(WinView& view) {
       longPress->fail();
       continue;
     }
-    claim(view, longPress);
+    claim(longPress);
     deliver(*longPress, State::BEGAN, self);
   }
   // Others are still waiting for longer delays.

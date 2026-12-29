@@ -101,7 +101,7 @@ private:
    `winner` began: it takes the pointers, and every other recognizer on them that may not recognize with it gives up
    (Cancelled if active, Failed otherwise).
    */
-  void claim(WinView& view, const std::shared_ptr<WinGestureRecognizer>& winner);
+  void claim(const std::shared_ptr<WinGestureRecognizer>& winner);
   /** Whether a gesture that claimed one of the pointers keeps `recognizer` from beginning. */
   bool blocked(WinGestureRecognizer& recognizer) const;
   /** Whether `recognizer` requires the failure of a gesture on these pointers that may still begin. */
