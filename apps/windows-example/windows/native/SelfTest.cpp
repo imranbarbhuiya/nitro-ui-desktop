@@ -14906,6 +14906,31 @@ private:
     return {entry, list, enclosingScroll(list)};
   }
 
+  /** The offsets of a pair's scroll views, {inner x, inner y, outer x, outer y}: 0 for one that is not there. */
+  static std::array<double, 4> scrollOffsets(const ScrollPair& pair) {
+    std::array<double, 4> now{};
+    if (pair.inner != nullptr) {
+      now[0] = pair.inner->native().scroller.HorizontalOffset();
+      now[1] = pair.inner->native().scroller.VerticalOffset();
+    }
+    if (pair.outer != nullptr) {
+      now[2] = pair.outer->native().scroller.HorizontalOffset();
+      now[3] = pair.outer->native().scroller.VerticalOffset();
+    }
+    return now;
+  }
+
+  /** Scrolls the pair's scroll views to their start, then `then`. */
+  void scrollToStart(std::function<ScrollPair()> find, Done then) {
+    const auto pair = find();
+    for (auto* view : {pair.inner, pair.outer}) {
+      if (view != nullptr) {
+        view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+      }
+    }
+    waitUntil([find] { return scrollOffsets(find()) == std::array<double, 4>{}; }, [then](bool) { then(); });
+  }
+
   /**
    A touch drag by `delta` points from the middle of `pair.start`: `outerAxis` expects the outer scroll view to scroll
    (the drag runs across the inner one's axis), otherwise the inner one.
@@ -14917,38 +14942,24 @@ private:
       next();
       return;
     }
-    for (auto* view : {pair.inner, pair.outer}) {
-      view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
-    }
-    const auto offsets = [find] {
+    scrollToStart(find, [this, name, find, delta, outerAxis, next] {
       const auto pair = find();
-      const auto& inner = pair.inner->native().scroller;
-      const auto& outer = pair.outer->native().scroller;
-      return std::array<double, 4>{inner.HorizontalOffset(), inner.VerticalOffset(), outer.HorizontalOffset(), outer.VerticalOffset()};
-    };
-    waitUntil(
-        [offsets] {
-          const auto now = offsets();
-          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
-        },
-        [this, name, find, delta, outerAxis, offsets, next](bool) {
-          const auto pair = find();
-          const auto start = pointIn(*pair.start, 0.5, 0.5);
-          gestureStep(name, pointerScript(PT_TOUCH, {start}, {pixels(delta.x), pixels(delta.y)}, 0, 20), next,
-                      [this, name, outerAxis, offsets](Done next) {
-                        // The scrolled offset: the axis the drag ran along, on the scroll view expected to take it.
-                        const auto scrolled = [offsets, outerAxis] {
-                          const auto now = offsets();
-                          return outerAxis ? std::max(now[2], now[3]) : std::max(now[0], now[1]);
-                        };
-                        waitUntil([scrolled] { return scrolled() > 100; }, [this, name, offsets, next](bool met) {
-                          const auto now = offsets();
-                          record(name, met,
-                                 format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
-                          next();
-                        });
-                      });
-        });
+      const auto start = pointIn(*pair.start, 0.5, 0.5);
+      gestureStep(name, pointerScript(PT_TOUCH, {start}, {pixels(delta.x), pixels(delta.y)}, 0, 20), next,
+                  [this, name, find, outerAxis](Done next) {
+                    // The scrolled offset: the axis the drag ran along, on the scroll view expected to take it.
+                    const auto scrolled = [find, outerAxis] {
+                      const auto now = scrollOffsets(find());
+                      return outerAxis ? std::max(now[2], now[3]) : std::max(now[0], now[1]);
+                    };
+                    waitUntil([scrolled] { return scrolled() > 100; }, [this, name, find, next](bool met) {
+                      const auto now = scrollOffsets(find());
+                      record(name, met,
+                             format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+                      next();
+                    });
+                  });
+    });
   }
 
   void checkNestedScrolls(Done done) {
@@ -14984,50 +14995,27 @@ private:
       next();
       return;
     }
-    for (auto* view : {pair.inner, pair.outer}) {
-      if (view != nullptr) {
-        view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+    scrollToStart(find, [this, name, find, tilt, expect, next] {
+      const auto start = pointIn(*find().start, 0.5, 0.5);
+      std::vector<MouseFrame> frames{{start, 0, {}}};
+      for (int notch = 0; notch < 3; ++notch) {
+        frames.push_back({start, static_cast<DWORD>(tilt ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL), {}, tilt ? WHEEL_DELTA : -WHEEL_DELTA});
       }
-    }
-    const auto offsets = [find] {
-      const auto pair = find();
-      std::array<double, 4> now{};
-      if (pair.inner != nullptr) {
-        now[0] = pair.inner->native().scroller.HorizontalOffset();
-        now[1] = pair.inner->native().scroller.VerticalOffset();
-      }
-      if (pair.outer != nullptr) {
-        now[2] = pair.outer->native().scroller.HorizontalOffset();
-        now[3] = pair.outer->native().scroller.VerticalOffset();
-      }
-      return now;
-    };
-    waitUntil(
-        [offsets] {
-          const auto now = offsets();
-          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
-        },
-        [this, name, find, tilt, expect, offsets, next](bool) {
-          const auto start = pointIn(*find().start, 0.5, 0.5);
-          std::vector<MouseFrame> frames{{start, 0, {}}};
-          for (int notch = 0; notch < 3; ++notch) {
-            frames.push_back({start, static_cast<DWORD>(tilt ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL), {}, tilt ? WHEEL_DELTA : -WHEEL_DELTA});
-          }
-          mouseStep(name, std::move(frames), next, [this, name, expect, offsets](Done next) {
-            // Wheel scrolling animates: judged once the offsets have stayed put for 150 ms.
-            auto settle = std::make_shared<Settle>(0);
-            waitUntil(
-                [offsets, expect, settle] {
-                  const auto now = offsets();
-                  return settle->settled(now[0] + now[1] + now[2] + now[3]) && expect(now);
-                },
-                [this, name, offsets, next](bool met) {
-                  const auto now = offsets();
-                  record(name, met, format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
-                  next();
-                });
-          });
-        });
+      mouseStep(name, std::move(frames), next, [this, name, find, expect](Done next) {
+        // Wheel scrolling animates: judged once the offsets have stayed put for 150 ms.
+        auto settle = std::make_shared<Settle>(0);
+        waitUntil(
+            [find, expect, settle] {
+              const auto now = scrollOffsets(find());
+              return settle->settled(now[0] + now[1] + now[2] + now[3]) && expect(now);
+            },
+            [this, name, find, next](bool met) {
+              const auto now = scrollOffsets(find());
+              record(name, met, format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+              next();
+            });
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- ScrollView
