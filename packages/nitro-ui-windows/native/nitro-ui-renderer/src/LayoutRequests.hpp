@@ -65,11 +65,7 @@ struct Stats {
   int mostLayoutPasses = 0;
   /** The requests made once that many passes had run (the pass limit), which wait for the queued task. */
   size_t limited = 0;
-  /**
-   The times the passes up to the limit were a layout runaway: views asked again in them, together at least half as
-   many times as the limit, and one of them three times or more, such as two views that resize each other from
-   `frameChanged`.
-   */
+  /** The times the passes up to the limit were a layout runaway (see `isRunaway`). */
   size_t repeated = 0;
   /** The runaways Debug builds reported: one for each set of view types. None in Release builds. */
   size_t reported = 0;
