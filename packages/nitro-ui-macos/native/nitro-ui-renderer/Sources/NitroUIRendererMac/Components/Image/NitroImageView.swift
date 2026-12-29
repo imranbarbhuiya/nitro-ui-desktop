@@ -218,17 +218,18 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
 
   func updateImageCornerRadius() {
     let styledLayer = styledContent.ensureLayer()
+    let apply = {
+      self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
+      self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
+      self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
+    }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let fromRadius = session.currentPresentedValue(
         for: imageContentLayer,
         keyPath: "cornerRadius",
         fallback: { imageContentLayer.cornerRadius }
       )
-      NitroAnimationContext.performApplyingModel {
-        self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
-        self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
-        self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
-      }
+      NitroAnimationContext.performApplyingModel(apply)
       let targetRadius = styledLayer.cornerRadius
       session.recordLayerChange(
         layer: imageContentLayer,
@@ -241,11 +242,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
       )
       return
     }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
-      self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
-      self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
-    }
+    NitroAnimationContext.performWithoutImplicitAnimations(apply)
   }
 
   var layerPropertiesFollowingBounds: [(layer: CALayer, keyPath: String)] {
@@ -262,6 +259,14 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
   private func updateImageLayerFrame() {
     let targetRect = styledContent.bounds
     let styledLayer = styledContent.ensureLayer()
+    let apply = {
+      self.imageContentLayer.frame = targetRect
+      self.tintAnimationLayer.frame = self.imageContentLayer.bounds
+      self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
+      self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
+      self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
+      self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
+    }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let fromBounds = session.currentPresentedValue(
         for: imageContentLayer,
@@ -273,14 +278,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
         keyPath: "position",
         fallback: { NSValue(point: imageContentLayer.position) }
       )
-      NitroAnimationContext.performApplyingModel {
-        self.imageContentLayer.frame = targetRect
-        self.tintAnimationLayer.frame = self.imageContentLayer.bounds
-        self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
-        self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
-        self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
-        self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
-      }
+      NitroAnimationContext.performApplyingModel(apply)
       let targetBounds = imageContentLayer.bounds
       let targetPos = imageContentLayer.position
       session.recordLayerChange(
@@ -307,14 +305,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
       )
       return
     }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      self.imageContentLayer.frame = targetRect
-      self.tintAnimationLayer.frame = self.imageContentLayer.bounds
-      self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
-      self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
-      self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
-      self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
-    }
+    NitroAnimationContext.performWithoutImplicitAnimations(apply)
   }
 
   private func updateContentGravity() {
