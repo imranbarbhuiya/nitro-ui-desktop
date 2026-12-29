@@ -14708,11 +14708,15 @@ private:
       next();
       return;
     }
-    const double taps = probeNumber("nesting.itemTaps");
-    const auto point = pointIn(*item, 0.5, 0.5);
-    const auto then = [this, name, taps](Done next) {
-      waitUntil([taps] { return probeNumber("nesting.itemTaps") == taps + 1; }, [this, next, name, taps](bool met) {
-        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.itemTaps")) + waited(met));
+    checkTapCounted(name, mouse, pointIn(*item, 0.5, 0.5), "nesting.itemTaps", next);
+  }
+
+  /** A click (`mouse`) or a touch tap at `point`: the probe number `counter` goes up by one. */
+  void checkTapCounted(const std::string& name, bool mouse, POINT point, const std::string& counter, Done next) {
+    const double taps = probeNumber(counter);
+    const auto then = [this, name, counter, taps](Done next) {
+      waitUntil([counter, taps] { return probeNumber(counter) == taps + 1; }, [this, next, name, counter, taps](bool met) {
+        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber(counter)) + waited(met));
         next();
       });
     };
@@ -14733,16 +14737,8 @@ private:
 
   void checkInputOwnTap(Done done) {
     // A tap recognizer set on a text field itself: its text box takes the press, and the tap still fires.
-    auto* input = nestingInput();
-    const double taps = probeNumber("nesting.inputTaps");
-    const std::string name = "nesting: a tap recognizer on a text field itself fires for a touch tap";
-    gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*input, 0.5, 0.5)}, {0, 0}, 2, 0), [this, done] { checkInputOwnClick(done); },
-                [this, name, taps](Done next) {
-                  waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps](bool met) {
-                    record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.inputTaps")) + waited(met));
-                    next();
-                  });
-                });
+    checkTapCounted("nesting: a tap recognizer on a text field itself fires for a touch tap", false, pointIn(*nestingInput(), 0.5, 0.5), "nesting.inputTaps",
+                    [this, done] { checkInputOwnClick(done); });
   }
 
   void checkInputOwnClick(Done done) {
@@ -14826,20 +14822,8 @@ private:
 
   /** A tap on the scroll view's content taps the view around the scroll view. */
   void checkOuterTap(const std::string& device, bool mouse, Done next) {
-    const double taps = probeNumber("nesting.outerTaps");
-    const std::string name = "nesting: a " + device + " tap inside a scroll view's content taps the view around it";
-    const auto point = pointIn(*nestingLine(), 0.5, 0.5);
-    const auto then = [this, name, taps](Done next) {
-      waitUntil([taps] { return probeNumber("nesting.outerTaps") == taps + 1; }, [this, next, name, taps](bool met) {
-        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.outerTaps")) + waited(met));
-        next();
-      });
-    };
-    if (mouse) {
-      mouseStep(name, mouseClick(point), next, then);
-    } else {
-      gestureStep(name, pointerScript(PT_TOUCH, {point}, {0, 0}, 2, 0), next, then);
-    }
+    checkTapCounted("nesting: a " + device + " tap inside a scroll view's content taps the view around it", mouse, pointIn(*nestingLine(), 0.5, 0.5),
+                    "nesting.outerTaps", std::move(next));
   }
 
   /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
