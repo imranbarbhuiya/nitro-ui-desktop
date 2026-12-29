@@ -8115,18 +8115,7 @@ private:
   /** Every cell in view of the long list is as wide as its viewport. */
   static bool cellsFitWidth() {
     auto* list = bigList();
-    if (list == nullptr || !listSettled(list)) {
-      return false;
-    }
-    const auto metrics = list->metrics();
-    const double width = list->frame().width;
-    for (int64_t index = metrics.firstVisible; index <= metrics.lastVisible; ++index) {
-      auto cell = list->cellAt(static_cast<size_t>(index));
-      if (cell == nullptr || std::abs(cell->frame().width - width) > 0.5) {
-        return false;
-      }
-    }
-    return true;
+    return listSettled(list) && cellsWide(list, list->frame().width);
   }
 
   /** The window's content size before the list checks narrow it. */
