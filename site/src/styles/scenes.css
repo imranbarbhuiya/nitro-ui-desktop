@@ -16,10 +16,6 @@
 	box-shadow: 0 30px 70px -44px rgba(0, 0, 0, 0.7);
 }
 
-.scene-frame[hidden] {
-	display: none;
-}
-
 /* Before a scene loads the desk holds its place at the drawn size. */
 .scene-desk-empty {
 	aspect-ratio: 640 / 340;
@@ -168,17 +164,6 @@
 .s-desk {
 	position: absolute;
 	inset: 0;
-}
-
-.s-placeholder {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	zoom: 0.72;
-}
-
-.s-placeholder div {
-	display: flex;
 }
 
 .s-win {

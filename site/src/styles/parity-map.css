@@ -307,10 +307,6 @@
 	color: var(--color-fd-popover-foreground);
 }
 
-.pm-pop[hidden] {
-	display: none;
-}
-
 /* The pointer to the square. */
 .pm-pop::before {
 	position: absolute;

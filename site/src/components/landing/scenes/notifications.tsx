@@ -108,9 +108,7 @@ export default function NotificationsScene({ log, runs }: SceneProps) {
 					onMove={(dx, dy) => move(window.id, dx, dy)}
 					window={window}
 				>
-					<div className="s-note-sky">
-						<Sky />
-					</div>
+					<Sky />
 				</Win>
 			))}
 			<div aria-label="Notifications" className="s-note-stack" role="region">

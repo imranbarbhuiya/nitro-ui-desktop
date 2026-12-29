@@ -1,9 +1,5 @@
 /* The Menu bar item scene on the landing page. Its menu uses the shared .s-menus-menu. */
 
-.s-tray-title {
-	padding: 2px 7px;
-}
-
 .s-tray-status {
 	width: 16px;
 	height: 13px;

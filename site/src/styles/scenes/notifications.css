@@ -1,10 +1,5 @@
 /* The Notifications scene on the landing page: a permission alert, then banners in the top-right corner. */
 
-.s-note-sky {
-	position: absolute;
-	inset: 0;
-}
-
 .s-note-stack {
 	position: absolute;
 	top: 32px;
