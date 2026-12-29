@@ -1388,8 +1388,7 @@ private:
                 // failed load's error) do.
                 dev::errors::show("Dev loop probe warning", "Warning");
                 dev::launcher::show([](const std::string& url) { dev::loadFrom(url); }, nullptr, false);
-                dev::launcher::showWithError(L"Dev loop probe: still not connected", "http://127.0.0.1:9",
-                                             [](const std::string& url) { dev::loadFrom(url); });
+                dev::launcher::showWithError(L"Dev loop probe: still not connected", "http://127.0.0.1:9");
                 until(
                     [](Uia& uia) -> Seen {
                       auto error = uia.byId(L"DevLauncherError");

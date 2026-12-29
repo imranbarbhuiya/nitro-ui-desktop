@@ -146,8 +146,8 @@ namespace launcher {
  one); otherwise shows the server list until one is picked. `onClose` adds a Close button.
  */
 void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs);
-/** Shows the server list with an error, as after a failed load. */
-void showWithError(const std::wstring& message, const std::string& attemptedURL, OpenHandler onOpen);
+/** Shows the server list with an error, as after a failed load. The server picked is loaded. */
+void showWithError(const std::wstring& message, const std::string& attemptedURL);
 /** Hides the server list (the launcher window closes when the root window shows the app). */
 void hide();
 bool visible();

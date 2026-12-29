@@ -1000,8 +1000,7 @@ void switchServer() {
   }
   // No dev client to ask (a reload is on its way): the native list. What it picks loads directly; a reload through the
   // client would load the client's own server, as the next runtime's client may have its handler set by then.
-  launcher::show([](const std::string& url) { loadFrom(url); },
-                 hasAppWindow() ? std::function<void()>([] {}) : nullptr, false);
+  launcher::show(loadFrom, hasAppWindow() ? std::function<void()>([] {}) : nullptr, false);
 }
 
 LauncherProbe launcherProbe() {
@@ -1059,11 +1058,11 @@ void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs) {
   present();
 }
 
-void showWithError(const std::wstring& message, const std::string& attemptedURL, OpenHandler onOpen) {
+void showWithError(const std::wstring& message, const std::string& attemptedURL) {
   auto& s = state().launcher;
   s.errorMessage = message;
   s.attemptedURL = attemptedURL;
-  s.onOpen = std::move(onOpen);
+  s.onOpen = loadFrom;
   s.onClose = nullptr;
   s.fromJs = false;
   present();

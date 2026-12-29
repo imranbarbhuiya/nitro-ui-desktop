@@ -400,7 +400,7 @@ void failLoad(const std::string& url, const std::wstring& message) {
   if (endLoadForExit()) {
     return;
   }
-  launcher::showWithError(message, url, [](const std::string& next) { loadFrom(next); });
+  launcher::showWithError(message, url);
 }
 
 /** What the exception being handled says. */
@@ -463,8 +463,7 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
       if (endLoadForExit()) {
         return;
       }
-      launcher::showWithError(L"The dev client failed to start: " + wide(error.what()), url,
-                              [](const std::string& next) { loadFrom(next); });
+      launcher::showWithError(L"The dev client failed to start: " + wide(error.what()), url);
       return;
     }
     // The client runs and stays connected: fixing the app reloads it.
@@ -820,7 +819,7 @@ void DevSession::start(DevHostDelegate delegate) {
   registerErrorRedraws();
   // JS callbacks the dev UI holds go before the runtime that owns them (a reload, the exit).
   windows::addRuntimeTeardownHook([] { releaseJsCallbacks(); });
-  launcher::show([](const std::string& url) { loadFrom(url); }, nullptr, false);
+  launcher::show(loadFrom, nullptr, false);
 }
 
 void DevSession::reload() {
@@ -837,7 +836,7 @@ void DevSession::reload() {
     choice = s.session->serverURL;
   }
   if (!choice.has_value()) {
-    launcher::show([](const std::string& url) { loadFrom(url); }, nullptr, false);
+    launcher::show(loadFrom, nullptr, false);
     return;
   }
   loadFrom(*choice);
