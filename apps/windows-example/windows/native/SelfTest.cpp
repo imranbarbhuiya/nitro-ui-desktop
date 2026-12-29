@@ -8099,16 +8099,7 @@ private:
 
   void checkListPull(Done done) {
     // The touch pull's path: the RefreshContainer around the list asks for a refresh.
-    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
-    auto* list = bigList();
-    controls::RefreshContainer container{nullptr};
-    if (list != nullptr) {
-      for (const auto& child : list->native().surface.Children()) {
-        if (auto found = child.try_as<controls::RefreshContainer>()) {
-          container = found;
-        }
-      }
-    }
+    const auto container = listRefreshContainer();
     const double refreshes = probeNumber("list.refreshes");
     if (container != nullptr) {
       container.RequestRefresh();
