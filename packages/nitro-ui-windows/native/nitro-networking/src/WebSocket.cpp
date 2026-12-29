@@ -635,47 +635,21 @@ namespace detail {
   }
 
   /** The parts of a `ws://` or `wss://` URL WinHTTP connects to. Throws for anything else. */
-  struct SocketUrl {
-    std::wstring host;
-    INTERNET_PORT port = 0;
-    bool secure = false;
-    std::wstring path;
-  };
-
-  SocketUrl parseSocketUrl(const std::string& url) {
+  CrackedUrl parseSocketUrl(const std::string& url) {
     const std::string scheme = lowercase(url.substr(0, url.find("://")));
     const auto normalized = normalizeUrl(url);
     if ((scheme != "ws" && scheme != "wss") || !normalized.has_value()) {
       throw std::invalid_argument("Expected an absolute ws:// or wss:// URL.");
     }
-    const bool secure = scheme == "wss";
     // WinHTTP cracks http and https: the same URL with that scheme has the same host, port and path.
-    const std::wstring httpUrl = widen((secure ? "https" : "http") + normalized->substr(scheme.size()));
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof(parts);
-    parts.dwHostNameLength = static_cast<DWORD>(-1);
-    parts.dwUrlPathLength = static_cast<DWORD>(-1);
-    parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-    parts.dwUserNameLength = static_cast<DWORD>(-1);
-    parts.dwPasswordLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(httpUrl.c_str(), static_cast<DWORD>(httpUrl.size()), 0, &parts) || parts.dwHostNameLength == 0) {
+    auto result = crackUrl(widen((scheme == "wss" ? "https" : "http") + normalized->substr(scheme.size())));
+    if (!result.has_value() || result->host.empty()) {
       throw std::invalid_argument("Expected an absolute ws:// or wss:// URL.");
     }
-    if (parts.dwUserNameLength > 0 || parts.dwPasswordLength > 0) {
+    if (result->hasCredentials) {
       throw std::invalid_argument("WebSocket URLs with credentials are not supported.");
     }
-    SocketUrl result;
-    result.secure = secure;
-    result.host.assign(parts.lpszHostName, parts.dwHostNameLength);
-    result.port = parts.nPort;
-    result.path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    if (const auto hash = result.path.find(L'#'); hash != std::wstring::npos) {
-      result.path.resize(hash);
-    }
-    if (result.path.empty()) {
-      result.path = L"/";
-    }
-    return result;
+    return *std::move(result);
   }
 
 } // namespace detail
@@ -685,7 +659,7 @@ using detail::SocketState;
 HybridWebSocket::HybridWebSocket(const std::string& url) {
   auto target = detail::parseSocketUrl(url);
   _state = std::make_shared<SocketState>();
-  _state->transport = std::make_shared<detail::Transport>(std::move(target.host), target.port, target.secure, std::move(target.path));
+  _state->transport = std::make_shared<detail::Transport>(std::move(target.host), target.port, target.secure, std::move(target.pathAndQuery));
   _state->transport->state = _state;
   if (!_state->transport->start()) {
     // Created while the runtime is being torn down: closed from the start, without calling into JS.

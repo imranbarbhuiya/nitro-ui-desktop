@@ -94,6 +94,50 @@ std::optional<std::string> normalizeUrl(const std::string& url) {
   return result;
 }
 
+std::optional<CrackedUrl> crackUrl(const std::wstring& url) {
+  URL_COMPONENTS parts{};
+  parts.dwStructSize = sizeof(parts);
+  parts.dwSchemeLength = static_cast<DWORD>(-1);
+  parts.dwHostNameLength = static_cast<DWORD>(-1);
+  parts.dwUrlPathLength = static_cast<DWORD>(-1);
+  parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+  parts.dwUserNameLength = static_cast<DWORD>(-1);
+  parts.dwPasswordLength = static_cast<DWORD>(-1);
+  if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts)) {
+    return std::nullopt;
+  }
+  if (parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS) {
+    return std::nullopt;
+  }
+  CrackedUrl result;
+  result.host.assign(parts.lpszHostName, parts.dwHostNameLength);
+  result.port = parts.nPort;
+  result.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+  result.hasCredentials = parts.dwUserNameLength > 0 || parts.dwPasswordLength > 0;
+  result.pathAndQuery = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+  if (const auto hash = result.pathAndQuery.find(L'#'); hash != std::wstring::npos) {
+    result.pathAndQuery.resize(hash);
+  }
+  if (result.pathAndQuery.empty()) {
+    result.pathAndQuery = L"/";
+  }
+  return result;
+}
+
+std::optional<std::wstring> queryString(HINTERNET request, DWORD info) {
+  DWORD size = 0;
+  WinHttpQueryHeaders(request, info, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
+    return std::nullopt;
+  }
+  std::wstring value(size / sizeof(wchar_t), L'\0');
+  if (!WinHttpQueryHeaders(request, info, WINHTTP_HEADER_NAME_BY_INDEX, value.data(), &size, WINHTTP_NO_HEADER_INDEX)) {
+    return std::nullopt;
+  }
+  value.resize(size / sizeof(wchar_t));
+  return value;
+}
+
 std::string errorMessage(DWORD code) {
   switch (code) {
     case ERROR_WINHTTP_TIMEOUT:

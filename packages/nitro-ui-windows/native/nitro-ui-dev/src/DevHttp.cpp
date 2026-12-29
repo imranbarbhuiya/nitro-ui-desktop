@@ -62,60 +62,10 @@ bool isUnreachable(DWORD error) {
   }
 }
 
-/** A response header, or empty when it is missing. */
-std::wstring header(HINTERNET request, DWORD query) {
-  DWORD size = 0;
-  WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
-  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
-    return {};
-  }
-  std::wstring value(size / sizeof(wchar_t), L'\0');
-  if (!WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, value.data(), &size, WINHTTP_NO_HEADER_INDEX)) {
-    return {};
-  }
-  value.resize(size / sizeof(wchar_t));
-  return value;
-}
-
-struct ParsedURL {
-  std::wstring host;
-  INTERNET_PORT port = 0;
-  std::wstring pathAndQuery;
-  bool secure = false;
-};
-
-std::optional<ParsedURL> parse(const std::string& url) {
+std::optional<net::CrackedUrl> parse(const std::string& url) {
   const auto normalized = net::normalizeUrl(url);
-  if (!normalized.has_value()) {
-    return std::nullopt;
-  }
-  const std::wstring wide = net::widen(*normalized);
-  URL_COMPONENTS parts{};
-  parts.dwStructSize = sizeof(parts);
-  parts.dwSchemeLength = static_cast<DWORD>(-1);
-  parts.dwHostNameLength = static_cast<DWORD>(-1);
-  parts.dwUrlPathLength = static_cast<DWORD>(-1);
-  parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-  if (!WinHttpCrackUrl(wide.c_str(), static_cast<DWORD>(wide.size()), 0, &parts)) {
-    return std::nullopt;
-  }
-  if (parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS) {
-    return std::nullopt;
-  }
-  ParsedURL parsed;
-  parsed.host.assign(parts.lpszHostName, parts.dwHostNameLength);
-  parsed.port = parts.nPort;
-  parsed.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
-  parsed.pathAndQuery.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
-  if (parts.lpszExtraInfo != nullptr) {
-    // The query, without a fragment.
-    std::wstring extra(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    parsed.pathAndQuery += extra.substr(0, extra.find(L'#'));
-  }
-  if (parsed.pathAndQuery.empty()) {
-    parsed.pathAndQuery = L"/";
-  }
-  if (parsed.host.empty()) {
+  auto parsed = normalized.has_value() ? net::crackUrl(net::widen(*normalized)) : std::nullopt;
+  if (parsed.has_value() && parsed->host.empty()) {
     return std::nullopt;
   }
   return parsed;
@@ -199,7 +149,7 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
   DWORD statusSize = sizeof(status);
   WinHttpQueryHeaders(request->get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                       WINHTTP_NO_HEADER_INDEX);
-  result.etag = winrt::to_string(header(request->get(), WINHTTP_QUERY_ETAG));
+  result.etag = winrt::to_string(net::queryString(request->get(), WINHTTP_QUERY_ETAG).value_or(L""));
   if (result.etag.starts_with("W/")) {
     result.etag.erase(0, 2);
   }
