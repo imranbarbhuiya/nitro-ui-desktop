@@ -11572,18 +11572,13 @@ private:
     if (cell == nullptr) {
       return nullptr;
     }
-    std::function<View*(WinView&)> visit = [&visit](WinView& view) -> View* {
-      if (auto* found = dynamic_cast<View*>(&view)) {
-        return found;
+    View* found = nullptr;
+    visit(*cell, [&found](WinView& view, double, double) {
+      if (found == nullptr) {
+        found = dynamic_cast<View*>(&view);
       }
-      for (const auto& child : view.children()) {
-        if (auto* found = visit(*child)) {
-          return found;
-        }
-      }
-      return nullptr;
-    };
-    return visit(*cell);
+    });
+    return found;
   }
 
   void checkListTapAcrossRecycle(Done done) {
