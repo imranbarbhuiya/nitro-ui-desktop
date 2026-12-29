@@ -68,6 +68,7 @@ extension SelfTestRunner {
     try? FileManager.default.createDirectory(atPath: captureDir, withIntermediateDirectories: true)
 
     await runMenusScreenInteractiveChecks(window: window, contentView: contentView, captureDir: captureDir)
+    await runScreensAcrossTabsChecks(window: window, contentView: contentView)
     await runTrayEdgeCaseChecks()
     await runSystemScreenBadgeAndNotificationChecks(window: window, contentView: contentView, captureDir: captureDir)
   }
@@ -275,6 +276,69 @@ extension SelfTestRunner {
         && rightClickMenuOk && rightClickEventOk && buttonActionPathOk && trayItemActionOk
         && traySurvivedShortcutToggle && trayRemovedOk && menusScreenOpens.ok,
       detail: "\(menusScreenOpens.detail), created=\(trayCreatedOk), attached=\(trayHasMenuAttached), left=\(leftClickMenuOk)/\(leftClickEventOk), right=\(rightClickMenuOk)/\(rightClickEventOk), btnAction=\(buttonActionPathOk), itemHit=\(trayItemActionOk), survivedShortcut=\(traySurvivedShortcutToggle), removed=\(trayRemovedOk), trace=\(trayTrace)"
+    )
+  }
+
+  /// The App Menu and the child windows outlive the screens that made them, which unmount with their tab.
+  private func runScreensAcrossTabsChecks(window: NSWindow, contentView: NSView) async {
+    func press(_ title: String) async -> Bool {
+      guard await waitUntil({ self.findViewContainingText(in: contentView, exact: title) != nil }),
+            let button = findViewContainingText(in: contentView, exact: title) else { return false }
+      sendClick(in: window, view: button)
+      return true
+    }
+    func toggleItem() -> NSMenuItem? {
+      NSApp.mainMenu?.items.first { $0.submenu?.title == "Actions" }?.submenu?.items.first { $0.title == "Toggle Checkmark" }
+    }
+    func toggle() {
+      guard let item = toggleItem(), let menu = item.menu else { return }
+      menu.performActionForItem(at: menu.index(of: item))
+    }
+    func shows(_ prefix: String) async -> Bool {
+      await waitUntil { self.findText(in: contentView, prefix: prefix) != nil }
+    }
+
+    guard await clickTab("Tab:Menus", in: window, contentView: contentView) else { return }
+    let installed = await press("Install App Menu")
+    _ = await shows("Last Event: Installed App Menu")
+    _ = await clickTab("Tab:Windows", in: window, contentView: contentView)
+    _ = await clickTab("Tab:Menus", in: window, contentView: contentView)
+    let checked = toggleItem()?.state == .off
+    toggle()
+    let eventShown = await shows("Last Event: Toggled check -> \(checked)")
+    _ = await press("Restore Default App Menu")
+    _ = await press("Install App Menu")
+    _ = await shows("Last Event: Installed App Menu")
+    let stateKept = toggleItem()?.state == (checked ? .on : .off)
+    toggle()
+    _ = await press("Restore Default App Menu")
+    record(
+      "desktop.menusScreen.appMenuAcrossTabs",
+      passed: installed && eventShown && stateKept,
+      detail: "installed=\(installed), eventShown=\(eventShown), stateKept=\(stateKept)"
+    )
+
+    func childWindows() -> [NSWindow] {
+      NSApp.windows.filter { $0.title.hasPrefix("Secondary Window #") && $0.isVisible }
+    }
+    guard await clickTab("Tab:Windows", in: window, contentView: contentView) else { return }
+    _ = await press("Open Standard Window")
+    _ = await shows("Open Desktop Windows: 1 ")
+    _ = await press("Open Standard Window")
+    let opened = await shows("Open Desktop Windows: 2 ")
+    _ = await clickTab("Tab:Menus", in: window, contentView: contentView)
+    _ = await clickTab("Tab:Windows", in: window, contentView: contentView)
+    let countKept = await shows("Open Desktop Windows: 2 ")
+    childWindows().first?.close()
+    let closeCounted = await shows("Open Desktop Windows: 1 ")
+    _ = await press("Close All Child Windows")
+    let allClosed = await waitUntil { childWindows().isEmpty }
+    let noneCounted = await shows("Open Desktop Windows: 0 ")
+    childWindows().forEach { $0.close() }
+    record(
+      "desktop.windowsScreen.childWindowsAcrossTabs",
+      passed: opened && countKept && closeCounted && allClosed && noneCounted,
+      detail: "opened=\(opened), countKept=\(countKept), closeCounted=\(closeCounted), allClosed=\(allClosed), noneCounted=\(noneCounted)"
     )
   }
 
