@@ -4,13 +4,13 @@ import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { requestedPort } from '#tooling/devServerPort'
+import { launchArguments } from '#tooling/launchArguments'
 import { runCapture } from '#tooling/run'
 import { serveOnHost } from '../src/loopbackServer'
 import {
   assertDevServerReachable,
   checkDevServer,
   effectiveServerURL,
-  launchArguments,
   normalizedServerURL,
   openFreshLog,
   parseServerURL,

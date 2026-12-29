@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { isDesktopDevServer } from '#tooling/devServerMarker'
 import { DEFAULT_DEV_SERVER_PORT } from '#tooling/devServerPort'
 import { displayPath, fileExists } from '#tooling/files'
+import { launchArguments } from '#tooling/launchArguments'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { hostArch, runsOn } from './arch'
 import { buildWindows, configurationName, executablePath, type BuildArch, type BuildConfiguration } from './build'
@@ -207,16 +208,6 @@ export async function assertDevServerReachable(serverURL: string, starting: () =
   } finally {
     clearTimeout(timer)
   }
-}
-
-/** The app's arguments: in Debug, the dev server to load from (or none), then the ones given after `--`. */
-export function launchArguments(options: { release: boolean; noDevServer?: boolean; serverURL: string; appArgs: readonly string[] }): string[] {
-  const args: string[] = []
-  if (options.release === false) {
-    if (options.noDevServer === true) args.push('-NitroUINoDevServer', 'YES')
-    else args.push('-NitroUIDevServerURL', options.serverURL)
-  }
-  return [...args, ...options.appArgs]
 }
 
 /**
