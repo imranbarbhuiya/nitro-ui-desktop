@@ -1614,9 +1614,14 @@ private:
       done();
       return;
     }
-    inject(pointerScript(PT_TOUCH, {pointIn(*label, 0.5, 0.5)}, {0, 0}, 3, 0), [this, done](Injection) {
-      AppHost::after(300, [this, done] {
-        record("tap: a touch on the count label changes nothing", findLabel("Count: 1") != nullptr, labelText("Count: "));
+    const std::string name = "tap: a touch on the count label changes nothing";
+    inject(pointerScript(PT_TOUCH, {pointIn(*label, 0.5, 0.5)}, {0, 0}, 3, 0), [this, done, name](Injection injection) {
+      if (!injected(name, injection)) {
+        done();
+        return;
+      }
+      AppHost::after(300, [this, done, name] {
+        record(name, findLabel("Count: 1") != nullptr, labelText("Count: "));
         done();
       });
     });
@@ -2872,8 +2877,10 @@ private:
         const HWND over = WindowFromPoint(framePoint(info));
         noteOtherWindow(over);
         // Covered since the script began: lift what is down (the input goes to the window that took the press) and stop.
-        auto lift = liftFrame(script->frames[index - 1]);
-        InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
+        if (index > 0) {
+          auto lift = liftFrame(script->frames[index - 1]);
+          InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
+        }
         DestroySyntheticPointerDevice(device);
         done({Injection::Outcome::Covered, format("the window was covered at frame %zu (by %s), so the contacts lifted there", index, windowDescription(over).c_str()),
               injection->sent});
@@ -11419,10 +11426,8 @@ private:
       listNotches(name, 30, true, moves, [this, done, name, ready, moves](bool notched) {
         double spread = 0;
         const std::string text = movesText(*moves, spread);
-        if (notched || moves->size() == 30) {
-          record(name, ready && notched && moves->size() == 30 && spread <= 1 && moves->front() > 10,
-                 "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(bigList()));
-        }
+        record(name, ready && notched && moves->size() == 30 && spread <= 1 && moves->front() > 10,
+               "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(bigList()));
         done();
       });
     });
@@ -11466,10 +11471,8 @@ private:
               double spread = 0;
               const std::string text = movesText(*moves, spread);
               auto* list = bigList();
-              if (notched || moves->size() == 30) {
-                record(name, notched && moves->size() == 30 && spread <= 1 && moves->front() > 10 && list != nullptr && !list->metrics().anchored,
-                       "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(list));
-              }
+              record(name, notched && moves->size() == 30 && spread <= 1 && moves->front() > 10 && list != nullptr && !list->metrics().anchored,
+                     "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(list));
               done();
             });
           });
@@ -14842,7 +14845,7 @@ private:
     auto capture = std::make_shared<std::pair<bool, bool>>(false, false);  // sampled after the move, captured then
     auto polling = std::make_shared<bool>(true);
     std::shared_ptr<std::function<void()>> poll = std::make_shared<std::function<void()>>();
-    *poll = [capture, polling, poll, moved, reorders] {
+    *poll = [capture, polling, weakPoll = std::weak_ptr(poll), moved, reorders] {
       if (!*polling) {
         return;
       }
@@ -14853,9 +14856,13 @@ private:
           capture->second = capture->second || (captures != nullptr && captures.Size() > 0);
         }
       }
-      AppHost::after(16, [poll] { (*poll)(); });
+      AppHost::after(16, [poll = weakPoll.lock()] { (*poll)(); });
     };
     (*poll)();
+    const Done finish = [polling, next] {
+      *polling = false;
+      next();
+    };
     const auto start = pointIn(*nestingItem(moved), 0.3, 0.5);
     const POINT end{start.x + pixels(120), start.y + pixels(200)};
     const auto then = [this, name, before, reorders, expectedOrder, moved, mouse, device, capture, polling](Done next) {
@@ -14879,10 +14886,10 @@ private:
                 });
     };
     if (mouse) {
-      mouseStep("nesting: a mouse drag on a list item that React moves", mouseDrag(start, end, 20), next, then);
+      mouseStep("nesting: a mouse drag on a list item that React moves", mouseDrag(start, end, 20), finish, then);
     } else {
       gestureStep("nesting: a touch drag on a list item that React moves", pointerScript(PT_TOUCH, {start}, {end.x - start.x, end.y - start.y}, 0, 20),
-                  next, then);
+                  finish, then);
     }
   }
 
