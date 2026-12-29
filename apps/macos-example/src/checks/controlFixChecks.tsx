@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ComboBox,
-  createDesktopWindow,
   SegmentedControl,
   SourceList,
   useDesktopInteraction,
   WindowToolbar,
-  type DesktopWindow,
   type SourceListItem,
   type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { fixtureWindow } from './fixtureWindow'
 
 /** What the control fixtures reported, read by the native self-test. */
 const reported = {
@@ -267,9 +266,9 @@ declare global {
 }
 
 export function installControlFixBridge(): void {
-  let controlsWindow: DesktopWindow | undefined
-  let navigatorWindow: DesktopWindow | undefined
-  let accessibilityWindow: DesktopWindow | undefined
+  const controlsWindow = fixtureWindow({ title: 'Control Fixes', width: 420, height: 400 }, ControlFixesFixture)
+  const navigatorWindow = fixtureWindow({ title: 'Navigator Toolbar', width: 420, height: 220 }, NavigatorToolbarFixture)
+  const accessibilityWindow = fixtureWindow({ title: 'Accessibility Fixtures', width: 360, height: 320 }, AccessibilityFixture)
 
   globalThis.__nitroControlFixBridge = {
     openControlFixesWindow: () => {
@@ -281,26 +280,14 @@ export function installControlFixBridge(): void {
       reported.taps = []
       reported.tapCardSecondaryClicks = 0
       reported.tapCardFocused = false
-      controlsWindow = createDesktopWindow({ title: 'Control Fixes', width: 420, height: 400 }, () => (
-        <ControlFixesFixture />
-      ))
-      return 'ok'
+      return controlsWindow.open()
     },
 
-    closeControlFixesWindow: () => {
-      controlsWindow?.destroy()
-      controlsWindow = undefined
-      return 'ok'
-    },
+    closeControlFixesWindow: controlsWindow.close,
 
     getControlFixReports: () => JSON.stringify(reported),
 
-    openNavigatorToolbarWindow: () => {
-      navigatorWindow = createDesktopWindow({ title: 'Navigator Toolbar', width: 420, height: 220 }, () => (
-        <NavigatorToolbarFixture />
-      ))
-      return 'ok'
-    },
+    openNavigatorToolbarWindow: navigatorWindow.open,
 
     setNavigatorWindowToolbarMounted: (mounted) => {
       setToolbarMounted?.(mounted)
@@ -317,24 +304,13 @@ export function installControlFixBridge(): void {
       return String(setOuterToolbarMounted !== undefined)
     },
 
-    closeNavigatorToolbarWindow: () => {
-      navigatorWindow?.destroy()
-      navigatorWindow = undefined
-      return 'ok'
-    },
+    closeNavigatorToolbarWindow: navigatorWindow.close,
 
     openAccessibilityWindow: () => {
       reported.taps = []
-      accessibilityWindow = createDesktopWindow({ title: 'Accessibility Fixtures', width: 360, height: 320 }, () => (
-        <AccessibilityFixture />
-      ))
-      return 'ok'
+      return accessibilityWindow.open()
     },
 
-    closeAccessibilityWindow: () => {
-      accessibilityWindow?.destroy()
-      accessibilityWindow = undefined
-      return 'ok'
-    },
+    closeAccessibilityWindow: accessibilityWindow.close,
   }
 }

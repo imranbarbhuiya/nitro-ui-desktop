@@ -25,6 +25,7 @@ import {
 } from 'nitro-ui-desktop'
 import { View } from 'nitro-ui-renderer'
 import { installControlFixBridge } from './controlFixChecks'
+import { fixtureWindow } from './fixtureWindow'
 
 // Module constant with no `searchValue`, as in the WindowToolbar docs example.
 const uncontrolledToolbarItems: ToolbarItemConfig[] = [
@@ -320,6 +321,10 @@ function PopUpSelectionFixture() {
   )
 }
 
+function EmptyFixture() {
+  return createElement(View, { layout: { flex: 1 } })
+}
+
 export interface DesktopApiFixBridge {
   openUncontrolledToolbarWindow: () => string
   rerenderUncontrolledToolbar: () => string
@@ -383,13 +388,13 @@ declare global {
 
 export function installDesktopApiFixBridge(): void {
   installControlFixBridge()
-  let toolbarWindow: DesktopWindow | undefined
-  let nonFiniteWindow: DesktopWindow | undefined
-  let controlledTextWindow: DesktopWindow | undefined
-  let sourceListWindow: DesktopWindow | undefined
-  let chromeWindow: DesktopWindow | undefined
-  let stylesWindow: DesktopWindow | undefined
-  let popUpWindow: DesktopWindow | undefined
+  const toolbarWindow = fixtureWindow({ title: 'Uncontrolled Toolbar', width: 420, height: 200 }, UncontrolledToolbarFixture)
+  const nonFiniteWindow = fixtureWindow({ title: 'Non-finite Numbers', width: 360, height: 200 }, NonFiniteNumbersFixture)
+  const controlledTextWindow = fixtureWindow({ title: 'Controlled Text', width: 420, height: 160 }, ControlledTextFixture)
+  const sourceListWindow = fixtureWindow({ title: 'Source List', width: 260, height: 240 }, SourceListFixture)
+  const chromeWindow = fixtureWindow({ title: 'Chrome Host', width: 360, height: 180, titleBarStyle: 'hiddenInset' }, ChromeToolbarFixture)
+  const stylesWindow = fixtureWindow({ title: 'Window Styles', width: 320, height: 200 }, EmptyFixture)
+  const popUpWindow = fixtureWindow({ title: 'Pop-up Selection', width: 260, height: 140 }, PopUpSelectionFixture)
   let shellResults: Record<string, string> = {}
   let sheetWindows: DesktopWindow[] = []
   let sheetResults: Record<string, string> = {}
@@ -402,10 +407,7 @@ export function installDesktopApiFixBridge(): void {
   globalThis.__nitroDesktopApiFixBridge = {
     openUncontrolledToolbarWindow: () => {
       toolbarSearchEvents.length = 0
-      toolbarWindow = createDesktopWindow({ title: 'Uncontrolled Toolbar', width: 420, height: 200 }, () =>
-        createElement(UncontrolledToolbarFixture),
-      )
-      return toolbarWindow.id
+      return toolbarWindow.open()
     },
 
     rerenderUncontrolledToolbar: () => {
@@ -415,21 +417,14 @@ export function installDesktopApiFixBridge(): void {
 
     getToolbarSearchEvents: () => JSON.stringify(toolbarSearchEvents),
 
-    closeUncontrolledToolbarWindow: () => {
-      toolbarWindow?.destroy()
-      toolbarWindow = undefined
-      return 'ok'
-    },
+    closeUncontrolledToolbarWindow: toolbarWindow.close,
 
     openControlledTextWindow: () => {
       controlledText.mode = 'accept'
       controlledText.slowRenderMs = 0
       controlledText.fieldEvents = []
       controlledText.cancels = 0
-      controlledTextWindow = createDesktopWindow({ title: 'Controlled Text', width: 420, height: 160 }, () =>
-        createElement(ControlledTextFixture),
-      )
-      return 'ok'
+      return controlledTextWindow.open()
     },
 
     setControlledTextMode: (mode, slowRenderMs) => {
@@ -477,18 +472,9 @@ export function installDesktopApiFixBridge(): void {
       return String(controlledText.rerender !== undefined)
     },
 
-    closeControlledTextWindow: () => {
-      controlledTextWindow?.destroy()
-      controlledTextWindow = undefined
-      return 'ok'
-    },
+    closeControlledTextWindow: controlledTextWindow.close,
 
-    openSourceListWindow: () => {
-      sourceListWindow = createDesktopWindow({ title: 'Source List', width: 260, height: 240 }, () =>
-        createElement(SourceListFixture),
-      )
-      return 'ok'
-    },
+    openSourceListWindow: sourceListWindow.open,
 
     addSourceListItem: () => {
       addSourceListItem?.()
@@ -505,19 +491,9 @@ export function installDesktopApiFixBridge(): void {
       return String(setSourceListState !== undefined)
     },
 
-    closeSourceListWindow: () => {
-      sourceListWindow?.destroy()
-      sourceListWindow = undefined
-      return 'ok'
-    },
+    closeSourceListWindow: sourceListWindow.close,
 
-    openChromeToolbarWindow: () => {
-      chromeWindow = createDesktopWindow(
-        { title: 'Chrome Host', width: 360, height: 180, titleBarStyle: 'hiddenInset' },
-        () => createElement(ChromeToolbarFixture),
-      )
-      return 'ok'
-    },
+    openChromeToolbarWindow: chromeWindow.open,
 
     unmountChromeToolbar: () => {
       unmountChromeToolbar?.()
@@ -531,36 +507,25 @@ export function installDesktopApiFixBridge(): void {
 
     getSidebarToggleCount: () => String(sidebarToggles),
 
-    closeChromeToolbarWindow: () => {
-      chromeWindow?.destroy()
-      chromeWindow = undefined
-      return 'ok'
-    },
+    closeChromeToolbarWindow: chromeWindow.close,
 
-    openWindowStylesWindow: () => {
-      stylesWindow = createDesktopWindow({ title: 'Window Styles', width: 320, height: 200 }, () =>
-        createElement(View, { layout: { flex: 1 } }),
-      )
-      return 'ok'
-    },
+    openWindowStylesWindow: stylesWindow.open,
 
     setTitleBarStyle: (style) => {
-      if (stylesWindow === undefined) return 'missing window'
-      stylesWindow.titleBarStyle = style
-      return stylesWindow.titleBarStyle
+      const window = stylesWindow.current()
+      if (window === undefined) return 'missing window'
+      window.titleBarStyle = style
+      return window.titleBarStyle
     },
 
     setVibrancy: (vibrancy) => {
-      if (stylesWindow === undefined) return 'missing window'
-      stylesWindow.vibrancy = vibrancy
-      return stylesWindow.vibrancy
+      const window = stylesWindow.current()
+      if (window === undefined) return 'missing window'
+      window.vibrancy = vibrancy
+      return window.vibrancy
     },
 
-    closeWindowStylesWindow: () => {
-      stylesWindow?.destroy()
-      stylesWindow = undefined
-      return 'ok'
-    },
+    closeWindowStylesWindow: stylesWindow.close,
 
     openSheetsToClose: () => {
       sheetResults = {}
@@ -693,23 +658,14 @@ export function installDesktopApiFixBridge(): void {
       })
     },
 
-    openPopUpSelectionWindow: () => {
-      popUpWindow = createDesktopWindow({ title: 'Pop-up Selection', width: 260, height: 140 }, () =>
-        createElement(PopUpSelectionFixture),
-      )
-      return 'ok'
-    },
+    openPopUpSelectionWindow: popUpWindow.open,
 
     setPopUpSelection: (id) => {
       setPopUpSelection?.(id ?? undefined)
       return String(setPopUpSelection !== undefined)
     },
 
-    closePopUpSelectionWindow: () => {
-      popUpWindow?.destroy()
-      popUpWindow = undefined
-      return 'ok'
-    },
+    closePopUpSelectionWindow: popUpWindow.close,
 
     installAcceleratorMenu: () => {
       const errors: Record<string, string> = {}
@@ -805,9 +761,7 @@ export function installDesktopApiFixBridge(): void {
     },
 
     openNonFiniteNumbersWindow: () => {
-      nonFiniteWindow = createDesktopWindow({ title: 'Non-finite Numbers', width: 360, height: 200 }, () =>
-        createElement(NonFiniteNumbersFixture),
-      )
+      nonFiniteWindow.open()
       let cancelBounceThrew = false
       try {
         DesktopApp.cancelBounceDock(Number.NaN)
@@ -817,11 +771,7 @@ export function installDesktopApiFixBridge(): void {
       return JSON.stringify({ cancelBounceThrew })
     },
 
-    closeNonFiniteNumbersWindow: () => {
-      nonFiniteWindow?.destroy()
-      nonFiniteWindow = undefined
-      return 'ok'
-    },
+    closeNonFiniteNumbersWindow: nonFiniteWindow.close,
 
     startShellRejectionChecks: () => {
       shellResults = {}
