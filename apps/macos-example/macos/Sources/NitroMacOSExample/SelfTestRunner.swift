@@ -715,16 +715,7 @@ final class SelfTestRunner {
       let outerAfterY = outerScroll.contentView.bounds.origin.y
       let horizWheelPassed = horizOffsetX > 40 && outerAfterY > outerBeforeY
       let horizDetail = "horizOffsetX=\(horizOffsetX) outerY \(outerBeforeY)->\(outerAfterY)"
-      let sleepState = DisplaySleepState.current()
-      if !horizWheelPassed && sleepState.isDisplayAsleepOrLocked {
-        recordSkipped("list.horizontalAndNestedScroll", detail: "\(sleepState.description); \(horizDetail)")
-      } else {
-        record(
-          "list.horizontalAndNestedScroll",
-          passed: horizWheelPassed,
-          detail: horizDetail
-        )
-      }
+      recordUnlessDisplayAsleep("list.horizontalAndNestedScroll", passed: horizWheelPassed, detail: horizDetail)
     }
 
     await runTrackpadNestedListChecks(window: window, contentView: contentView)
@@ -1044,16 +1035,7 @@ final class SelfTestRunner {
 
     let scrollPassed = innerX1 > innerX0 && outerY1 > outerY0 && outerY2 > outerY1
     let scrollDetail = "innerX: \(innerX0)->\(innerX1) (doc=\(inner.documentView?.frame.size ?? .zero), vis=\(inner.contentView.bounds.size)), outerY: \(outerY0)->\(outerY1)->\(outerY2)"
-    let sleepState = DisplaySleepState.current()
-    if !scrollPassed && sleepState.isDisplayAsleepOrLocked {
-      recordSkipped("partB.scrollView.nestedAndWheel", detail: "\(sleepState.description); \(scrollDetail)")
-    } else {
-      record(
-        "partB.scrollView.nestedAndWheel",
-        passed: scrollPassed,
-        detail: scrollDetail
-      )
-    }
+    recordUnlessDisplayAsleep("partB.scrollView.nestedAndWheel", passed: scrollPassed, detail: scrollDetail)
 
     await runTrackpadNestedScrollViewChecks(window: window, contentView: contentView)
     await runDeferredScrollLabelChecks(window: window, contentView: contentView)
