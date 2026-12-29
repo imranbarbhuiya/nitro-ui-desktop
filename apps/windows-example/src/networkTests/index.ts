@@ -1,6 +1,7 @@
 // The networking tests, ported from nitro-ui's harness suite, and what the native self-test runs: the whole suite against
 // test-server/server.ts, and requests, streams and sockets left open for a reload or the exit to cancel.
 import { WebSocket } from 'nitro-networking'
+import { oneLine, resultLine } from '../checkRunner'
 import { probeState } from '../probeState'
 import { declaredTestCount, runAll } from './harness'
 import { BASE, configureTestServer, WS_BASE } from './testServer'
@@ -10,8 +11,6 @@ import './fetch-api-compliance.test'
 import './binary-bodies.test'
 import './streaming.test'
 import './websocket.test'
-
-const oneLine = (text: string) => text.replace(/[\t\r\n]+/g, ' ')
 
 /** Runs every test once, recording each result in `probeState.network` as it finishes. */
 export function runNetworkTests(port: number, rawHeadersPort: number): void {
@@ -25,7 +24,7 @@ export function runNetworkTests(port: number, rawHeadersPort: number): void {
   network.done = false
   runAll((result) => {
     network.completed++
-    network.results += `${result.passed ? 'PASS' : 'FAIL'}\t${result.milliseconds}\t${oneLine(result.name)}\t${oneLine(result.detail)}\n`
+    network.results += resultLine(result)
   })
     .catch((error: unknown) => {
       network.results += `FAIL\t0\tthe networking suite runs\t${oneLine(String(error))}\n`

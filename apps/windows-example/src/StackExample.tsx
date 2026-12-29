@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createStackNavigator, SharedElement, useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation'
 import { renderRoot, TapGestureRecognizer, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
+import { messageOf } from './checkRunner'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
@@ -131,7 +132,7 @@ function tryPresent(from: ViewController, other: ViewController, animated: boole
     probeState.stack.presentError = succeeded
     return true
   } catch (error) {
-    probeState.stack.presentError = error instanceof Error ? error.message : String(error)
+    probeState.stack.presentError = messageOf(error)
     return false
   }
 }
@@ -195,7 +196,7 @@ function StackHome() {
         try {
           action()
         } catch (error) {
-          probeState.stack.reentrantErrors += `${probeState.stack.reentrantErrors === '' ? '' : '; '}${error instanceof Error ? error.message : String(error)}`
+          probeState.stack.reentrantErrors += `${probeState.stack.reentrantErrors === '' ? '' : '; '}${messageOf(error)}`
         }
       }
       const count = () => {

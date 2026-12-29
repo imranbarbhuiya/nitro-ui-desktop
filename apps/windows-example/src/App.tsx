@@ -7,6 +7,7 @@ import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import counterIcon from './assets/tab-counter.svg'
 import templateIcon from './assets/tab-template.svg'
+import { messageOf } from './checkRunner'
 import { DesktopScreen } from './DesktopScreen'
 import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
@@ -99,8 +100,6 @@ const glassEffects = ['regular', 'clear', 'none'] as const
 const glassSchemes = ['system', 'light', 'dark'] as const
 const glassStripes = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#2563eb', '#9333ea', '#ec4899']
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /**
  * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
  * bundled font and a paragraph cut at three lines, which the self-test checks render.
@@ -121,14 +120,14 @@ function GalleryScreen() {
           label.font = name
           return `${name}: accepted`
         } catch (error) {
-          return `${name}: ${errorMessage(error)}`
+          return `${name}: ${messageOf(error)}`
         }
       })
       try {
         label.font = longFontName
         probeState.fonts.longName = 'accepted'
       } catch (error) {
-        probeState.fonts.longName = errorMessage(error)
+        probeState.fonts.longName = messageOf(error)
       }
       label.font = original
       probeState.fonts.refusals = refusals.join('\n')
@@ -136,7 +135,7 @@ function GalleryScreen() {
         Fonts.registerFont('nitro-selftest-invalid', new Uint8Array(64).fill(7).buffer)
         probeState.fonts.invalid = 'accepted'
       } catch (error) {
-        probeState.fonts.invalid = errorMessage(error)
+        probeState.fonts.invalid = messageOf(error)
       }
     }
     return () => {

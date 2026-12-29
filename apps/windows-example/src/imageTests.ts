@@ -4,21 +4,12 @@
 import { type Image, ImageFactory, type ImageLoader } from 'nitro-ui-renderer/hybrids'
 import huge from './assets/huge.svg'
 import logo from './assets/logo.svg'
+import { type Check, messageOf, runChecks, sleep } from './checkRunner'
 import { BASE } from './networkTests/testServer'
 import { probeState } from './probeState'
 
-type Check = {
-  name: string
-  /** Resolves with what was seen if the check passed; throws with what was seen if not. */
-  run: () => Promise<string>
-}
-
 /** The loaders the Images screen shows, which some checks ask again. */
 export type ImageCheckLoaders = { modes: ImageLoader }
-
-const oneLine = (text: string) => text.replace(/[\t\r\n]+/g, ' ')
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-const sleep = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
 
 function outcome(run: () => unknown): string {
   try {
@@ -433,19 +424,9 @@ export function runImageChecks(loaders: ImageCheckLoaders): void {
   images.results = ''
   images.total = list.length
   images.done = false
-  void (async () => {
-    for (const check of list) {
-      const started = Date.now()
-      let passed = true
-      let detail: string
-      try {
-        detail = await check.run()
-      } catch (error) {
-        passed = false
-        detail = messageOf(error)
-      }
-      images.results += `${passed ? 'PASS' : 'FAIL'}\t${Date.now() - started}\t${oneLine(check.name)}\t${oneLine(detail)}\n`
-    }
+  void runChecks(list, (line) => {
+    images.results += line
+  }).then(() => {
     images.done = true
-  })()
+  })
 }

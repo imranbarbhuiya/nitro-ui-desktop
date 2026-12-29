@@ -3,6 +3,7 @@ import { Platform } from 'nitro-ui-core'
 import { isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
+import { messageOf } from './checkRunner'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { checkClipboard, checkDesktop, checkNotifications, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
 import { desktopControlActions } from './desktopControlTests'
@@ -59,7 +60,7 @@ export function installSelfTestProbe(controller: ViewController): void {
   const consoleError = console.error.bind(console)
   console.error = (...args: unknown[]) => {
     probeState.console.errors++
-    probeState.console.lastError = args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(' ')
+    probeState.console.lastError = args.map(messageOf).join(' ')
     consoleError(...args)
   }
   const appearanceEvents: string[] = []
@@ -96,7 +97,7 @@ export function installSelfTestProbe(controller: ViewController): void {
     for (const entry of links) {
       const refuse = (error: unknown) => {
         entry.outcome = 'refused'
-        entry.message = error instanceof Error ? error.message : String(error)
+        entry.message = messageOf(error)
       }
       try {
         Linking.openURL(entry.url).then(() => {
