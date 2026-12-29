@@ -150,7 +150,6 @@ final class LiquidGlassHostView: FlippedView {
     } else {
       moveContentToHost()
     }
-    layer?.cornerRadius = glassCornerRadius
   }
 
   /// Animates the glass layer's opacity from `start`, or from what is on screen now, to `end`, then runs `completion`
