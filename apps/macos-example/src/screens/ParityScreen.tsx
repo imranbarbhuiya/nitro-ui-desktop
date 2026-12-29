@@ -41,11 +41,7 @@ function ParityHomeScreen({
   useEffect(() => {
     const stopAll = () => {
       for (const anim of activeAnimatorsRef.current) {
-        try {
-          anim.stopAnimation(false)
-        } catch {
-          // Ignore already-stopped animators
-        }
+        anim.stopAnimation(false)
       }
       activeAnimatorsRef.current = []
     }
