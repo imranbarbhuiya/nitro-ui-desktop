@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Button,
   createDesktopWindow,
   DesktopApp,
   DesktopDialog,
   DesktopMenu,
   DesktopTray,
   isMacOS,
+  PopUpButton,
+  Switch,
   useDesktopInteraction,
   type DesktopInteractionOptions,
   type DesktopWindow,
+  type SelectOption,
 } from 'nitro-ui-desktop'
 import { ScrollView, ScrollViewContent, Text, useColorScheme, View, type ViewRef } from 'nitro-ui-renderer'
 import { Card, SectionHeading } from '../components/DemoPrimitives'
-import { Button, PopUpButton, Switch, type SelectOption } from '../controls'
 import { glassScreenTitle } from './LiquidGlassScreen'
 import { getDemoTheme, type DemoTheme } from '../theme'
 

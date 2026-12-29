@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useState } from 'react'
-import { DesktopApp, DesktopMenu } from 'nitro-ui-desktop'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  DesktopApp,
+  DesktopMenu,
+  SegmentedControl,
+  useDesktopInteraction,
+  type DesktopInteractionOptions,
+  type SegmentedSegment,
+} from 'nitro-ui-desktop'
 import { createSplitNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import {
   Appearance,
   Image,
+  TapGestureRecognizer,
   Text,
   TextInput,
   useColorScheme,
   View,
   type ColorSchemeOverride,
+  type ViewRef,
 } from 'nitro-ui-renderer'
 import composerIcon from './assets/composer.svg'
 import desktopIcon from './assets/desktop.svg'
 import glassIcon from './assets/glass.svg'
 import inboxIcon from './assets/inbox.svg'
-import { SegmentedControl, type SegmentedSegment } from './controls'
-import { usePress } from './controls.windows'
 import { DesktopScreen } from './screens/DesktopScreen'
 import { InputScreen } from './screens/InputScreen'
 import { glassScreenTitle, LiquidGlassScreen } from './screens/LiquidGlassScreen'
@@ -45,6 +52,53 @@ const appearanceSegments: SegmentedSegment[] = [
   { id: 'dark', label: 'Dark' },
   { id: 'auto', label: 'System' },
 ]
+
+/** A tap recognizer that always calls the latest `onTap`, so a render doesn't replace it under a press. */
+function useTap(onTap: () => void) {
+  const latest = useRef(onTap)
+  latest.current = onTap
+  return useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      latest.current()
+    }
+    return [tap]
+  }, [])
+}
+
+/** Hover, keyboard focus, and Enter or Space for a view that acts as a button. */
+function usePress(onPress: () => void) {
+  const ref = useRef<ViewRef | null>(null)
+  const [hovered, setHovered] = useState(false)
+  // As in other Windows apps, a click doesn't leave a focus ring behind: only the keyboard shows one.
+  const [clicked, setClicked] = useState(false)
+  const options: DesktopInteractionOptions = {
+    focusable: true,
+    showsFocusRing: !hovered && !clicked,
+    onHoverChange: setHovered,
+    onFocusChange: (focused) => {
+      if (!focused) {
+        setClicked(false)
+      }
+    },
+    onKeyDown: (event) => {
+      setClicked(false)
+      if (event.key !== '\r' && event.key !== ' ') {
+        return false
+      }
+      if (!event.isRepeat) {
+        onPress()
+      }
+      return true
+    },
+  }
+  useDesktopInteraction(ref, options)
+  const gestures = useTap(() => {
+    setClicked(true)
+    onPress()
+  })
+  return { ref: ref, hovered: hovered, gestures: gestures }
+}
 
 function SidebarItem({
   title,

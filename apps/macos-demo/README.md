@@ -40,7 +40,6 @@ Optional environment variables when running the built `.app` directly with `NITR
 On Windows the app has the Inbox, Glass, Composer and Desktop screens, from the same screen files. The macOS app also has Overview and Controls. Files ending in `.windows.tsx` replace the ones without it:
 
 - `src/App.windows.tsx`: the split view with a drawn sidebar and search field, and a View menu with `Ctrl+1` to `Ctrl+4`.
-- `src/controls.windows.tsx`: the button, segmented control, switch, slider, progress bar and pop-up button that the screens use, drawn with NitroUI views.
 - `src/components/ListMetrics.windows.tsx`: the Inbox's figures from JavaScript instead of the macOS app's native host.
 
 Run from `apps/macos-demo`, with the [Windows toolchain](../../packages/nitro-ui-windows/README.md):

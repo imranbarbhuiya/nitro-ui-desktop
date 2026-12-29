@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
+import { ProgressIndicator } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
-import { ProgressIndicator } from '../controls'
 import { getNativeListMetrics, type NativeListMetrics } from '../host'
 import type { DemoTheme } from '../theme'
 import { MetricTile } from './DemoPrimitives'
