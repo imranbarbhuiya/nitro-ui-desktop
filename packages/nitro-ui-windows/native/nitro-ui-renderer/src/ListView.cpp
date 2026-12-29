@@ -192,6 +192,33 @@ std::shared_ptr<HybridListView> listOf(const std::weak_ptr<WinView>& weak) {
   return std::dynamic_pointer_cast<HybridListView>(weak.lock());
 }
 
+/**
+ Calls `row` with the rows of `range` that are in `visible` first, then the ones around them nearest first, until it
+ returns false. Returns whether it never did.
+ */
+template <typename Row>
+bool walkFromView(const std::pair<size_t, size_t>& range, std::optional<std::pair<size_t, size_t>> visible, Row&& row) {
+  if (!visible.has_value() || visible->second < range.first || visible->first > range.second) {
+    visible = {range.first, range.first};
+  }
+  const size_t first = std::max(range.first, visible->first);
+  const size_t last = std::min(range.second, visible->second);
+  for (size_t index = first; index <= last; ++index) {
+    if (!row(index)) {
+      return false;
+    }
+  }
+  for (size_t below = last + 1, above = first; below <= range.second || above > range.first;) {
+    if (above > range.first && !row(--above)) {
+      return false;
+    }
+    if (below <= range.second && !row(below++)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 // ------------------------------------------------------------------------------------------- Cells
@@ -1163,10 +1190,6 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   if (range.has_value()) {
     // The rows in view first, then the ones around them nearest first, as bindMissing: with the budget or the cells short,
     // the rows on screen have theirs. Walked, not listed: a range can span a long run of collapsed rows.
-    auto visible = visibleRange(_offset);
-    if (!visible.has_value() || visible->second < range->first || visible->first > range->second) {
-      visible = Range{range->first, range->first};
-    }
     // False once the data source was cleared during a row render.
     const auto place = [&](size_t index) {
       if (target.collapsed(index, _horizontal)) {
@@ -1214,20 +1237,8 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
       }
       return !cleared();
     };
-    const size_t first = std::max(range->first, visible->first);
-    const size_t last = std::min(range->second, visible->second);
-    for (size_t index = first; index <= last; ++index) {
-      if (!place(index)) {
-        return;
-      }
-    }
-    for (size_t below = last + 1, above = first; below <= range->second || above > range->first;) {
-      if (above > range->first && !place(--above)) {
-        return;
-      }
-      if (below <= range->second && !place(below++)) {
-        return;
-      }
+    if (!walkFromView(*range, visibleRange(_offset), place)) {
+      return;
     }
   }
   updateContentSize();
@@ -2134,24 +2145,7 @@ bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list:
   };
   // The rows in view first, then the ones around them nearest first: with the budget or the cells short, the rows on
   // screen have theirs.
-  auto visible = inView;
-  if (!visible.has_value() || visible->second < range.first || visible->first > range.second) {
-    visible = Range{range.first, range.first};
-  }
-  const size_t first = std::max(range.first, visible->first);
-  const size_t last = std::min(range.second, visible->second);
-  bool going = true;
-  for (size_t index = first; going && index <= last; ++index) {
-    going = bindRow(index);
-  }
-  for (size_t index = last + 1, above = first; going && (index <= range.second || above > range.first);) {
-    if (above > range.first) {
-      going = bindRow(--above);
-    }
-    if (going && index <= range.second) {
-      going = bindRow(index++);
-    }
-  }
+  walkFromView(range, inView, bindRow);
   if (stop) {
     return false;
   }
