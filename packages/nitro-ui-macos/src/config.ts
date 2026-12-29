@@ -23,6 +23,18 @@ export function escapeXml(value: string): string {
     .replaceAll("'", '&apos;')
 }
 
+/** An XML property list whose top-level dictionary holds `body`, the lines of its keys and values. */
+export function plistDocument(body: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+${body}
+</dict>
+</plist>
+`
+}
+
 function validateAppName(value: string): string | undefined {
   if (value.trim().length === 0) {
     return 'name must not be empty or whitespace-only'

@@ -7,7 +7,7 @@ import { packageDirectory } from '#tooling/packageDirectory'
 import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { showNothing, stripAnsi } from '#tooling/toolOutput'
 import { CommandFailedError, run, runCapture, runLines, runQuiet } from '#tooling/run'
-import { escapeXml, type ResolvedMacOSConfig } from './config'
+import { escapeXml, plistDocument, type ResolvedMacOSConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
 import { verifyMacOSToolchain } from './toolchain'
@@ -326,11 +326,7 @@ export async function syncInfoPlist(options: {
   if (sourcePlist !== undefined) {
     await copyFile(sourcePlist, plistDestination)
   } else {
-    const generated = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
+    const generated = plistDocument(`  <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
@@ -339,10 +335,7 @@ export async function syncInfoPlist(options: {
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>
-  <string>NSApplication</string>
-</dict>
-</plist>
-`
+  <string>NSApplication</string>`)
     await writeChanged(plistDestination, generated)
   }
 
@@ -381,17 +374,6 @@ interface WidgetData {
 export function widgetDataLocation(config: Pick<ResolvedMacOSConfig, 'appGroup' | 'bundleId'>, signed: boolean): WidgetData {
   if (signed && config.appGroup !== undefined) return { key: 'NitroUIAppGroup', value: config.appGroup }
   return { key: 'NitroUIWidgetData', value: `Library/Application Support/${config.bundleId}/NitroWidgets` }
-}
-
-function plistDocument(body: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-${body}
-</dict>
-</plist>
-`
 }
 
 /**

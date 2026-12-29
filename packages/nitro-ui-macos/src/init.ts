@@ -18,6 +18,7 @@ import {
   formatIssues,
   macOSConfigSchema,
   macOSPlatformClause,
+  plistDocument,
   readOptionalAppConfig,
 } from './config'
 import { packageRoot } from './packageDirectory'
@@ -162,11 +163,7 @@ struct ${product}Main {
 }
 `
 
-  const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
+  const infoPlist = plistDocument(`  <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
   <string>${xmlAppName}</string>
@@ -191,20 +188,10 @@ struct ${product}Main {
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>
-  <string>NSApplication</string>
-</dict>
-</plist>
-`
+  <string>NSApplication</string>`)
 
-  const entitlementsPlist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.security.network.client</key>
-  <true/>
-</dict>
-</plist>
-`
+  const entitlementsPlist = plistDocument(`  <key>com.apple.security.network.client</key>
+  <true/>`)
 
   await writeIfMissing(root, 'macos/config.json', `${JSON.stringify(config, undefined, 2)}\n`, result)
   await writeIfMissing(root, 'macos/Package.swift', packageSwift, result)
