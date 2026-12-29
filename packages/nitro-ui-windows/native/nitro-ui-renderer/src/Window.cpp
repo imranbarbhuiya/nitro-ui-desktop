@@ -417,7 +417,7 @@ static void useAppIcon(HWND hwnd) {
 HybridWindow::HybridWindow(const std::shared_ptr<HybridViewControllerSpec>& rootViewController) : HybridWindow(nullptr, rootViewController) {}
 
 HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, const std::shared_ptr<HybridViewControllerSpec>& rootViewController)
-    : _native(std::make_shared<NativeWindow>()), _scene(scene) {
+    : _native(std::make_shared<NativeWindow>()) {
   _native->auxiliary = scene == nullptr;
   _controller = std::dynamic_pointer_cast<HybridViewController>(rootViewController);
   if (_controller == nullptr) {
