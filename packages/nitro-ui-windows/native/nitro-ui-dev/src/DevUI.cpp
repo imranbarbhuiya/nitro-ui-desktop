@@ -863,11 +863,14 @@ void after(int milliseconds, std::function<void()> task) {
   auto timer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
   timer.Interval(std::chrono::milliseconds(milliseconds));
   timer.IsRepeating(false);
-  timer.Tick([task = std::move(task)](const auto& sender, auto&&) {
+  timer.Tick([pending = std::move(task)](const auto& sender, auto&&) mutable {
     sender.Stop();
-    auto& timers = state().timers;
-    std::erase_if(timers, [&](const auto& candidate) { return candidate == sender; });
+    // Held until this Tick is over: `sender` is no reference of its own, and the task can clear `timers` (shutdown).
+    const winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer = sender;
+    const auto task = std::move(pending);
     guarded(task);
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
+      [timer] { std::erase(state().timers, timer); });
   });
   s.timers.push_back(timer);
   timer.Start();
