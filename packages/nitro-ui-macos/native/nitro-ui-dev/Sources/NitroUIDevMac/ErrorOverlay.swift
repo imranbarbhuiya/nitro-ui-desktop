@@ -18,7 +18,6 @@ final class ErrorSheet: NSObject {
   private var windowController: ErrorOverlayWindowController?
   private var warningBanner: WarningBannerController?
 
-  var isOverlayVisible: Bool { windowController?.window?.isVisible == true }
   var shownReport: ErrorReport? {
     if let buildError { return buildError }
     guard reports.indices.contains(selectedIndex) else { return nil }
@@ -239,8 +238,6 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
   private let copyButton = NSButton(title: "Copy Error", target: nil, action: nil)
   /// Counts copies, so only the latest one restores the button's title.
   private var copyGeneration = 0
-  private var currentIndex = 0
-  private var currentTotal = 1
   private var isBlocking = false
   private var frameLocations: [String] = []
   private var sourceLocation: String?
@@ -301,8 +298,6 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
       resetCopyButton()
     }
     currentReport = report
-    currentIndex = index
-    currentTotal = total
     isBlocking = isBlockingBuildError
 
     window?.title = "\(DevTools.appName) — \(report.title)"
