@@ -6,9 +6,6 @@ internal import QuartzCore
 private let srgbColorSpace: CGColorSpace =
   CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
-private let labelBitmapInfo: UInt32 =
-  CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-
 /// Immutable resolved text styling shared across labels with identical typography props.
 final class LabelResolvedStyle {
   let font: NSFont
@@ -118,7 +115,14 @@ private func containsLineBreak(_ text: String) -> Bool {
   return false
 }
 
-private func configureTextContext(_ context: CGContext) {
+/// A bitmap context for text, `size` points large, that draws top-down like the view.
+private func makeTextContext(size: CGSize, scale: CGFloat, colorSpace: CGColorSpace) -> CGContext? {
+  let width = Int(ceil(size.width * scale))
+  let height = Int(ceil(size.height * scale))
+  guard width > 0, height > 0,
+        let context = try? makeBitmapContext(width: width, height: height, purpose: "text", colorSpace: colorSpace) else {
+    return nil
+  }
   context.setAllowsAntialiasing(true)
   context.setShouldAntialias(true)
   context.setAllowsFontSmoothing(false)
@@ -126,6 +130,12 @@ private func configureTextContext(_ context: CGContext) {
   context.setShouldSubpixelPositionFonts(true)
   context.setAllowsFontSubpixelQuantization(true)
   context.setShouldSubpixelQuantizeFonts(true)
+  context.scaleBy(x: scale, y: scale)
+  // CALayer.contents always maps CGImage row 0 to the visual top edge, so flip bitmap coordinates
+  // into top-down view space.
+  context.translateBy(x: 0, y: size.height)
+  context.scaleBy(x: 1, y: -1)
+  return context
 }
 
 final class LabelView: FlippedView {
@@ -601,28 +611,9 @@ final class LabelView: FlippedView {
       }
 
       let useTight = hasZeroInsets && drawWidth > 0 && drawWidth <= contentRect.width
-      let bitmapWidthPt = useTight ? min(contentRect.width, ceil(drawWidth)) : size.width
-      let bitmapHeightPt = size.height
-      let pixelW = Int(ceil(bitmapWidthPt * scale))
-      let pixelH = Int(ceil(bitmapHeightPt * scale))
-      guard pixelW > 0, pixelH > 0,
-            let ctx = CGContext(
-              data: nil,
-              width: pixelW,
-              height: pixelH,
-              bitsPerComponent: 8,
-              bytesPerRow: pixelW * 4,
-              space: key.colorSpace,
-              bitmapInfo: labelBitmapInfo
-            ) else {
-        return
-      }
-      configureTextContext(ctx)
-      ctx.scaleBy(x: scale, y: scale)
-      // CALayer.contents always maps CGImage row 0 to the visual top edge, so flip bitmap coordinates
-      // into top-down view space before drawing with a flipped textMatrix.
-      ctx.translateBy(x: 0, y: bitmapHeightPt)
-      ctx.scaleBy(x: 1, y: -1)
+      let bitmapWidth = useTight ? min(contentRect.width, ceil(drawWidth)) : size.width
+      let bitmapSize = CGSize(width: bitmapWidth, height: size.height)
+      guard let ctx = makeTextContext(size: bitmapSize, scale: scale, colorSpace: key.colorSpace) else { return }
 
       let gravity: CALayerContentsGravity
       let drawX: CGFloat
@@ -681,24 +672,7 @@ final class LabelView: FlippedView {
     }
 
     // Multi-line fallback using the shared scratch TextKit stack.
-    let pixelW = Int(ceil(size.width * scale))
-    let pixelH = Int(ceil(size.height * scale))
-    guard pixelW > 0, pixelH > 0,
-          let ctx = CGContext(
-            data: nil,
-            width: pixelW,
-            height: pixelH,
-            bitsPerComponent: 8,
-            bytesPerRow: pixelW * 4,
-            space: key.colorSpace,
-            bitmapInfo: labelBitmapInfo
-          ) else {
-      return
-    }
-    configureTextContext(ctx)
-    ctx.scaleBy(x: scale, y: scale)
-    ctx.translateBy(x: 0, y: size.height)
-    ctx.scaleBy(x: 1, y: -1)
+    guard let ctx = makeTextContext(size: size, scale: scale, colorSpace: key.colorSpace) else { return }
     let nsContext = NSGraphicsContext(cgContext: ctx, flipped: true)
     let previous = NSGraphicsContext.current
     NSGraphicsContext.current = nsContext
