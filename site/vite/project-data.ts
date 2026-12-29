@@ -108,17 +108,11 @@ const frameworks: Record<BenchPlatform, Partial<Record<string, { label: string; 
 /** Names for the frameworks a run lists but doesn't measure, by run id. */
 const notRunNames: Partial<Record<string, string>> = { 'react-native-windows': 'React Native for Windows' };
 
-/** The first capture of `pattern` in the first of `files` that has the file and a match. */
-async function readMatch(files: string[], pattern: RegExp, what: string) {
-	for (const file of files) {
-		const source = await readFile(path.join(repoRoot, file), 'utf8').catch((error: unknown) => {
-			if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-			throw error;
-		});
-		const match = source === undefined ? undefined : pattern.exec(source)?.[1];
-		if (match) return match;
-	}
-	throw new Error(`Couldn't read ${what} from ${files.join(' or ')}`);
+/** The first capture of `pattern` in `file`. */
+async function readMatch(file: string, pattern: RegExp, what: string) {
+	const match = pattern.exec(await readFile(path.join(repoRoot, file), 'utf8'))?.[1];
+	if (!match) throw new Error(`Couldn't read ${what} from ${file}`);
+	return match;
 }
 
 function stripMarkdown(text: string) {
@@ -274,13 +268,12 @@ export function projectData(): Plugin {
 				'utf8',
 			),
 			readMatch(
-				// Releases up to 0.0.6 kept the pin in nitro-ui-macos, and the deploy reads the latest release's copy.
-				['packages/desktop-tooling/src/versions.ts', `${guidesPackage}/src/versions.ts`],
+				'packages/desktop-tooling/src/versions.ts',
 				/SUPPORTED_NITRO_UI_VERSION\s*=\s*'([^']+)'/,
 				'the supported NitroUI version',
 			),
 			readMatch(
-				[`${guidesPackage}/src/config.ts`],
+				`${guidesPackage}/src/config.ts`,
 				/minimumMacOS:\s*z\.[\s\S]*?\.default\('([\d.]+)'\)/,
 				'the default minimumMacOS',
 			),
