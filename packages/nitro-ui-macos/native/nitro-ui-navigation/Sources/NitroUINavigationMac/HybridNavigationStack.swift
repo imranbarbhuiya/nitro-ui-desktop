@@ -267,14 +267,6 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
 
   private func notifyPop(_ removedCount: Int) {
     guard removedCount > 0 else { return }
-    let currentListeners = Array(listeners.values)
-    let countValue = Double(removedCount)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(countValue)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(Double(removedCount), to: listeners)
   }
 }

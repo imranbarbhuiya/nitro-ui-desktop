@@ -601,14 +601,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     updateInspector()
     windowToolbar.update()
 
-    let currentListeners = Array(collapsedListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(collapsed)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(collapsed, to: collapsedListeners)
     if !collapsed {
       reportDisplayModeSoon()
     }
@@ -642,14 +635,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     let nextMode: SplitDisplayMode = sidebarItem.isCollapsed ? .detailonly : .sidebarbesidedetail
     guard nextMode != displayMode else { return }
     displayMode = nextMode
-    let currentListeners = Array(displayModeListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(nextMode)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(nextMode, to: displayModeListeners)
   }
 
   // MARK: - Controllers & Inspector
@@ -796,26 +782,11 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   private func didCloseInspectorFromUser() {
     inspectorVisible = false
-    let currentListeners = Array(inspectorHiddenListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync()
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit((), to: inspectorHiddenListeners)
   }
 
   private func notifyPop(_ count: Int) {
     guard count > 0 else { return }
-    let currentListeners = Array(popListeners.values)
-    let countValue = Double(count)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(countValue)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(Double(count), to: popListeners)
   }
 }
