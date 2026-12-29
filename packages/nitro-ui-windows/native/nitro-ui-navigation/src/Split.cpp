@@ -619,18 +619,8 @@ void HybridNavigationSplit::hideSidebar() {
 }
 
 // ------------------------------------------------------------------------------------------- Screens
-std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::screens() const {
-  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
-  for (const auto& child : children()) {
-    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
-      result.push_back(screen);
-    }
-  }
-  return result;
-}
-
 std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::routes() const {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   std::vector<std::shared_ptr<HybridNavigationScreen>> result;
   for (size_t index = 2; index < all.size(); ++index) {
     const bool popped = std::any_of(_popped.begin(), _popped.end(), [&](const auto& weak) { return weak.lock() == all[index]; });
@@ -653,7 +643,7 @@ std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::deta
   }
   if (all.empty()) {
     // Nothing opened from the sidebar: the placeholder shows in its place.
-    const auto children = screens();
+    const auto children = screensIn(*this);
     if (!children.empty()) {
       all.push_back(children.front());
     }
@@ -701,7 +691,7 @@ void HybridNavigationSplit::childrenChanged() {
   // React's list is the truth again: a screen popped natively is gone from it.
   std::erase_if(_popped, [this](const auto& weak) {
     auto screen = weak.lock();
-    const auto all = screens();
+    const auto all = screensIn(*this);
     return screen == nullptr || std::find(all.begin(), all.end(), screen) == all.end();
   });
   scheduleUpdate();
@@ -831,7 +821,7 @@ void HybridNavigationSplit::closeInspectorSheet() {
 
 void HybridNavigationSplit::updateInspector() {
   auto& state = splitNative(*_native);
-  const auto all = screens();
+  const auto all = screensIn(*this);
   const auto inspector = all.size() > 1 ? all[1] : nullptr;
   if (!_inspectorVisible || inspector == nullptr) {
     state.inspectorPane.clear();

@@ -128,7 +128,6 @@ protected:
   void themeChanged() override;
 
 private:
-  std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
   /** The routes, the sidebar first, without the ones popped natively that React has not removed yet. */
   std::vector<std::shared_ptr<HybridNavigationScreen>> routes() const;
   void scheduleUpdate();

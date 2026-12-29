@@ -401,18 +401,8 @@ ListenerSubscription HybridNavigationStack::addOnPopListener(const Callback<void
   }));
 }
 
-std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::screens() const {
-  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
-  for (const auto& child : children()) {
-    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
-      result.push_back(screen);
-    }
-  }
-  return result;
-}
-
 std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::cards() const {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   std::vector<std::shared_ptr<HybridNavigationScreen>> result;
   for (size_t index = 0; index < all.size(); ++index) {
     // The first screen is a card whatever its presentation, as on iOS.
@@ -449,7 +439,7 @@ HybridNavigationStack::SharedTransition HybridNavigationStack::lastSharedTransit
 void HybridNavigationStack::childrenChanged() {
   // JS's list is the truth again: the screens popped natively that it removed are gone from it. When it removed none of
   // them, JS kept them and they show again. Two quick backs pop two screens, which JS may remove one commit at a time.
-  const auto all = screens();
+  const auto all = screensIn(*this);
   const size_t before = _popped.size();
   std::erase_if(_popped, [&](const auto& weak) {
     auto screen = weak.lock();
@@ -882,7 +872,7 @@ bool HybridNavigationStack::goBack() {
 }
 
 void HybridNavigationStack::updateModals() {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   std::vector<std::shared_ptr<HybridNavigationScreen>> desired;
   for (size_t index = 1; index < all.size(); ++index) {
     if (all[index]->getPresentation() == ScreenPresentation::MODAL) {
@@ -948,7 +938,7 @@ void HybridNavigationStack::closeModals(size_t keep, bool animated) {
 }
 
 void HybridNavigationStack::userDismissedModal(const std::shared_ptr<HybridNavigationScreen>& screen) {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   const auto modalIt = std::find_if(_modals.begin(), _modals.end(), [&](const Modal& modal) { return modal.screen.lock() == screen; });
   const auto screenIt = std::find(all.begin(), all.end(), screen);
   if (modalIt == _modals.end() || screenIt == all.end()) {

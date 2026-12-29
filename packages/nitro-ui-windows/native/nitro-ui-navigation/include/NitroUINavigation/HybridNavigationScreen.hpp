@@ -125,4 +125,7 @@ private:
   std::optional<double> _sheetCornerRadius;
 };
 
+/** The screens among a navigator's children, in order. */
+std::vector<std::shared_ptr<HybridNavigationScreen>> screensIn(const renderer::WinView& navigator);
+
 } // namespace margelo::nitro::navigation

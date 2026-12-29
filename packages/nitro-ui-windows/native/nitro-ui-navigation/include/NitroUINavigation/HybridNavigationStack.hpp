@@ -93,7 +93,6 @@ private:
     std::shared_ptr<renderer::SheetHost> sheet;
   };
 
-  std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
   void scheduleUpdate();
   void update(bool animated);
   void updateCards(bool animated);
