@@ -382,8 +382,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
 
   func close() throws {
     guard let window = nsWindow, !isDestroyed else { return }
-    // `performClose` invokes `windowShouldClose` even if `.closable` is temporarily false
-    // when we check the handler directly.
+    // performClose only beeps on a window that isn't closable, so ask the handler directly.
     if !handleWindowShouldClose() {
       return
     }
