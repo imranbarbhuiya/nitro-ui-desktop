@@ -55,7 +55,7 @@ export function useLater() {
 }
 
 /** Drags something by a handle in desk units, whatever the frame's scale. Clicks without movement pass through. */
-export function useDrag(onMove: (dx: number, dy: number) => void, onEnd?: (moved: boolean) => void) {
+function useDrag(onMove: (dx: number, dy: number) => void) {
 	const scale = useScale();
 	const start = useRef<{ x: number; y: number; id: number; moved: boolean } | null>(null);
 	const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
@@ -75,10 +75,7 @@ export function useDrag(onMove: (dx: number, dy: number) => void, onEnd?: (moved
 		onMove(dx, dy);
 	};
 	const onPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
-		const current = start.current;
-		if (!current || current.id !== event.pointerId) return;
-		start.current = null;
-		onEnd?.(current.moved);
+		if (start.current?.id === event.pointerId) start.current = null;
 	};
 	return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
 }
