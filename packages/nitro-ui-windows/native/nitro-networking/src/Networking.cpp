@@ -1035,75 +1035,52 @@ bool HybridResponse::getBodyUsed() {
   return _task->bodyUsed();
 }
 
-Promise<ArrayBuffer> HybridResponse::arrayBuffer() {
-  auto promise = Promise<ArrayBuffer>::pending();
-  // The reader keeps this response alive: dropping it while a read is pending must not cancel the download.
-  auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
-  _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
+namespace {
+/** The whole body of `response`, as what `convert` makes of its bytes. */
+template <typename T, typename Convert>
+Promise<T> readAs(FetchTask& task, std::shared_ptr<HybridObject> response, Convert convert) {
+  auto promise = Promise<T>::pending();
+  // The reader keeps the response alive: dropping it while a read is pending must not cancel the download.
+  task.readWhole([promise, response = std::move(response), convert = std::move(convert)](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
       return;
     }
-    // The copy can fail (out of memory): the read rejects instead of staying pending, as `finish()` already handed it off.
-    std::optional<ArrayBuffer> buffer;
+    // The conversion can fail (out of memory): the read rejects instead of staying pending, as `finish()` already handed it off.
+    std::optional<T> value;
     try {
-      buffer = ArrayBuffer::copy(*body);
+      value = convert(*body);
     } catch (...) {
       promise.reject(std::current_exception());
       return;
     }
-    promise.resolve(std::move(*buffer));
+    promise.resolve(std::move(*value));
   });
   return promise;
 }
+} // namespace
+
+Promise<ArrayBuffer> HybridResponse::arrayBuffer() {
+  return readAs<ArrayBuffer>(*_task, shared_from_this(), [](const std::vector<uint8_t>& bytes) { return ArrayBuffer::copy(bytes); });
+}
 
 Promise<std::string> HybridResponse::text() {
-  auto promise = Promise<std::string>::pending();
-  auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
   std::string contentType;
   for (const auto& entry : _task->response.entries) {
     if (entry.name == "content-type") {
       contentType = entry.value;
     }
   }
-  _task->readWhole([promise, self, contentType](const std::exception_ptr& error, const FetchTask::Body& body) {
-    if (error != nullptr) {
-      promise.reject(std::exception_ptr(error));
-      return;
-    }
-    std::string text;
-    try {
-      text = detail::decodeText(*body, contentType);
-    } catch (...) {
-      promise.reject(std::current_exception());
-      return;
-    }
-    promise.resolve(std::move(text));
-  });
-  return promise;
+  return readAs<std::string>(*_task, shared_from_this(),
+                             [contentType](const std::vector<uint8_t>& bytes) { return detail::decodeText(bytes, contentType); });
 }
 
 Promise<AnyJSON> HybridResponse::json() {
-  auto promise = Promise<AnyJSON>::pending();
-  auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
-  _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
-    if (error != nullptr) {
-      promise.reject(std::exception_ptr(error));
-      return;
-    }
+  return readAs<AnyJSON>(*_task, shared_from_this(), [](const std::vector<uint8_t>& bytes) {
     // UTF-8, skipping a leading BOM; JSON.parse runs when the value reaches JS, and its error rejects there.
-    const auto& bytes = *body;
     const size_t start = bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-    std::optional<AnyJSON> json;
-    try {
-      json = AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())};
-    } catch (...) {
-      promise.reject(std::current_exception());
-      return;
-    }
-    promise.resolve(std::move(*json));
+    return AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())};
   });
-  return promise;
 }
 
 Promise<std::optional<ArrayBuffer>> HybridResponse::readBodyChunk() {
