@@ -244,7 +244,7 @@ enum NitroAnimatorTiming {
   }
 }
 
-final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
+final class HybridAnimator: HybridAnimatorSpec {
   nonisolated(unsafe) private static var nextAnimatorID: UInt64 = 1
 
   private let animatorID: UInt64
@@ -307,6 +307,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     return NitroAnimationRegistry.currentPresentedValue(for: layer, keyPath: keyPath, fallback: fallback)
   }
 
+  /// Whether this animations block already changed `keyPath`.
   func hasRecordedChange(layer: CALayer, keyPath: String) -> Bool {
     recordedIndex[AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)] != nil
   }
@@ -315,7 +316,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     layer: CALayer,
     keyPath: String,
     fromValue: Any?,
-    pivot: NitroTransformPivot?,
+    pivot: NitroTransformPivot? = nil,
     readToValue: @escaping () -> Any?,
     syncModel: @escaping (Any?) -> Void
   ) {

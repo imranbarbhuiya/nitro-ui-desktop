@@ -259,7 +259,7 @@ extension TransformableView {
 
   /// Records the change of `layer.transform` from `fromValue`, shown at `fromSize`, to its model value.
   func recordTransformChange(
-    in session: any NitroAnimationSession,
+    in session: HybridAnimator,
     layer: CALayer,
     fromValue: Any?,
     fromSize: CGSize

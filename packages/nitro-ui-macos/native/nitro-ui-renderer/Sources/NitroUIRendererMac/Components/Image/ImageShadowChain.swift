@@ -45,7 +45,7 @@ final class ImageShadowChain {
     return try resolvedShadowColor(shadow.color)
   }
 
-  func updateAnimated(_ nextOptions: [DropShadowOptions], session: NitroAnimationSession) throws {
+  func updateAnimated(_ nextOptions: [DropShadowOptions], session: HybridAnimator) throws {
     // Every shadow is checked before the first one changes.
     let nextColors = try nextOptions.map(Self.validatedColor)
     for (index, stage) in stages.enumerated() {
