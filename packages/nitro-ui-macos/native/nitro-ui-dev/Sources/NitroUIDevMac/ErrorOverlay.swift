@@ -654,16 +654,7 @@ private final class WarningBannerController: NSObject {
       return
     }
 
-    let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 220, height: 34),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered,
-      defer: false
-    )
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.level = .floating
-    panel.hasShadow = true
+    let panel = DevTools.makePanel(size: NSSize(width: 220, height: 34))
 
     let button = NSButton(title: title, target: self, action: #selector(clicked))
     button.bezelStyle = .rounded
