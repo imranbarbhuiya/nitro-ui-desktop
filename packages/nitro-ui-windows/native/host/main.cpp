@@ -537,31 +537,11 @@ struct Host {
     return !closing;
   }
 
-  /** As a reload tears down: the window closes (its placement kept for the next one) and the runtime goes. */
+  /** As a reload tears down, keeping the window's placement for the next one. */
   void tearDownDevRuntime() {
-    reloading = true;
-    struct Reloading {
-      bool& flag;
-      ~Reloading() {
-        flag = false;
-      }
-    } reloadingUntilReturn{reloading};
-    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
-    if (window != nullptr) {
-      window->notifyClosed();
+    if (auto placement = tearDownForReload(); placement.has_value()) {
+      devPlacement = std::move(placement);
     }
-    renderer::HybridAnimator::finishAll(true);
-    margelo::nitro::windows::runRuntimeTeardownHooks();
-    if (window != nullptr) {
-      devPlacement = window->placement();
-      window->close();
-    }
-    window.reset();
-    renderer::HybridApplication::reset();
-    runtime.reset();
-    renderer::HybridWindow::setThemeOverride(std::nullopt);
-    renderer::WinContext::setTestScale(1.0);
-    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
   }
 #endif
 
@@ -621,6 +601,42 @@ struct Host {
     return false;
   }
 
+  /** Closes the root window and destroys the runtime, for the next one. The window's placement, when there was one. */
+  std::optional<renderer::HybridWindow::Placement> tearDownForReload() {
+    std::optional<renderer::HybridWindow::Placement> placement;
+    reloading = true;
+    struct Reloading {
+      bool& flag;
+      ~Reloading() {
+        flag = false;
+      }
+    } reloadingUntilReturn{reloading};
+    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
+    // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
+    renderer::HybridAnimator::finishAll(true);
+    // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
+    margelo::nitro::windows::runRuntimeTeardownHooks();
+    firstFrame.revoke();
+    if (window != nullptr) {
+      placement = window->placement();
+      // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
+      window->close();
+      if (!window->native().closed) {
+        line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
+      }
+    }
+    window.reset();
+    renderer::HybridApplication::reset();
+    runtime.reset();
+    renderer::HybridWindow::setThemeOverride(std::nullopt);
+    renderer::WinContext::setTestScale(1.0);
+    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    return placement;
+  }
+
   /**
    `Application.reloadRuntime`, on the UI thread after the JS call returned: the root window closes, the runtime is
    destroyed (its views release their XAML on this thread, as at shutdown), and the bundle runs again in a new runtime
@@ -643,35 +659,7 @@ struct Host {
     line("NITRO_HOST %s\n", "reloading the runtime");
     std::optional<renderer::HybridWindow::Placement> placement;
     try {
-      reloading = true;
-      struct Reloading {
-        bool& flag;
-        ~Reloading() {
-          flag = false;
-        }
-      } reloadingUntilReturn{reloading};
-      // First, so the cleanups of its React root can still start native work, which the lines below then settle.
-      if (window != nullptr) {
-        window->notifyClosed();
-      }
-      // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
-      renderer::HybridAnimator::finishAll(true);
-      // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
-      margelo::nitro::windows::runRuntimeTeardownHooks();
-      firstFrame.revoke();
-      if (window != nullptr) {
-        placement = window->placement();
-        // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
-        window->close();
-        if (!window->native().closed) {
-          line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
-        }
-      }
-      window.reset();
-      renderer::HybridApplication::reset();
-      runtime.reset();
-      renderer::HybridWindow::setThemeOverride(std::nullopt);
-      renderer::WinContext::setTestScale(1.0);
+      placement = tearDownForReload();
     } catch (const std::exception& error) {
       failReload(error.what());
       return;
@@ -679,7 +667,6 @@ struct Host {
       failReload(utf8(std::wstring(error.message())));
       return;
     }
-    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
     // The old runtime's views queued their XAML releases while it was destroyed: launch after they ran.
     const bool queued = queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this, placement] {
       // AppHost::exit since the reload (a timer, a native callback) queued its teardown behind this launch.
