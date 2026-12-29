@@ -34,18 +34,7 @@ const summarySchema = z.object({
 export type HarnessSummary = z.infer<typeof summarySchema>
 
 /** What `runHarness` from `nitro-ui-harness/host` takes. */
-interface HarnessHostOptions {
-  root: string
-  entry: string
-  platform: string
-  patterns: string[]
-  ignored: string[]
-  testNamePattern: string | undefined
-  testTimeout: number
-  launchTimeout: number
-  reactCompiler: boolean
-  plugins: unknown[]
-  envFile: string | undefined
+type HarnessHostOptions = Omit<HarnessRunOptions, 'launch' | 'stopApp' | 'exitGrace'> & {
   launch(serverURL: string, port: number): Promise<void>
 }
 
@@ -293,29 +282,19 @@ export interface HarnessRunOptions {
 export async function runHarnessTests(options: HarnessRunOptions): Promise<HarnessSummary> {
   const imported: unknown = await import(harnessHostPath(options.root))
   const host = hostModuleSchema.parse(imported)
-  const exitGrace = options.exitGrace ?? 3000
+  const { launch: launchApp, stopApp, exitGrace = 3000, ...hostOptions } = options
   let launches = 0
   let done = false
   const neverConnected = Promise.withResolvers<never>()
   neverConnected.promise.catch(() => {})
-  process.on('exit', options.stopApp)
+  process.on('exit', stopApp)
   try {
     const run = host.runHarness({
-      root: options.root,
-      entry: options.entry,
-      platform: options.platform,
-      patterns: options.patterns,
-      ignored: options.ignored,
-      testNamePattern: options.testNamePattern,
-      testTimeout: options.testTimeout,
-      launchTimeout: options.launchTimeout,
-      reactCompiler: options.reactCompiler,
-      plugins: options.plugins,
-      envFile: options.envFile,
+      ...hostOptions,
       launch: async (serverURL) => {
         launches += 1
         const launch = launches
-        const app = await options.launch(serverURL)
+        const app = await launchApp(serverURL)
         const watch = async (): Promise<void> => {
           await app.exited
           // When a connected app dies, the harness reports it at once and relaunches or finishes. When it does
@@ -329,7 +308,7 @@ export async function runHarnessTests(options: HarnessRunOptions): Promise<Harne
     return summarySchema.parse(await Promise.race([run, neverConnected.promise]))
   } finally {
     done = true
-    process.off('exit', options.stopApp)
-    options.stopApp()
+    process.off('exit', stopApp)
+    stopApp()
   }
 }
