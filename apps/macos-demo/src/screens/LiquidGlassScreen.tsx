@@ -124,42 +124,19 @@ export function LiquidGlassScreen({
       return
     }
     let rafId = 0
-    let fallbackTimer: ReturnType<typeof setInterval> | undefined
     let active = true
     const start = performance.now()
-    const startFallback = () => {
-      if (fallbackTimer !== undefined) {
-        return
-      }
-      fallbackTimer = setInterval(() => {
-        if (active) {
-          setPhase((performance.now() - start) / 1000)
-        }
-      }, 33)
-    }
-    const scheduleNext = () => {
-      try {
-        rafId = requestAnimationFrame(tick)
-      } catch {
-        startFallback()
-      }
-    }
     const tick = () => {
       if (!active) {
         return
       }
       setPhase((performance.now() - start) / 1000)
-      scheduleNext()
+      rafId = requestAnimationFrame(tick)
     }
-    scheduleNext()
+    rafId = requestAnimationFrame(tick)
     return () => {
       active = false
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId)
-      }
-      if (fallbackTimer !== undefined) {
-        clearInterval(fallbackTimer)
-      }
+      cancelAnimationFrame(rafId)
     }
   }, [motionPaused])
 

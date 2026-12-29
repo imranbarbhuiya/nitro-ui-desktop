@@ -189,28 +189,19 @@ export function ListScreen({
     }, 0)
   }
   const [measuredFps, setMeasuredFps] = useState<number>(0)
-  const [rafUnavailable, setRafUnavailable] = useState<boolean>(false)
   const scrollOffset = useRef(0)
   const readScrollOffset = useCallback(() => scrollOffset.current, [])
   const recordScroll = useCallback((event: ScrollEvent) => {
     scrollOffset.current = event.contentOffset.y
   }, [])
 
-  // Measure live FPS via requestAnimationFrame (gracefully handle display-asleep CVDisplayLink errors).
+  // Measure live FPS via requestAnimationFrame.
   useEffect(() => {
     let active = true
     let rafId = 0
     let frames = 0
     let windowStart = 0
     let lastWall = 0
-
-    const scheduleNext = () => {
-      try {
-        rafId = requestAnimationFrame(tick)
-      } catch {
-        setRafUnavailable(true)
-      }
-    }
 
     const tick = (frameTimestamp: number) => {
       if (!active) {
@@ -230,14 +221,12 @@ export function ListScreen({
           windowStart = frameTimestamp
         }
       }
-      scheduleNext()
+      rafId = requestAnimationFrame(tick)
     }
-    scheduleNext()
+    rafId = requestAnimationFrame(tick)
     return () => {
       active = false
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId)
-      }
+      cancelAnimationFrame(rafId)
     }
   }, [])
 
@@ -362,10 +351,9 @@ export function ListScreen({
       <View layout={{ flexDirection: 'row', gap: 10 }}>
         <MetricTile
           label="Measured FPS"
-          value={measuredFps > 0 ? `${measuredFps} fps` : rafUnavailable ? 'Paused' : '…'}
-          detail={rafUnavailable ? 'Display asleep' : undefined}
+          value={measuredFps > 0 ? `${measuredFps} fps` : '…'}
           theme={theme}
-          accentColor={rafUnavailable ? theme.textSecondary : theme.success}
+          accentColor={theme.success}
         />
         <ListMetrics theme={theme} itemCount={itemCount} readScrollOffset={readScrollOffset} />
       </View>
