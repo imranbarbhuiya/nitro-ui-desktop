@@ -203,19 +203,6 @@ void detachSurface(Surface& surface) {
   surface.layer = nullptr;
 }
 
-double windowScale(HWND hwnd) {
-  const UINT dpi = hwnd == nullptr ? 96 : GetDpiForWindow(hwnd);
-  return dpi == 0 ? 1.0 : dpi / 96.0;
-}
-
-HWND windowHandle(const mux::Window& window) {
-  HWND hwnd = nullptr;
-  if (auto native = window.try_as<IWindowNative>()) {
-    native->get_WindowHandle(&hwnd);
-  }
-  return hwnd;
-}
-
 void renderLauncherPanel();
 
 void onLauncherClosed() {
@@ -267,8 +254,7 @@ LauncherWindow& launcherWindow() {
   attachSurface(created.surface, created.root);
   created.closed = created.window.Closed(winrt::auto_revoke, [](auto&&, auto&&) { guarded([] { onLauncherClosed(); }); });
   // 520 x 440 points, centred in the work area of the display the app is on.
-  const HWND hwnd = windowHandle(created.window);
-  const double scale = windowScale(hwnd);
+  const double scale = GetDpiForWindow(renderer::windowHandle(created.window)) / 96.0;
   auto appWindow = created.window.AppWindow();
   const winrt::Windows::Graphics::SizeInt32 size{static_cast<int32_t>(520 * scale), static_cast<int32_t>(440 * scale)};
   appWindow.Resize(size);
