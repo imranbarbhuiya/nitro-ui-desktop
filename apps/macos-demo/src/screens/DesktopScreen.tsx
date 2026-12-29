@@ -139,14 +139,6 @@ export function DesktopScreen({
     setCompanionOpen(true)
   }, [])
 
-  const closeCompanionWindow = useCallback(() => {
-    if (companionRef.current !== null) {
-      companionRef.current.close()
-      companionRef.current = null
-      setCompanionOpen(false)
-    }
-  }, [])
-
   const setTrayEnabled = useCallback(
     (enabled: boolean) => {
       if (!enabled) {
@@ -305,7 +297,12 @@ export function DesktopScreen({
                 onPress={openCompanionWindow}
               />
               {companionOpen ? (
-                <Button title="Close Companion" onPress={closeCompanionWindow} />
+                <Button
+                  title="Close Companion"
+                  onPress={() => {
+                    companionRef.current?.close()
+                  }}
+                />
               ) : null}
             </View>
           </Card>
