@@ -245,10 +245,6 @@ ListenerSubscription subscribe(const std::shared_ptr<std::map<int, Listener>>& l
   }));
 }
 
-bool altDown() {
-  return (GetKeyState(VK_MENU) & 0x8000) != 0;
-}
-
 bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
   for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
     if (node == ancestor) {

@@ -118,11 +118,6 @@ StackNative& stackNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<StackNative>(native.extension);
 }
 
-/** Alt is down, as the window's key handling reads it (Window.cpp). */
-bool altDown() {
-  return (GetKeyState(VK_MENU) & 0x8000) != 0;
-}
-
 /** `element`'s bounds in `to`, empty if it is not laid out. */
 winrt::Windows::Foundation::Rect boundsIn(const mux::FrameworkElement& element, const mux::UIElement& to) {
   const auto width = static_cast<float>(element.ActualWidth());

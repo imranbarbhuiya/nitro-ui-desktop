@@ -55,7 +55,7 @@ DesktopKeyEvent keyEvent(const mux::Input::KeyRoutedEventArgs& args, bool presse
   const auto scanCode = status.ScanCode | (status.IsExtendedKey && status.ScanCode ? 0xe000u : 0u);
   const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
   // As in the window's key listeners, AltGr is not a Ctrl+Alt shortcut.
-  const bool altGr = down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && renderer::HybridWindow::layoutHasAltGr();
+  const bool altGr = renderer::HybridWindow::altGrDown();
   return DesktopKeyEvent(keyCharacter(static_cast<UINT>(args.Key())), scanCode, pressed && status.WasKeyDown,
                          down(VK_SHIFT), !altGr && down(VK_CONTROL), !altGr && down(VK_MENU), down(VK_LWIN) || down(VK_RWIN));
 }

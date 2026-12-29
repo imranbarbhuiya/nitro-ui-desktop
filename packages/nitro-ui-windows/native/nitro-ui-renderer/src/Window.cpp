@@ -148,9 +148,7 @@ std::optional<bool> testLayoutHasAltGr;
 
 uint8_t keyModifiers() {
   const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
-  // AltGr (right Alt on layouts that have it) arrives as left Ctrl and right Alt: it types characters (`@` on a German
-  // layout), it is not a Ctrl+Alt shortcut. On a layout without AltGr (US English), left Ctrl with right Alt is Ctrl+Alt.
-  const bool altGr = down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && HybridWindow::layoutHasAltGr();
+  const bool altGr = HybridWindow::altGrDown();
   return static_cast<uint8_t>((down(VK_CONTROL) && !altGr ? HybridViewController::kControl : 0) |
                               (down(VK_MENU) && !altGr ? HybridViewController::kAlt : 0) | (down(VK_SHIFT) ? HybridViewController::kShift : 0));
 }
@@ -318,6 +316,11 @@ void HybridWindow::setOnClosed(std::function<void()> onClosed) {
 
 void HybridWindow::setTestLayoutHasAltGr(std::optional<bool> hasAltGr) {
   testLayoutHasAltGr = hasAltGr;
+}
+
+bool HybridWindow::altGrDown() {
+  const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
+  return down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && layoutHasAltGr();
 }
 
 bool HybridWindow::layoutHasAltGr() {
