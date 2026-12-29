@@ -14,7 +14,7 @@ private func ceilPixelDimension(_ value: CGFloat) -> CGFloat {
   return ceil(value)
 }
 
-private func makeBitmapContext(
+func makeBitmapContext(
   width: Int,
   height: Int,
   purpose: String,

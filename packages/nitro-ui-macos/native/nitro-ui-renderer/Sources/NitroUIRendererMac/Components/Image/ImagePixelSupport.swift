@@ -166,19 +166,7 @@ extension NSImage {
     let width = Int(ceil(size.width))
     let height = Int(ceil(size.height))
     guard width > 0, height > 0 else { return nil }
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-      data: nil,
-      width: width,
-      height: height,
-      bitsPerComponent: 8,
-      bytesPerRow: width * 4,
-      space: colorSpace,
-      bitmapInfo: bitmapInfo
-    ) else {
-      return nil
-    }
+    guard let ctx = try? makeBitmapContext(width: width, height: height, purpose: "render") else { return nil }
     let graphicsContext = NSGraphicsContext(cgContext: ctx, flipped: false)
     let previous = NSGraphicsContext.current
     NSGraphicsContext.current = graphicsContext
@@ -238,19 +226,7 @@ extension NSImage {
     guard let cg = nitroCGImage else { return nil }
     let width = cg.width
     let height = cg.height
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-      data: nil,
-      width: width,
-      height: height,
-      bitsPerComponent: 8,
-      bytesPerRow: width * 4,
-      space: colorSpace,
-      bitmapInfo: bitmapInfo
-    ) else {
-      return nil
-    }
+    guard let ctx = try? makeBitmapContext(width: width, height: height, purpose: "tint") else { return nil }
     let rect = CGRect(x: 0, y: 0, width: width, height: height)
     ctx.clip(to: rect, mask: cg)
     ctx.setFillColor(color.cgColor)
