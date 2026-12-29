@@ -770,8 +770,6 @@ void HybridNavigationSplit::update() {
   const auto sidebarFocused = sidebarFocus();
   const auto sidebar = sidebarScreen();
   const auto details = detailScreens();
-  const auto all = screens();
-  const auto inspector = all.size() > 1 ? all[1] : nullptr;
   // As iOS (and UIKit's showDetailViewController): a screen newly shown in the detail column, one opened from the sidebar
   // or pushed in the detail, takes the place of a sidebar over the detail. Not one a pop shows (UIKit's pop leaves the
   // primary column alone), not the placeholder, and not the ones there when the split was first placed in the window
@@ -811,16 +809,6 @@ void HybridNavigationSplit::update() {
     screen->setShown(screen == details.back());
     screen->controller()->setSize(panel.ActualWidth(), panel.ActualHeight());
     ++position;
-  }
-  // The screens that are nowhere now (the inspector while hidden) keep no stale place.
-  for (const auto& screen : all) {
-    const bool placed = screen == sidebar || screen == inspector || std::find(details.begin(), details.end(), screen) != details.end();
-    if (!placed) {
-      const auto element = screen->native().element;
-      if (mux::Media::VisualTreeHelper::GetParent(element) != nullptr && SheetHost::sheetLayer(element) == 0) {
-        detach(element);
-      }
-    }
   }
   updateInspector();
   updateColumns();
