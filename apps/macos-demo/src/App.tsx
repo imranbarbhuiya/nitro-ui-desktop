@@ -303,55 +303,15 @@ export function App() {
           id: 'view-menu',
           label: 'View',
           submenu: [
-            {
-              id: 'view-home',
-              label: 'Overview',
-              shortcut: 'Cmd+1',
+            ...screenOrder.map(({ id, key }) => ({
+              id: `view-${id}`,
+              label: screenTitles[id],
+              shortcut: `Cmd+${key}`,
               onClick: () => {
-                selectScreen('home')
+                selectScreen(id)
               },
-            },
-            {
-              id: 'view-list',
-              label: 'Inbox',
-              shortcut: 'Cmd+2',
-              onClick: () => {
-                selectScreen('list')
-              },
-            },
-            {
-              id: 'view-controls',
-              label: 'Controls',
-              shortcut: 'Cmd+3',
-              onClick: () => {
-                selectScreen('controls')
-              },
-            },
-            {
-              id: 'view-glass',
-              label: 'Liquid Glass',
-              shortcut: 'Cmd+4',
-              onClick: () => {
-                selectScreen('glass')
-              },
-            },
-            {
-              id: 'view-input',
-              label: 'Composer',
-              shortcut: 'Cmd+5',
-              onClick: () => {
-                selectScreen('input')
-              },
-            },
-            {
-              id: 'view-desktop',
-              label: 'Desktop',
-              shortcut: 'Cmd+6',
-              onClick: () => {
-                selectScreen('desktop')
-              },
-            },
-            { id: 'view-sep-1', type: 'separator' },
+            })),
+            { id: 'view-sep-1', type: 'separator' as const },
             {
               id: 'view-toggle-sidebar',
               label: 'Toggle Sidebar',
