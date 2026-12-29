@@ -2634,6 +2634,20 @@ final class SelfTestRunner {
     failures.append("No responder in chain handles menu action \(action) for '\(characters)'")
   }
 
+  /// Collects the errors reported to `UIErrorHandler` from now on. The closure it returns stops that and gives the list.
+  func collectReportedErrors() -> () -> [String] {
+    var reported: [String] = []
+    let previousObserver = UIErrorHandler.observer
+    UIErrorHandler.observer = { error in
+      reported.append(String(describing: error))
+      previousObserver?(error)
+    }
+    return {
+      UIErrorHandler.observer = previousObserver
+      return reported
+    }
+  }
+
   // MARK: - View Tree Queries & Screenshots
 
   func allSubviews(in root: NSView) -> [NSView] {

@@ -82,6 +82,25 @@ extension SelfTestRunner {
     return rows
   }
 
+  /// Which of the rows `numbers` have no frame in `rows`, and which are not where they belong. Row `number` is the
+  /// 24-point row that many rows below the input.
+  private func rowsOutOfPlace(
+    _ numbers: some Sequence<Int>, below input: SelfSizingInput, in rows: [Int: NSRect]
+  ) -> (missing: [Int], misplaced: [Int]) {
+    let inputBottom = input.host.convert(input.host.bounds, to: nil).minY
+    var missing: [Int] = []
+    var misplaced: [Int] = []
+    for number in numbers {
+      guard let frame = rows[number] else {
+        missing.append(number)
+        continue
+      }
+      let rowTop = inputBottom - CGFloat(number - 1) * 24
+      if frame.midY > rowTop || frame.midY < rowTop - 24 { misplaced.append(number) }
+    }
+    return (missing, misplaced)
+  }
+
   /// A handler empties a self-sizing input in a list row and opens a sheet. AppKit lays the window out while it
   /// presents the sheet, which is inside the React update, and the row shrinks there. The rows that come into view
   /// can't be rendered inside that update: they are rendered right after it, each with its own content.
@@ -102,12 +121,7 @@ extension SelfTestRunner {
     let rowsBefore = shownReflowRows(in: window).count
     let isTallEnough = tallHeight > viewport.frame.height + 150
 
-    var reported: [String] = []
-    let previousObserver = UIErrorHandler.observer
-    UIErrorHandler.observer = { error in
-      reported.append(String(describing: error))
-      previousObserver?(error)
-    }
+    let stopCollectingErrors = collectReportedErrors()
     let deferredSyncsBefore = reflowListMetrics(in: window)?.deferredSyncCount ?? Int.max
     let ran = stackSheetRun("clearInputAndOpenSheet")
     // No await before these readings. The handler's React update is committed by the time it returns, the sheet
@@ -124,21 +138,10 @@ extension SelfTestRunner {
     let expectedRows = max(1, Int((viewport.frame.height - shrunkHeight) / 24) - 1)
     _ = await waitUntil { self.shownReflowRows(in: window).count >= expectedRows }
     await sleepMs(100)
-    UIErrorHandler.observer = previousObserver
+    let reported = stopCollectingErrors()
 
     let rows = shownReflowRows(in: window)
-    var missing: [Int] = []
-    var misplaced: [Int] = []
-    let inputBottom = input.host.convert(input.host.bounds, to: nil).minY
-    for number in 1 ... expectedRows {
-      guard let frame = rows[number] else {
-        missing.append(number)
-        continue
-      }
-      // Row `number` is the 24-point row that many rows below the input.
-      let rowTop = inputBottom - CGFloat(number - 1) * 24
-      if frame.midY > rowTop || frame.midY < rowTop - 24 { misplaced.append(number) }
-    }
+    let (missing, misplaced) = rowsOutOfPlace(1 ... expectedRows, below: input, in: rows)
     record(
       name,
       passed: ran && isTallEnough && rowsBefore == 0 && openedInsideTheUpdate && shrankInsideTheUpdate
@@ -182,12 +185,7 @@ extension SelfTestRunner {
     let rowsBefore = shownReflowRows(in: window)
     let startsWithoutPresenterRow = addedRows && !rowsBefore.isEmpty && rowsBefore[presenterRow] == nil
 
-    var reported: [String] = []
-    let previousObserver = UIErrorHandler.observer
-    UIErrorHandler.observer = { error in
-      reported.append(String(describing: error))
-      previousObserver?(error)
-    }
+    let stopCollectingErrors = collectReportedErrors()
     let postponedBefore = reflowListMetrics(in: window)?.postponedRepositionCount ?? Int.max
     let ran = stackSheetRun("clearInputAndOpenSheetWhenRowMounts")
     NitroListDiagnostics.scrollList(at: 0, in: root, to: CGPoint(x: 0, y: 150))
@@ -214,21 +212,11 @@ extension SelfTestRunner {
       return expectedRows().allSatisfy { rows[$0] != nil }
     }
     await sleepMs(100)
-    UIErrorHandler.observer = previousObserver
+    let reported = stopCollectingErrors()
 
     let rows = shownReflowRows(in: window)
     let expected = expectedRows()
-    var missing: [Int] = []
-    var misplaced: [Int] = []
-    let inputBottom = input.host.convert(input.host.bounds, to: nil).minY
-    for number in expected {
-      guard let frame = rows[number] else {
-        missing.append(number)
-        continue
-      }
-      let rowTop = inputBottom - CGFloat(number - 1) * 24
-      if frame.midY > rowTop || frame.midY < rowTop - 24 { misplaced.append(number) }
-    }
+    let (missing, misplaced) = rowsOutOfPlace(expected, below: input, in: rows)
     record(
       name,
       passed: ran && startsWithoutPresenterRow && openedInsideTheScroll && shrankInsideTheScroll
@@ -333,12 +321,7 @@ extension SelfTestRunner {
     let tallHeight = input.host.frame.height
     let offsetBefore = reflowListMetrics(in: window)?.scrollOffset.y ?? 0
     let postponedBefore = reflowListMetrics(in: window)?.postponedRepositionCount ?? Int.max
-    var reported: [String] = []
-    let previousObserver = UIErrorHandler.observer
-    UIErrorHandler.observer = { error in
-      reported.append(String(describing: error))
-      previousObserver?(error)
-    }
+    let stopCollectingErrors = collectReportedErrors()
     let armed = stackSheetRun("clearInputAndOpenSheetOnNextScroll")
     let ran = stackSheetRun("growRow")
     let sheetOpened = await waitUntil { window.attachedSheet != nil }
@@ -348,7 +331,7 @@ extension SelfTestRunner {
       return self.isAtEnd(metrics) && (metrics?.scrollOffset.y ?? .infinity) < offsetBefore - 200
     }
     await sleepMs(150)
-    UIErrorHandler.observer = previousObserver
+    let reported = stopCollectingErrors()
 
     let metrics = reflowListMetrics(in: window)
     // The move was put off, which only happens when the row shrank inside the list's scroll.

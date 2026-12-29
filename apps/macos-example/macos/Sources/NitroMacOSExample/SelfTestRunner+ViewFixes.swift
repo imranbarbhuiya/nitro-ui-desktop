@@ -143,14 +143,9 @@ extension SelfTestRunner {
   /// Gesture count and length setters reject NaN with an error instead of trapping, and keep the
   /// last value.
   private func runGestureCountChecks() async {
-    var reported: [String] = []
-    let previousObserver = UIErrorHandler.observer
-    UIErrorHandler.observer = { error in
-      reported.append(String(describing: error))
-      previousObserver?(error)
-    }
+    let stopCollectingErrors = collectReportedErrors()
     let result = evalJS("globalThis.__nitroViewFixes.setNaNCounts()") ?? "<nil>"
-    UIErrorHandler.observer = previousObserver
+    let reported = stopCollectingErrors()
     let nanErrors = reported.filter { $0.contains("NaN") }.count
     record(
       "viewFixes.gestureCountsRejectNaN",
