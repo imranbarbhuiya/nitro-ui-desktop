@@ -56,6 +56,14 @@
 	padding: 0 8px 0 2px;
 	border-radius: 4px;
 	cursor: default;
+	/* Clears the sticky header when a focused item scrolls into view. The desk's zoom scales it. */
+	scroll-margin-top: 72px;
+}
+
+@media (max-width: 560px) {
+	.s-menus-menu button {
+		scroll-margin-top: 124px;
+	}
 }
 
 .s-menus-menu button:hover:not(:disabled),
