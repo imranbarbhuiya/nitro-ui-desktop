@@ -15,7 +15,4 @@ void focusScrollerOnPress(const mux::Controls::ScrollViewer& viewer, const mux::
  */
 void followContent(const mux::Controls::ScrollViewer& viewer);
 
-/** The scroll views and lists inside `element` follow again: whether `element` scrolls along an axis changed. */
-void followDescendants(const mux::DependencyObject& element);
-
 } // namespace margelo::nitro::renderer
