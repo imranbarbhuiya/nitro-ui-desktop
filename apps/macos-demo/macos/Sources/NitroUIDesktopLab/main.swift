@@ -92,11 +92,6 @@ final class DemoAppDelegate: NitroUIAppDelegate {
     }
   }
 
-  override func applicationWillTerminate(_ notification: Notification) {
-    NSApp.dockTile.badgeLabel = nil
-    super.applicationWillTerminate(notification)
-  }
-
   @objc func showAboutDialog(_ sender: Any? = nil) {
     let credits = NSAttributedString(
       string: "Built on NitroUI",
