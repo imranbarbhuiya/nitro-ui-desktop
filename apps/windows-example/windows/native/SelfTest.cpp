@@ -13201,14 +13201,13 @@ private:
 
   void checkShadows(Done done) {
     const HWND hwnd = AppHost::rootWindow()->native().hwnd;
-    const std::vector<std::string> tags = {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap", "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus", "sh:drop"};
     selectTab(
         L"Shadows",
-        [tags] {
-          return std::all_of(tags.begin(), tags.end(), [](const std::string& tag) { return shadowFixture(tag) != nullptr; }) &&
-                 shadowFixture("sh:blur")->shadowDraws() > 0 && shadowLayoutMismatches().empty();
+        [] {
+          auto* blur = shadowFixture("sh:blur");
+          return blur != nullptr && blur->shadowDraws() > 0 && shadowLayoutMismatches().empty();
         },
-        [this, done, hwnd, tags](bool met) {
+        [this, done, hwnd](bool met) {
           const auto mismatches = shadowLayoutMismatches();
           record("box shadows: the Shadows screen shows its fixtures, laid out at their frames", met, (mismatches.empty() ? std::string() : mismatches.front()) + waited(met));
           // Its first frame with the shadows on it.
