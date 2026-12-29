@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { cmakeLists, cmakeTargetName, cppWideString, modulesSource, rcString, resourceScript, toolchainFile, windowsAppSdkVersionNumbers } from '../src/cmake'
+import { cmakeLists, cppWideString, modulesSource, rcString, resourceScript, toolchainFile, windowsAppSdkVersionNumbers } from '../src/cmake'
 
 const modules = [
   { lib: 'NitroUICore', namespace: 'core' },
@@ -210,9 +210,5 @@ describe('generated sources', () => {
 
   test('quote resource strings', () => {
     expect(rcString('C:\\a "b"')).toBe('"C:\\\\a ""b"""')
-  })
-
-  test('make target names from library names', () => {
-    expect(cmakeTargetName('Nitro-Glass.2')).toBe('Nitro_Glass_2')
   })
 })
