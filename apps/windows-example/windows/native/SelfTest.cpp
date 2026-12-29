@@ -5770,7 +5770,6 @@ private:
                                       ? "the window is covered there (by " + windowDescription(WindowFromPoint(pushCenter)) + "), so UI Automation's hit-testing finds that window"
                                       : std::string();
       const std::string before = routes();
-      auto opened = std::make_shared<std::promise<bool>>();
       // What the hit-test at Push detail's centre found (the part a covering window spoils), and the rest of what UI
       // Automation saw: set once the sheet is up and every part was measured.
       struct Parts {
@@ -5780,7 +5779,7 @@ private:
       auto parts = std::make_shared<Parts>();
       runUia(
           window,
-          [this, opened, parts, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          [this, parts, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             const auto named = [&](const wchar_t* name) {
               auto found = findAll(automation, root, UIA_NamePropertyId, variantString(name));
               return found.empty() ? winrt::com_ptr<IUIAutomationElement>{} : found.front();
@@ -5832,17 +5831,16 @@ private:
                 dimBefore = hit;
               }
             }
-            auto future = opened->get_future();
-            margelo::nitro::windows::enqueueOnUIThread([this, opened] {
+            const bool opened = stepOnUIThread([this](std::function<void(bool)> then) {
               const double completions = probeNumber("stack.presentCompletions");
               actInJs("stackPresent", {1});
               waitUntil(
                   [completions] {
                     return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled() && focusedSheetLayer() > 0;
                   },
-                  [opened](bool met) { opened->set_value(met); });
+                  std::move(then));
             });
-            if (future.wait_for(std::chrono::seconds(60)) != std::future_status::ready || !future.get()) {
+            if (!opened) {
               return {false, "the sheet did not open"};
             }
             std::string detail;
