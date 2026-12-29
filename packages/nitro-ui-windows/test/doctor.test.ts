@@ -49,8 +49,8 @@ describe('toolchain output parsing', () => {
     expect(vswhereArguments(['A', 'B'])).toEqual(['-products', '*', '-requires', 'A', '-requires', 'B', '-format', 'json', '-utf8'])
   })
 
-  test('reads clang versions and targets', () => {
-    expect(parseClangVersion(clangOutput)).toEqual({ parts: [19, 1, 5], raw: '19.1.5', major: 19, target: 'x86_64-pc-windows-msvc' })
+  test('reads clang versions', () => {
+    expect(parseClangVersion(clangOutput)).toEqual({ parts: [19, 1, 5], raw: '19.1.5', major: 19 })
     expect(parseClangVersion('LLD 19.1.5')).toBeUndefined()
   })
 

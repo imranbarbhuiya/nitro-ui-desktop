@@ -55,7 +55,6 @@ const vswhereSchema = z.array(
     installationVersion: z.string(),
     displayName: z.string().optional(),
     isComplete: z.boolean().optional(),
-    isLaunchable: z.boolean().optional(),
   }).passthrough(),
 )
 
@@ -110,7 +109,6 @@ export async function llvmBinDirectory(instance: VisualStudioInstance, host: Win
 
 export interface ClangVersion extends Version {
   major: number
-  target?: string
 }
 
 /** `clang version 19.1.5` (and the `Target:` line) from `clang --version`. */
@@ -119,8 +117,7 @@ export function parseClangVersion(output: string): ClangVersion | undefined {
   if (match?.[1] === undefined) return undefined
   const version = parseVersion(match[1])
   if (version === undefined) return undefined
-  const target = /^Target:\s*(\S+)/m.exec(output)?.[1]
-  return { ...version, major: version.parts[0] ?? 0, target: target }
+  return { ...version, major: version.parts[0] ?? 0 }
 }
 
 /** `cmake version 4.4.4` from `cmake --version`. */
