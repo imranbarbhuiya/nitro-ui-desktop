@@ -14,7 +14,6 @@ type Entry = (typeof guides.entries)[number];
 
 interface DocsPageData extends PageData {
 	title: string;
-	entry: Entry;
 	/** The entry's path in its collection, to find its body on the client. */
 	entryPath: string;
 	collection: 'guides' | 'site';
@@ -22,7 +21,6 @@ interface DocsPageData extends PageData {
 	sourcePath: string;
 	structuredData: Entry['structuredData'];
 	getText: Entry['getText'];
-	load: Entry['load'];
 }
 
 function pageData(
@@ -33,13 +31,11 @@ function pageData(
 ): DocsPageData {
 	return {
 		...meta,
-		entry,
 		entryPath: entry.info.path,
 		collection,
 		sourcePath,
 		structuredData: entry.structuredData,
 		getText: entry.getText,
-		load: entry.load,
 	};
 }
 
