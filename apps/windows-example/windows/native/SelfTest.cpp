@@ -7399,7 +7399,7 @@ private:
               if (SUCCEEDED(toggle->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
                 invoked = invoke->Invoke();
               }
-              return {true, format("the toggle taken before the inspector's sheet opened, invoked under it: 0x%08lx", static_cast<unsigned long>(invoked))};
+              return {invoked == S_OK, format("the toggle taken before the inspector's sheet opened, invoked under it: 0x%08lx", static_cast<unsigned long>(invoked))};
             },
             [this, done, ready](UiaOutcome outcome) {
               // Time for a sidebar change that must not come.
