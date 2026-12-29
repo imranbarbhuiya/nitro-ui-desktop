@@ -1531,23 +1531,7 @@ private:
     record("tap: the button's accessible name", button->accessibleText() == "Increment Counter", button->accessibleText());
     // Where a pointer press at the button's centre would land: the topmost hit-testable element there must be the button
     // or inside it, so the press and release route to its handlers. No input is injected.
-    namespace xaml = winrt::Microsoft::UI::Xaml;
-    auto element = button->native().element;
-    const auto size = element.ActualSize();
-    const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
-    std::string topmost = "nothing";
-    bool routes = false;
-    for (auto hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
-      topmost = winrt::to_string(winrt::get_class_name(hit));
-      for (xaml::DependencyObject node = hit; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-        if (node == element) {
-          routes = true;
-          break;
-        }
-      }
-      break;
-    }
-    record("tap: a pointer at the button's centre hits the button", routes, format("topmost at %.1f,%.1f: %s", centre.X, centre.Y, topmost.c_str()));
+    record("tap: a pointer at the button's centre hits the button", hitsView(*button), "topmost" + hitAt(*button, 0.5, 0.5));
     // What UI Automation's Invoke runs (the pointer path is the Gestures checks').
     button->fireTap();
     waitUntil([] { return findLabel("Count: 1") != nullptr; },
