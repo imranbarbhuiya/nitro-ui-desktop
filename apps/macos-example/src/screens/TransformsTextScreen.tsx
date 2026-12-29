@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { Appearance, Text, useColorScheme, View } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 import { useTap } from '../useTap'
 
 export function TransformsTextScreen() {
+  const theme = useExampleTheme()
   const colorScheme = useColorScheme()
   const [shiftedTaps, setShiftedTaps] = useState(0)
   const [textTaps, setTextTaps] = useState(0)
@@ -25,20 +27,14 @@ export function TransformsTextScreen() {
     Appearance.setColorScheme(next)
   })
 
-  const isDark = colorScheme === 'dark'
-  const cardBg = isDark ? '#1e293b' : '#ffffff'
-  const primaryText = isDark ? '#f8fafc' : '#111827'
-  const secondaryText = isDark ? '#cbd5e1' : '#475569'
-  const borderCol = isDark ? '#334155' : '#d7deea'
-
   return (
     <View layout={{ flex: 1, padding: 20, gap: 14 }}>
       <View
-        style={{ background: cardBg, cornerRadius: 12, borderColor: borderCol }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 12, borderWidth: 1 }}
       >
         <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text fontSize={16} fontWeight="bold" color={primaryText}>
+          <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
             {`Transforms & Hit Testing (${colorScheme})`}
           </Text>
           <View
@@ -83,27 +79,27 @@ export function TransformsTextScreen() {
       </View>
 
       <View
-        style={{ background: cardBg, cornerRadius: 12, borderColor: borderCol }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 10, borderWidth: 1 }}
       >
-        <Text fontSize={16} fontWeight="bold" color={primaryText}>
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Typography, Wrapping, Alignment, RTL & Text Gestures
         </Text>
         <View layout={{ flexDirection: 'row', gap: 14 }}>
           <View
-            style={{ background: isDark ? '#0f172a' : '#f1f5f9', cornerRadius: 8 }}
+            style={{ background: theme.isDark ? '#0f172a' : '#f1f5f9', cornerRadius: 8 }}
             layout={{ width: 180, padding: 8, gap: 6 }}
           >
-            <Text fontSize={13} color={primaryText} numberOfLines={1} ellipsizeMode="tail">
+            <Text fontSize={13} color={theme.textStrong} numberOfLines={1} ellipsizeMode="tail">
               Single line text that must truncate cleanly with ellipsis
             </Text>
-            <Text fontSize={13} color={secondaryText} numberOfLines={2} ellipsizeMode="tail">
+            <Text fontSize={13} color={theme.textSecondary} numberOfLines={2} ellipsizeMode="tail">
               Two line wrapped paragraph that wraps across two full lines before truncating cleanly at the end
             </Text>
-            <Text fontSize={13} color={primaryText} lineHeight={24} textAlign="center">
+            <Text fontSize={13} color={theme.textStrong} lineHeight={24} textAlign="center">
               Centered lineHeight 24
             </Text>
-            <Text fontSize={14} color={primaryText} textAlign="end">
+            <Text fontSize={14} color={theme.textStrong} textAlign="end">
               مرحبا بالعالم RTL
             </Text>
           </View>

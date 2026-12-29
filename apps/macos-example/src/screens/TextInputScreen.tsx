@@ -5,7 +5,6 @@ import {
   ListDataSource,
   Text,
   TextInput,
-  useColorScheme,
   useViewSize,
   View,
   type ListRenderers,
@@ -14,6 +13,7 @@ import {
   type TextInputRef,
   type ViewRef,
 } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 import { useTap } from '../useTap'
 
 type SelfSizingRowTypes = {
@@ -43,13 +43,9 @@ declare global {
 }
 
 export function TextInputScreen() {
-  const colorScheme = useColorScheme()
-  const isDark = colorScheme === 'dark'
-  const cardBg = isDark ? '#1e293b' : '#ffffff'
-  const fieldBg = isDark ? '#0f172a' : '#f8fafc'
-  const fieldBorder = isDark ? '#475569' : '#cbd5e1'
-  const labelColor = isDark ? '#e2e8f0' : '#334155'
-  const headingColor = isDark ? '#f8fafc' : '#111827'
+  const theme = useExampleTheme()
+  const fieldBg = theme.isDark ? '#0f172a' : '#f8fafc'
+  const fieldBorder = theme.isDark ? '#475569' : '#cbd5e1'
   const firstRef = useRef<TextInputRef | null>(null)
 
   const [firstText, setFirstText] = useState('')
@@ -144,13 +140,13 @@ export function TextInputScreen() {
       ),
       label: ({ item }) => (
         <View layout={{ padding: 6 }}>
-          <Text fontSize={12} color={labelColor}>
+          <Text fontSize={12} color={theme.textSecondary}>
             {item.data.text}
           </Text>
         </View>
       ),
     }),
-    [fieldBg, fieldBorder, labelColor],
+    [fieldBg, fieldBorder, theme],
   )
 
   const controlledSetTap = useTap(() => {
@@ -159,14 +155,14 @@ export function TextInputScreen() {
 
   return (
     <View layout={{ flex: 1, padding: 20, gap: 12 }}>
-      <Text fontSize={16} fontWeight="bold" color={headingColor}>
+      <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
         Single-line, Multiline, IME, Tab Order & Edit Menu
       </Text>
       <View
-        style={{ background: cardBg, cornerRadius: 12, borderColor: fieldBorder }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: fieldBorder }}
         layout={{ padding: 14, gap: 10, borderWidth: 1 }}
       >
-        <Text fontSize={13} fontWeight="semibold" color={labelColor}>
+        <Text fontSize={13} fontWeight="semibold" color={theme.textSecondary}>
           {`Input 1 (blocks '9'): "${firstText}" | sel:${firstSelection} | marked:${firstMarked}`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
@@ -190,7 +186,7 @@ export function TextInputScreen() {
           </View>
         </View>
 
-        <Text fontSize={13} fontWeight="semibold" color={labelColor}>
+        <Text fontSize={13} fontWeight="semibold" color={theme.textSecondary}>
           {`Input 2 (Tab target): "${secondText}"`}
         </Text>
         <TextInput
@@ -202,7 +198,7 @@ export function TextInputScreen() {
           layout={{ height: 38, paddingHorizontal: 10, borderWidth: 1 }}
         />
 
-        <Text fontSize={13} fontWeight="semibold" color={labelColor}>
+        <Text fontSize={13} fontWeight="semibold" color={theme.textSecondary}>
           {`Multiline Input (${multiText.split('\n').length} lines): "${multiText.replace(/\n/g, '\\n')}"`}
         </Text>
         <TextInput
@@ -227,7 +223,7 @@ export function TextInputScreen() {
             />
           </View>
           <View ref={fadingRef}>
-            <Text fontSize={12} color={labelColor}>
+            <Text fontSize={12} color={theme.textSecondary}>
               Below the self-sizing input
             </Text>
           </View>
@@ -239,7 +235,7 @@ export function TextInputScreen() {
           anchorItem={isSelfSizingRowAnchored ? selfSizingRowAnchor : undefined}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
-          style={{ background: cardBg, borderColor: fieldBorder }}
+          style={{ background: theme.surface, borderColor: fieldBorder }}
           layout={{ width: 260, height: 170, borderWidth: 1 }}
         />
       </View>
