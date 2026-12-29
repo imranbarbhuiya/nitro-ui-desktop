@@ -2,8 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-
-const bundlerPluginEntrySchema = z.union([z.string().min(1), z.tuple([z.string().min(1), z.unknown()])])
+import { bundlerPluginEntrySchema } from './appConfig'
 
 const widgetOptionsSchema = z.object({
   target: z.literal('widget'),

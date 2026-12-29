@@ -5,11 +5,11 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { fileExists } from '#tooling/files'
 import { runCapture } from '#tooling/run'
+import { escapeXml } from '#tooling/xml'
 import {
   deriveBundleId,
   deriveProductName,
   escapeSwiftString,
-  escapeXml,
   extractPackageMacOSVersion,
   macOSConfigSchema,
   macOSPlatformClause,

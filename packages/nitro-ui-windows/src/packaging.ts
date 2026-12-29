@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
+import { escapeXml } from '#tooling/xml'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runsOn, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, listFiles, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readAppIcon } from './appIcon'
@@ -107,10 +108,6 @@ export function parseFragment(xml: string): InProcessServer[] {
 export function presentServers(servers: readonly InProcessServer[], files: Iterable<string>): InProcessServer[] {
   const present = new Set([...files].map((file) => file.toLowerCase()))
   return servers.filter((server) => present.has(server.path.toLowerCase()))
-}
-
-function escapeXml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 }
 
 /**

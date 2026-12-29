@@ -1,9 +1,9 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
+import { parseConfigContents } from '#tooling/appConfig'
 import { directoryExists, fileExists, isMissingFile } from '#tooling/files'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
-import { parseConfigContents } from './config'
 import { verifyDesktopPackageVersion } from './versions'
 
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/)

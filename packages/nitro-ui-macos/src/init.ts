@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { formatIssues } from '#tooling/appConfig'
 import { fileExists } from '#tooling/files'
 import {
   appManifestSchema,
@@ -10,12 +11,11 @@ import {
   type InitResult,
 } from '#tooling/init'
 import { readPackageManifest } from '#tooling/packageDirectory'
+import { escapeXml } from '#tooling/xml'
 import {
   deriveBundleId,
   deriveProductName,
   escapeSwiftString,
-  escapeXml,
-  formatIssues,
   macOSConfigSchema,
   macOSPlatformClause,
   plistDocument,

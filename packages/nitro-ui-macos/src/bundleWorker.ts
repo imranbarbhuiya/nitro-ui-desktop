@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import { bundlerPluginEntrySchema, type BundlerPluginEntry } from './config'
+import { bundlerPluginEntrySchema, type BundlerPluginEntry } from '#tooling/appConfig'
 
 const appPluginsSchema = z.object({
   root: z.string(),

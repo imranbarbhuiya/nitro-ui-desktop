@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { displayPath, isMissingFile } from '#tooling/files'
+import { appConfigSchema, parseConfigContents, readAppConfig, type BundlerPluginEntry } from '#tooling/appConfig'
+import { isMissingFile } from '#tooling/files'
 import { harnessConfigSchema, type HarnessServer } from '#tooling/harness'
 
 export function escapeSwiftString(value: string): string {
@@ -12,15 +13,6 @@ export function escapeSwiftString(value: string): string {
     .replaceAll('\n', '\\n')
     .replaceAll('\t', '\\t')
     .replaceAll('\0', '\\0')
-}
-
-export function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;')
 }
 
 /** An XML property list whose top-level dictionary holds `body`, the lines of its keys and values. */
@@ -107,28 +99,6 @@ export function extractPackageMacOSVersion(manifestContents: string): string | u
   return undefined
 }
 
-/** One line per problem, such as `  bundleId: bundleId must be a reverse-DNS identifier`. */
-export function formatIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => (issue.path.length === 0 ? `  ${issue.message}` : `  ${issue.path.join('.')}: ${issue.message}`))
-    .join('\n')
-}
-
-/** Parses JSON or JSONC file contents against a schema, naming the file and each problem when they don't match. */
-export function parseConfigContents<T extends z.ZodType>(path: string, contents: string, schema: T): z.output<T> {
-  let parsed: unknown
-  try {
-    parsed = Bun.JSONC.parse(contents)
-  } catch (error) {
-    throw new Error(`Could not parse ${displayPath(path)}: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  const result = schema.safeParse(parsed)
-  if (result.success === false) {
-    throw new Error(`Invalid ${displayPath(path)}:\n${formatIssues(result.error)}`)
-  }
-  return result.data
-}
-
 export const macOSConfigSchema = z.strictObject({
   /** Editor schema reference; ignored. */
   $schema: z.string().optional(),
@@ -179,11 +149,6 @@ export const macOSConfigSchema = z.strictObject({
 
 type MacOSConfig = z.infer<typeof macOSConfigSchema>
 
-/** An entry of app.json's `bundler.plugins`: a module path or package name, optionally with JSON options. */
-export const bundlerPluginEntrySchema = z.union([z.string().min(1), z.tuple([z.string().min(1), z.unknown()])])
-
-export type BundlerPluginEntry = z.infer<typeof bundlerPluginEntrySchema>
-
 export interface ResolvedMacOSConfig extends MacOSConfig {
   product: string
   entry: string
@@ -201,21 +166,8 @@ export interface ResolvedMacOSConfig extends MacOSConfig {
   scheme?: string
 }
 
-const optionalAppConfigSchema = z.object({
-  name: z.string().min(1).optional(),
-  layoutEngine: z.string().min(1).default('nitro-ui-layout-starlight'),
-  reactCompiler: z.boolean().default(true),
-  entry: z.string().min(1).default('src/index.tsx'),
-  bundler: z.object({
-    plugins: z.array(bundlerPluginEntrySchema).default([]),
-  }).prefault({}),
-  modules: z.array(z.string().min(1)).default(['Modules/*']),
-  ios: z.object({
-    project: z.string().min(1).default('ios/NitroUI.xcodeproj'),
-    scheme: z.string().min(1).default('NitroUI'),
-  }).prefault({}),
+const optionalAppConfigSchema = appConfigSchema.extend({
   harness: harnessConfigSchema,
-  widgets: z.string().min(1).default('widgets'),
   scheme: z.string().regex(/^[A-Za-z][A-Za-z0-9+.-]*$/, 'scheme must be a URL scheme such as "myapp"').optional(),
 })
 
@@ -237,18 +189,8 @@ export function deriveBundleId(appName: string): string {
   return `com.example.${segment}`
 }
 
-export async function readOptionalAppConfig(root: string): Promise<OptionalAppConfig> {
-  const path = join(root, 'app.json')
-  let raw: string
-  try {
-    raw = await readFile(path, 'utf8')
-  } catch (error) {
-    if (isMissingFile(error)) {
-      return optionalAppConfigSchema.parse({})
-    }
-    throw error
-  }
-  return parseConfigContents(path, raw, optionalAppConfigSchema)
+export function readOptionalAppConfig(root: string): Promise<OptionalAppConfig> {
+  return readAppConfig(root, optionalAppConfigSchema)
 }
 
 export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig> {
