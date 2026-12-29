@@ -14741,33 +14741,44 @@ private:
                     [this, done] { checkInputOwnClick(done); });
   }
 
+  /** The pointer events an element sees until stop(), for a check's detail: when, which pointer, where, and handled or not. */
+  struct PointerTrace {
+    explicit PointerTrace(winrt::Microsoft::UI::Xaml::UIElement traced) : element(std::move(traced)) {
+      using winrt::Microsoft::UI::Xaml::UIElement;
+      const std::pair<winrt::Microsoft::UI::Xaml::RoutedEvent, const char*> kinds[] = {{UIElement::PointerPressedEvent(), "pressed"},
+                                                                                       {UIElement::PointerMovedEvent(), "moved"},
+                                                                                       {UIElement::PointerReleasedEvent(), "released"},
+                                                                                       {UIElement::PointerCaptureLostEvent(), "captureLost"},
+                                                                                       {UIElement::PointerCanceledEvent(), "canceled"}};
+      namespace input = winrt::Microsoft::UI::Xaml::Input;
+      for (const auto& [event, kind] : kinds) {
+        handlers.emplace_back(event, winrt::box_value(input::PointerEventHandler([events = events, kind = kind](auto&&, const input::PointerRoutedEventArgs& args) {
+                                const auto point = args.GetCurrentPoint(nullptr);
+                                *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(),
+                                                  point.Position().X, point.Position().Y, args.Handled() ? ", handled" : "", args.IsGenerated() ? ", generated" : "");
+                              })));
+        element.AddHandler(event, handlers.back().second, true);
+      }
+    }
+    void stop() const {
+      for (const auto& [event, handler] : handlers) {
+        element.RemoveHandler(event, handler);
+      }
+    }
+    winrt::Microsoft::UI::Xaml::UIElement element;
+    std::shared_ptr<std::string> events = std::make_shared<std::string>();
+    std::vector<std::pair<winrt::Microsoft::UI::Xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers;
+  };
+
   void checkInputOwnClick(Done done) {
-    namespace xaml = winrt::Microsoft::UI::Xaml;
     auto* input = nestingInput();
     const double taps = probeNumber("nesting.inputTaps");
     const std::string name = "nesting: a tap recognizer on a text field itself fires for a click";
-    // The pointer events the field's element sees, for the detail.
-    auto events = std::make_shared<std::string>();
-    auto element = input->native().element;
-    const auto tracer = [events](const char* kind) {
-      return winrt::box_value(xaml::Input::PointerEventHandler([events, kind](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
-        *events += std::string(kind) + (args.Handled() ? "(handled) " : " ");
-      }));
-    };
-    const std::vector<std::pair<xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers{
-        {xaml::UIElement::PointerPressedEvent(), tracer("pressed")},
-        {xaml::UIElement::PointerReleasedEvent(), tracer("released")},
-        {xaml::UIElement::PointerCaptureLostEvent(), tracer("captureLost")},
-        {xaml::UIElement::PointerCanceledEvent(), tracer("canceled")}};
-    for (const auto& [event, handler] : handlers) {
-      element.AddHandler(event, handler, true);
-    }
-    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkInputAreaDrag(done); }, [this, name, taps, events, element, handlers](Done next) {
-      waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps, events, element, handlers](bool met) {
-        for (const auto& [event, handler] : handlers) {
-          element.RemoveHandler(event, handler);
-        }
-        record(name, met, format("taps %.0f -> %.0f; events %s", taps, probeNumber("nesting.inputTaps"), events->c_str()) + waited(met));
+    const PointerTrace trace(input->native().element);
+    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkInputAreaDrag(done); }, [this, name, taps, trace](Done next) {
+      waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps, trace](bool met) {
+        trace.stop();
+        record(name, met, format("taps %.0f -> %.0f; events %s", taps, probeNumber("nesting.inputTaps"), trace.events->c_str()) + waited(met));
         next();
       });
     });
@@ -14828,49 +14839,28 @@ private:
 
   /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
   void checkOuterPan(const std::string& device, bool mouse, Done next) {
-    namespace xaml = winrt::Microsoft::UI::Xaml;
     const std::string before = probeString("nesting.outerPan");
     const std::string name = "nesting: a " + device + " drag sideways inside a vertical scroll view pans the view around it";
     const auto start = pointIn(*nestingLine(), 0.2, 0.5);
     const POINT end{start.x + pixels(120), start.y};
-    // The pointer events the outer view's element sees, for the detail of a failure: when, which pointer, and where.
-    auto events = std::make_shared<std::string>();
-    const auto element = nestingOuter()->native().element;
-    const auto tracer = [events](const char* kind) {
-      return winrt::box_value(xaml::Input::PointerEventHandler([events, kind](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
-        const auto point = args.GetCurrentPoint(nullptr);
-        *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(), point.Position().X,
-                          point.Position().Y, args.IsGenerated() ? ", generated" : "");
-      }));
-    };
-    const std::vector<std::pair<xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers{
-        {xaml::UIElement::PointerPressedEvent(), tracer("pressed")},
-        {xaml::UIElement::PointerMovedEvent(), tracer("moved")},
-        {xaml::UIElement::PointerReleasedEvent(), tracer("released")},
-        {xaml::UIElement::PointerCaptureLostEvent(), tracer("captureLost")},
-        {xaml::UIElement::PointerCanceledEvent(), tracer("canceled")}};
-    for (const auto& [event, handler] : handlers) {
-      element.AddHandler(event, handler, true);
-    }
-    const auto finish = [element, handlers, next] {
-      for (const auto& [event, handler] : handlers) {
-        element.RemoveHandler(event, handler);
-      }
+    const PointerTrace trace(nestingOuter()->native().element);
+    const auto finish = [trace, next] {
+      trace.stop();
       next();
     };
-    const auto then = [this, name, before, events](Done next) {
+    const auto then = [this, name, before, trace](Done next) {
       waitUntil([before] {
         const auto states = appended("nesting.outerPan", before);
         return states.ends_with("ended") || states.ends_with("cancelled") || states.ends_with("failed");
       },
-                [this, next, name, before, events](bool met) {
+                [this, next, name, before, trace](bool met) {
                   const auto states = appended("nesting.outerPan", before);
                   const bool passed = met && states.starts_with("began,changed") && states.ends_with("ended");
                   std::string sent;
                   for (const double time : _injection.sent) {
                     sent += format("%.0f ", time);
                   }
-                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *events) + waited(met));
+                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *trace.events) + waited(met));
                   next();
                 });
     };
