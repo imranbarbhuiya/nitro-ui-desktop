@@ -48,8 +48,6 @@ uint64_t loadsStarted();
 bool loadInFlight();
 /** The app's name for dev window titles. */
 std::wstring appName();
-/** Whether a runtime currently runs. */
-bool hasRuntime();
 /** Quits the app, as closing its only window does. */
 void quitApp();
 /** Registers the dev UI's pieces with `ui::onLayerChanged` (DevUI.cpp, DevErrors.cpp). Once. */
@@ -121,8 +119,6 @@ bool isReloading();
 // Toast
 void showToast(const std::wstring& message, const std::string& symbol, std::function<void()> onPress);
 void hideToast();
-bool toastVisible();
-std::wstring toastText();
 
 // Dev menu
 void setSwitchServerHandler(std::optional<Callback<void()>> handler);
@@ -135,9 +131,7 @@ void switchServer();
 
 /** The launcher window as the dev loop test sees it: how often it was activated, and its server field. */
 struct LauncherProbe {
-  bool open = false;
   uint64_t activations = 0;
-  bool fieldShown = false;
   bool fieldFocused = false;
   std::wstring fieldText;
   std::wstring errorText;

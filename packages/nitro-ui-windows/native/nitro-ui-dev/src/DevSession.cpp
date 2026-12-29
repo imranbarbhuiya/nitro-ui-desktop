@@ -763,10 +763,6 @@ std::wstring appName() {
   return nitroWindowsAppDisplayName();
 }
 
-bool hasRuntime() {
-  return state().runtimeRunning;
-}
-
 void quitApp() {
   auto& s = state();
   if (s.delegate.quit) {

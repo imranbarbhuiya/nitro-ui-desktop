@@ -944,14 +944,6 @@ void hideToast() {
   s.toastPress = nullptr;
 }
 
-bool toastVisible() {
-  return state().toastShown;
-}
-
-std::wstring toastText() {
-  return state().toastShown ? state().toastMessage : std::wstring();
-}
-
 void setSwitchServerHandler(std::optional<Callback<void()>> handler) {
   auto& s = state();
   s.onSwitchServer = std::move(handler);
@@ -1019,10 +1011,8 @@ LauncherProbe launcherProbe() {
   if (!s.launcherWindow.has_value()) {
     return probe;
   }
-  probe.open = true;
   const auto& picker = s.launcherWindow->picker;
   if (picker.has_value()) {
-    probe.fieldShown = true;
     probe.fieldText = std::wstring(picker->box.Text());
     probe.errorText = std::wstring(picker->error.Text());
     const auto root = picker->box.XamlRoot();
