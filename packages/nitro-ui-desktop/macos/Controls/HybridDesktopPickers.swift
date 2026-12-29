@@ -606,7 +606,12 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
 
   private func handleCancel() {
     guard !disabled else { return }
-    proposeValue("")
+    if value.isEmpty {
+      // The field can still hold text JS doesn't have, such as text not sent yet with `sendsWholeSearchString`.
+      showValue()
+    } else {
+      proposeValue("")
+    }
     if let listener = onCancelListener {
       do {
         try listener.callSync()

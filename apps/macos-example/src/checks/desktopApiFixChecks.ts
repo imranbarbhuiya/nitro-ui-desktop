@@ -92,6 +92,7 @@ const controlledText = {
   fieldEvents: [] as string[],
   cancels: 0,
   setField: undefined as ((text: string) => void) | undefined,
+  setWholeSearch: undefined as ((whole: boolean) => void) | undefined,
   setToolbar: undefined as ((text: string) => void) | undefined,
   setToolbarControlled: undefined as ((controlled: boolean) => void) | undefined,
   rerender: undefined as (() => void) | undefined,
@@ -113,6 +114,7 @@ function ControlledTextFixture() {
   const [field, setField] = useState('')
   const [toolbar, setToolbar] = useState('')
   const [combo, setCombo] = useState('')
+  const [wholeSearch, setWholeSearch] = useState(false)
   const [toolbarControlled, setToolbarControlled] = useState(true)
   const [renders, setRenders] = useState(0)
   controlledText.field = field
@@ -125,11 +127,13 @@ function ControlledTextFixture() {
   }
   useEffect(() => {
     controlledText.setField = setField
+    controlledText.setWholeSearch = setWholeSearch
     controlledText.setToolbar = setToolbar
     controlledText.setToolbarControlled = setToolbarControlled
     controlledText.rerender = () => setRenders((count) => count + 1)
     return () => {
       controlledText.setField = undefined
+      controlledText.setWholeSearch = undefined
       controlledText.setToolbar = undefined
       controlledText.setToolbarControlled = undefined
       controlledText.rerender = undefined
@@ -158,6 +162,7 @@ function ControlledTextFixture() {
     createElement(SearchField, {
       value: field,
       placeholder: 'Field',
+      sendsWholeSearchString: wholeSearch,
       onValueChange: (text: string) => {
         controlledText.fieldEvents.push(text)
         accept(setField)(text)
@@ -275,6 +280,7 @@ export interface DesktopApiFixBridge {
   setControlledTextMode: (mode: ControlledTextMode, slowRenderMs: number) => string
   getControlledText: () => string
   setControlledField: (text: string) => string
+  setControlledWholeSearch: (whole: boolean) => string
   setControlledToolbar: (text: string, controlled: boolean) => string
   rerenderControlledText: () => string
   closeControlledTextWindow: () => string
@@ -383,6 +389,11 @@ export function installDesktopApiFixBridge(): void {
     setControlledField: (text) => {
       controlledText.setField?.(text)
       return String(controlledText.setField !== undefined)
+    },
+
+    setControlledWholeSearch: (whole) => {
+      controlledText.setWholeSearch?.(whole)
+      return String(controlledText.setWholeSearch !== undefined)
     },
 
     setControlledToolbar: (text, controlled) => {

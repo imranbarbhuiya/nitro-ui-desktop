@@ -273,6 +273,31 @@ extension SelfTestRunner {
       detail: "afterClear=\(afterClear) afterBackspace=\(afterBackspace)"
     )
 
+    // With `sendsWholeSearchString`, JS doesn't have the typed text yet, and clearing still removes it.
+    _ = apiFixBridge("setControlledWholeSearch(true)")
+    await sleepMs(80)
+    let wholeSearchCancels = text.cancels()
+    let wholeSearchEvents = text.fieldEvents().count
+    var cleared: [String] = []
+    for clears in ["button", "escape"] {
+      guard let editor = text.editor(of: field) else { continue }
+      editor.insertText("abc", replacementRange: editor.selectedRange())
+      let typed = field.stringValue
+      if clears == "escape" {
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+      } else if let cancelButton = (field.cell as? NSSearchFieldCell)?.cancelButtonCell, let action = cancelButton.action {
+        _ = NSApp.sendAction(action, to: cancelButton.target, from: cancelButton)
+      }
+      cleared.append("\(typed)>\(field.stringValue)")
+    }
+    text.endEditing()
+    record(
+      "desktopApi.controls.searchFieldClearsUnsentText",
+      passed: cleared == ["abc>", "abc>"] && text.cancels() - wholeSearchCancels == 2
+        && text.fieldEvents().count == wholeSearchEvents,
+      detail: "cleared=\(cleared) cancels=\(text.cancels() - wholeSearchCancels) events=\(text.fieldEvents().count - wholeSearchEvents)"
+    )
+
     _ = apiFixBridge("closeControlledTextWindow()")
     await sleepMs(60)
   }
