@@ -92,8 +92,8 @@ extension SelfTestRunner {
     _ = apiFixBridge("openControlledTextWindow()")
     guard let window = await waitForWindow(titled: "Controlled Text"),
           let contentView = window.contentView,
-          let field = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSSearchField }.first }),
-          let combo = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSComboBox }.first }),
+          let field = await waitFor({ self.allSubviews(in: contentView).compactMap { $0 as? NSSearchField }.first }),
+          let combo = await waitFor({ self.allSubviews(in: contentView).compactMap { $0 as? NSComboBox }.first }),
           let toolbarField = await waitFor({ window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first }) else {
       record("desktopApi.controls.controlledTextKeepsCaret", passed: false, detail: "fixture window missing")
       _ = apiFixBridge("closeControlledTextWindow()")
@@ -313,7 +313,7 @@ extension SelfTestRunner {
       if name == "toolbar" {
         return window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first
       }
-      let fields = window.contentView.map { allSubviews(of: $0) } ?? []
+      let fields = window.contentView.map { allSubviews(in: $0) } ?? []
       return name == "combo" ? fields.compactMap { $0 as? NSComboBox }.first : fields.compactMap { $0 as? NSSearchField }.first
     }
     /// Types `typed` after the text `start`, which JS has accepted, and calls `then` in the same turn of the main
@@ -428,7 +428,7 @@ extension SelfTestRunner {
     guard let window = await waitForWindow(titled: "Source List"),
           let contentView = window.contentView,
           let outline = await waitFor({
-            self.allSubviews(of: contentView).compactMap { $0 as? NSOutlineView }.first { $0.numberOfRows >= 2 }
+            self.allSubviews(in: contentView).compactMap { $0 as? NSOutlineView }.first { $0.numberOfRows >= 2 }
           }),
           let group = outline.item(atRow: 1) else {
       record("desktopApi.sourceList.keepsUserExpansion", passed: false, detail: "fixture window missing")
@@ -701,7 +701,7 @@ extension SelfTestRunner {
       return
     }
     let popUps = await waitFor { () -> [NSPopUpButton]? in
-      let found = self.allSubviews(of: contentView).compactMap { $0 as? NSPopUpButton }
+      let found = self.allSubviews(in: contentView).compactMap { $0 as? NSPopUpButton }
       return found.count == 2 ? found : nil
     } ?? []
     let popUp = popUps.first { !$0.pullsDown }
@@ -875,14 +875,14 @@ extension SelfTestRunner {
     _ = await waitFor { () -> Bool? in
       guard let contentView = window?.contentView else { return nil }
       let ready = window?.toolbar?.items.isEmpty == false
-        && self.allSubviews(of: contentView).contains { $0 is NSSlider }
+        && self.allSubviews(in: contentView).contains { $0 is NSSlider }
       return ready ? true : nil
     }
-    let segmentedControls = window?.contentView.map { allSubviews(of: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
+    let segmentedControls = window?.contentView.map { allSubviews(in: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
     let toolbarSegmented = window?.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
     let single = segmentedControls.first { $0.trackingMode == .selectOne }
     let multi = segmentedControls.first { $0.trackingMode == .selectAny }
-    let slider = window?.contentView.flatMap { allSubviews(of: $0).compactMap { $0 as? NSSlider }.first }
+    let slider = window?.contentView.flatMap { allSubviews(in: $0).compactMap { $0 as? NSSlider }.first }
     let passed = window != nil && result["cancelBounceThrew"] == true
       && single?.selectedSegment == -1 && toolbarSegmented?.selectedSegment == -1
       && multi?.isSelected(forSegment: 0) == false && multi?.isSelected(forSegment: 1) == true
@@ -913,10 +913,6 @@ extension SelfTestRunner {
       passed: allRejected && fileUrl.contains("openPath") && noScheme.contains("scheme"),
       detail: "results=\(results)"
     )
-  }
-
-  private func allSubviews(of view: NSView) -> [NSView] {
-    return view.subviews + view.subviews.flatMap { allSubviews(of: $0) }
   }
 
   /// Shortcuts and the last-window policy are reset on every reload, not only the first one.
