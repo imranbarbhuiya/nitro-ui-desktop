@@ -1,8 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { fileExists } from '#tooling/files'
 import {
   appManifestSchema,
-  copyIfMissing,
   updateAgentsMd,
   updateGitignore,
   updatePackageScripts,
@@ -231,11 +231,11 @@ struct ${product}Main {
 
   const templateIcon = join(packageRoot(), 'templates/AppIcon.icns')
   if (await fileExists(templateIcon)) {
-    await copyIfMissing(root, 'macos/AppIcon.icns', templateIcon, result)
+    await writeIfMissing(root, 'macos/AppIcon.icns', await readFile(templateIcon), result)
   }
 
   const templateSkill = join(packageRoot(), 'templates/agents/skills/nitro-ui-macos/SKILL.md')
-  await copyIfMissing(root, SKILL_RELATIVE_PATH, templateSkill, result)
+  await writeIfMissing(root, SKILL_RELATIVE_PATH, await readFile(templateSkill), result)
 
   const agentsStatus = await updateAgentsMd(
     root,
