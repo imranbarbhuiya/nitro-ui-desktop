@@ -272,12 +272,7 @@ final class NativeListScrollView: NitroScrollViewBase {
 
     switch update {
     case .clear:
-      cancelDeferredSync()
-      snapshot = nil
-      cellRenderer = nil
-      onApplied = nil
-      anchorId = nil
-      lastSyncedRange = nil
+      disconnectRenderer()
       measuredExtents.removeAll()
       fenwick = NativeListFenwickTree()
       disposeAllCells()
