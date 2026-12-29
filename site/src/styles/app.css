@@ -30,9 +30,8 @@
 @source '../../node_modules/fumadocs-twoslash/dist/**/*.js';
 
 /*
-	One palette for the landing page and the docs: graphite in dark mode, warm paper in light mode, periwinkle as
-	the accent. The landing page reads the same values through its own names in landing.css; the scales for type,
-	space, radius and motion are in tokens.css.
+	The docs' palette: graphite in dark mode, warm paper in light mode, periwinkle as the accent. The landing page has
+	its own colours in landing.css; the scales for type, radius and motion are in tokens.css.
 */
 @theme {
 	--font-sans: 'Funnel Sans Variable', 'Funnel Sans Fallback', ui-sans-serif, system-ui, sans-serif;
@@ -73,7 +72,7 @@
 }
 
 :root {
-	/* Light: warm paper with white cards, the same values the landing page uses. */
+	/* Light: warm paper with white cards. */
 	--color-fd-background: #f5f4ef;
 	--color-fd-foreground: #15171c;
 	--color-fd-muted: #ebeae4;
