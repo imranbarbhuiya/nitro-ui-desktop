@@ -101,9 +101,7 @@ final class ErrorSheet: NSObject {
 
     if windowController == nil {
       let controller = ErrorOverlayWindowController(
-        onReload: { [weak self] in
-          self?.triggerReload()
-        },
+        onReload: { DevSession.shared.triggerReload() },
         onDismiss: { [weak self] in
           self?.dismiss()
         },
@@ -137,14 +135,6 @@ final class ErrorSheet: NSObject {
       }
     }
     warningBanner?.show(errors: errorCount, warnings: warningCount)
-  }
-
-  private func triggerReload() {
-    if let onReload {
-      onReload()
-    } else {
-      DevSession.shared.triggerReload()
-    }
   }
 
   private func navigate(by delta: Int) {
