@@ -22,6 +22,7 @@
 #include "NativeWindow.hpp"
 #include "DevInternal.hpp"
 #include "TestArguments.hpp"
+#include "TestHelpers.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroWindows/AppHost.hpp>
@@ -43,17 +44,10 @@ namespace {
 
 using margelo::nitro::windows::AppHost;
 using nitro_example::env;
+using selftest::format;
+using selftest::inputSite;
+using selftest::narrow;
 namespace dev = margelo::nitro::dev;
-
-std::string narrow(BSTR text) {
-  return text == nullptr ? std::string() : winrt::to_string(std::wstring_view(text, SysStringLen(text)));
-}
-
-std::string format(const char* pattern, auto... values) {
-  char buffer[512];
-  std::snprintf(buffer, sizeof(buffer), pattern, values...);
-  return buffer;
-}
 
 /** The visible top-level windows of this process: the app's window and the dev server launcher's. */
 std::vector<HWND> processWindows() {
@@ -209,24 +203,6 @@ void runUia(std::function<Seen(Uia&)> work, std::function<void(Seen)> done) {
     }
     margelo::nitro::windows::enqueueOnUIThread([done, seen] { done(seen); });
   }).detach();
-}
-
-/** The child window XAML reads keyboard messages from: posting to it reaches only this app's window. */
-HWND inputSite(HWND window) {
-  HWND found = nullptr;
-  EnumChildWindows(
-      window,
-      [](HWND child, LPARAM context) -> BOOL {
-        wchar_t name[128];
-        GetClassNameW(child, name, static_cast<int>(std::size(name)));
-        if (std::wstring_view(name).find(L"InputSite") != std::wstring_view::npos) {
-          *reinterpret_cast<HWND*>(context) = child;
-          return FALSE;
-        }
-        return TRUE;
-      },
-      reinterpret_cast<LPARAM>(&found));
-  return found;
 }
 
 LPARAM keyData(UINT key) {
