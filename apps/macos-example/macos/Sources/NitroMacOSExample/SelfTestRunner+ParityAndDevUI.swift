@@ -332,14 +332,7 @@ extension SelfTestRunner {
         window.makeFirstResponder(nil)
         let beforeClick = parseCount()
         let point = incBtn.convert(NSPoint(x: incBtn.bounds.midX, y: incBtn.bounds.midY), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-          if let event = NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-          ) {
-            NSApp.postEvent(event, atStart: false)
-          }
-        }
+        postClick(at: point, in: window)
         await sleepMs(150)
         clickKeepsFocus = parseCount() == beforeClick + 1 && window.firstResponder !== incBtn
       }

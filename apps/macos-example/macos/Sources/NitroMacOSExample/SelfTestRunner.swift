@@ -2661,7 +2661,17 @@ final class SelfTestRunner {
     window.sendEvent(up)
   }
 
-  private func sendMouseSequence(
+  /// Posts a click to the queue, as real clicks arrive, so `NSApp.currentEvent` is the click while it is handled.
+  /// The app handles it after this returns.
+  func postClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      if let event = makeMouseEvent(type, at: point, window: window, modifiers: modifiers) {
+        NSApp.postEvent(event, atStart: false)
+      }
+    }
+  }
+
+  func sendMouseSequence(
     in window: NSWindow,
     down: NSPoint,
     drags: [NSPoint],

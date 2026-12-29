@@ -55,21 +55,12 @@ extension SelfTestRunner {
     // `hitTest` takes a point in the receiver's superview, so ask the frame view that holds the content view.
     let hitsOverlay = contentView.superview.map { $0.hitTest($0.convert(point, from: nil)) === overlay } ?? false
 
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      // Posted to the queue, as real clicks are, so `NSApp.currentEvent` is the click while it is handled.
-      if let event = makeMouseEvent(type, at: point, window: window, modifiers: .control) {
-        NSApp.postEvent(event, atStart: false)
-      }
-    }
+    postClick(at: point, in: window, modifiers: .control)
     await sleepMs(80)
     let afterControlClick = controlFixReports()
     let focusedByControlClick = window.firstResponder === overlay
 
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      if let event = makeMouseEvent(type, at: point, window: window) {
-        NSApp.postEvent(event, atStart: false)
-      }
-    }
+    postClick(at: point, in: window)
     await sleepMs(80)
     let afterClick = controlFixReports()
     let focusedByClick = window.firstResponder === overlay
@@ -85,16 +76,6 @@ extension SelfTestRunner {
     )
   }
 
-  /// Posts a click at `point`, as real clicks arrive, and waits for it to be handled.
-  private func postControlFixClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      if let event = makeMouseEvent(type, at: point, window: window, modifiers: modifiers) {
-        NSApp.postEvent(event, atStart: false)
-      }
-    }
-    await sleepMs(100)
-  }
-
   /// A Control-click on a view with `onSecondaryClick` fires no tap gesture, the view's own or a pressable child's,
   /// and a focus the secondary-click handler asks for still happens.
   private func runTapCardControlClickCheck(window: NSWindow, contentView: NSView) async {
@@ -106,11 +87,14 @@ extension SelfTestRunner {
     _ = window.makeFirstResponder(nil)
     let cardPoint = card.convert(NSPoint(x: card.bounds.maxX - 4, y: card.bounds.midY), to: nil)
     let childPoint = child.convert(NSPoint(x: child.bounds.midX, y: child.bounds.midY), to: nil)
-    await postControlFixClick(at: cardPoint, in: window, modifiers: .control)
+    postClick(at: cardPoint, in: window, modifiers: .control)
+    await sleepMs(100)
     let afterCard = controlFixReports()
-    await postControlFixClick(at: childPoint, in: window, modifiers: .control)
+    postClick(at: childPoint, in: window, modifiers: .control)
+    await sleepMs(100)
     let afterChild = controlFixReports()
-    await postControlFixClick(at: childPoint, in: window)
+    postClick(at: childPoint, in: window)
+    await sleepMs(100)
     let afterClick = controlFixReports()
     _ = window.makeFirstResponder(nil)
 
