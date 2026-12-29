@@ -1,4 +1,5 @@
 import { targets, views } from './data';
+import { cx } from './scenes/kit';
 import { StarChart } from './star-chart';
 
 import type { LayerKey, TargetKey } from './data';
@@ -23,10 +24,6 @@ interface DeviceProps {
 	readonly active: readonly LayerKey[];
 	/** Whether this device's controls take keyboard focus. Only one device is in the tab order at a time. */
 	readonly focusable?: boolean;
-}
-
-function cx(...names: (string | false | undefined)[]) {
-	return names.filter(Boolean).join(' ');
 }
 
 /** A plane of the layer stack. It lifts when it, or a part inside it, is active. */

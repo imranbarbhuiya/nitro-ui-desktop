@@ -2,6 +2,7 @@ import { Layers, RotateCcw, Monitor, Smartphone, Link2, Orbit } from 'lucide-rea
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Scenery } from './hero';
+import { reducedMotion } from './scenes/kit';
 import { captureFrames, SkyDefs, SkylogMac, SkylogPhone, SkylogWindows } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
@@ -16,8 +17,6 @@ import type {
 } from 'react';
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The drawn app's operable controls, in document order. Only one device takes focus at a time. */
 function appControls(rig: HTMLElement | null) {
