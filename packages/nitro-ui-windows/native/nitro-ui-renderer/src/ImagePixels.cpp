@@ -824,25 +824,17 @@ SharedPixels rotated(const Pixels& pixels, double degrees) {
   const double radians = degrees * 3.14159265358979323846 / 180;
   const double width = std::abs(pixels.width * std::cos(radians)) + std::abs(pixels.height * std::sin(radians));
   const double height = std::abs(pixels.width * std::sin(radians)) + std::abs(pixels.height * std::cos(radians));
-  ComScope com;
-  auto factory = wic();
-  auto source = wicBitmap(*factory, pixels);
-  auto target = emptyWicBitmap(*factory, ceilSide(width), ceilSide(height));
-  UINT targetWidth = 0;
-  UINT targetHeight = 0;
-  target->GetSize(&targetWidth, &targetHeight);
-  auto context = drawingInto(*target);
-  winrt::com_ptr<ID2D1Bitmap> bitmap;
-  check(context->CreateBitmapFromWicBitmap(source.get(), bitmap.put()), "Preparing the image");
-  context->BeginDraw();
-  context->Clear(D2D1::ColorF(0, 0, 0, 0));
-  // Around the centre: clockwise in a y-down space, as upstream rotates.
-  context->SetTransform(D2D1::Matrix3x2F::Translation(-(pixels.width / 2.0f), -(pixels.height / 2.0f)) *
-                        D2D1::Matrix3x2F::Rotation(static_cast<float>(degrees)) * D2D1::Matrix3x2F::Translation(targetWidth / 2.0f, targetHeight / 2.0f));
-  context->DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, static_cast<float>(pixels.width), static_cast<float>(pixels.height)), 1,
-                      D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-  endDraw(*context);
-  return copyPixels(*factory, *target);
+  const uint32_t targetWidth = ceilSide(width);
+  const uint32_t targetHeight = ceilSide(height);
+  return drawn(targetWidth, targetHeight, [&](ID2D1DeviceContext5& context) {
+    winrt::com_ptr<ID2D1Bitmap> bitmap;
+    check(context.CreateBitmapFromWicBitmap(wicBitmap(*wic(), pixels).get(), bitmap.put()), "Preparing the image");
+    // Around the centre: clockwise in a y-down space, as upstream rotates.
+    context.SetTransform(D2D1::Matrix3x2F::Translation(-(pixels.width / 2.0f), -(pixels.height / 2.0f)) *
+                         D2D1::Matrix3x2F::Rotation(static_cast<float>(degrees)) * D2D1::Matrix3x2F::Translation(targetWidth / 2.0f, targetHeight / 2.0f));
+    context.DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, static_cast<float>(pixels.width), static_cast<float>(pixels.height)), 1,
+                       D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+  });
 }
 
 SharedPixels cropped(const Pixels& pixels, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom) {
