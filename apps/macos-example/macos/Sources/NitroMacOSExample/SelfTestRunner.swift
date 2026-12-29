@@ -70,6 +70,7 @@ final class SelfTestRunner {
   unowned let delegate: ExampleAppDelegate
   private var failures: [String] = []
   private var skipped: [String] = []
+  private var checksNotPassed: Set<String> = []
   private var details: [String: String] = [:]
   private var screenshots: [String] = []
   private var eventCounter: Int = 1
@@ -119,6 +120,7 @@ final class SelfTestRunner {
     details[name] = detail
     if !passed {
       failures.append("\(name): \(detail)")
+      checksNotPassed.insert(name)
     }
   }
 
@@ -126,6 +128,7 @@ final class SelfTestRunner {
     let message = "skipped: \(reason) (\(detail))"
     details[name] = message
     skipped.append("\(name): \(message)")
+    checksNotPassed.insert(name)
   }
 
   private func runAll() async {
@@ -1102,6 +1105,8 @@ final class SelfTestRunner {
         sendClick(in: window, view: toggleButton)
         await sleepMs(100)
       }
+    } else {
+      record("partA.9.darkAppearance", passed: false, detail: "Could not locate Toggle Dark Mode button")
     }
   }
 
@@ -2537,10 +2542,10 @@ final class SelfTestRunner {
   // MARK: - Output & Exit
 
   private func finish() {
-    let total = details.count
     let failedCount = failures.count
     let skippedCount = skipped.count
-    let passedCount = total - failedCount - skippedCount
+    // Not `failures.count`: a failure can come from a helper, without a check of its own.
+    let passedCount = details.count - checksNotPassed.count
     let displayState = DisplaySleepState.current().description
     let summary = SelfTestSummary(
       passed: failures.isEmpty && skipped.isEmpty,
