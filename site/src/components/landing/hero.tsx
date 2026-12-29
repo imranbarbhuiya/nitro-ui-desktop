@@ -6,6 +6,7 @@ import { deviceArt, type Device } from '@/lib/devices';
 import { repositoryUrl } from '@/lib/guides';
 import { site } from '@/lib/site';
 
+import { platforms } from './data';
 import { paint } from './landscape';
 
 import type { Sky } from './landscape';
@@ -27,13 +28,7 @@ export function Scenery({ sky }: { readonly sky: Sky }) {
 
 const lighting = { Morning: Sun, Sunset, Night: Moon };
 
-const devices = [
-	{ id: 'mac', name: 'macOS' },
-	{ id: 'ios', name: 'iOS' },
-	{ id: 'android', name: 'Android' },
-	{ id: 'win', name: 'Windows' },
-] as const;
-const illustrated = devices.map((device) => ({ ...device, src: deviceArt(device.id) }));
+const illustrated = platforms.map((device) => ({ ...device, src: deviceArt(device.key) }));
 
 export function Hero({ onExplore }: { readonly onExplore: (platform: Device) => void }) {
 	const [sky, setSky] = useState<Sky>('Morning');
@@ -63,10 +58,10 @@ export function Hero({ onExplore }: { readonly onExplore: (platform: Device) => 
 				{illustrated.map((device) => (
 					<a
 						aria-label={'Explore ' + device.name + ' native views'}
-						className={'isle isle-' + device.id}
+						className={'isle isle-' + device.key}
 						href="#how"
-						key={device.id}
-						onClick={() => onExplore(device.id)}
+						key={device.key}
+						onClick={() => onExplore(device.key)}
 					>
 						<img alt="" height={192} src={device.src} width={192} />
 						<span>{device.name}</span>
