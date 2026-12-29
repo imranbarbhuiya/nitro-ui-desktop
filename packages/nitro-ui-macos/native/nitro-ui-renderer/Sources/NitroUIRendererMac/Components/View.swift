@@ -527,8 +527,9 @@ public extension View {
       }
 
       let following = (view as? any BoundsFollowingLayersView)?.layerPropertiesFollowingBounds ?? []
-      let followingFromValues = following.map { layer, keyPath in
-        session.currentPresentedValue(for: layer, keyPath: keyPath, fallback: { layer.value(forKeyPath: keyPath) })
+      let followingValues = following.map { layer, keyPath in
+        let model = layer.value(forKeyPath: keyPath)
+        return (model: model, presented: session.currentPresentedValue(for: layer, keyPath: keyPath, fallback: { model }))
       }
 
       NitroAnimationContext.performApplyingModel {
@@ -536,25 +537,28 @@ public extension View {
         transformable?.applyNitroTransform()
       }
 
-      for ((layer, keyPath), fromValue) in zip(following, followingFromValues) {
+      let targetPosition = layer.position
+      let targetBounds = layer.bounds
+      let fromPosition = (fromPositionValue as? NSValue)?.pointValue ?? targetPosition
+      let fromBounds = (fromBoundsValue as? NSValue)?.rectValue ?? targetBounds
+      let animatesBounds = fromBounds != targetBounds || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "bounds")
+
+      for ((layer, keyPath), before) in zip(following, followingValues) {
         // A change this block already recorded reads its end value when the animation starts.
         guard !session.hasRecordedChange(layer: layer, keyPath: keyPath) else { continue }
-        let isUnchanged = (fromValue as? NSObject) == (layer.value(forKeyPath: keyPath) as? NSObject)
-        guard !isUnchanged || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: keyPath) else { continue }
+        let isChanged = (before.model as? NSObject) != (layer.value(forKeyPath: keyPath) as? NSObject)
+        // Without a change of their own, these go along with the bounds, but the corner radius can be another
+        // animator's. A view that only moves leaves them all alone.
+        guard isChanged || (animatesBounds && keyPath != "cornerRadius") else { continue }
         session.recordLayerChange(
           layer: layer,
           keyPath: keyPath,
-          fromValue: fromValue,
+          fromValue: before.presented,
           readToValue: { [weak layer] in layer?.value(forKeyPath: keyPath) },
           // The view sizes the layer again when its own bounds are frozen.
           syncModel: { _ in }
         )
       }
-
-      let targetPosition = layer.position
-      let targetBounds = layer.bounds
-      let fromPosition = (fromPositionValue as? NSValue)?.pointValue ?? targetPosition
-      let fromBounds = (fromBoundsValue as? NSValue)?.rectValue ?? targetBounds
 
       if fromPosition != targetPosition || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "position") {
         session.recordLayerChange(
@@ -575,7 +579,7 @@ public extension View {
         )
       }
 
-      if fromBounds != targetBounds || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "bounds") {
+      if animatesBounds {
         session.recordLayerChange(
           layer: layer,
           keyPath: "bounds",

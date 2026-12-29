@@ -26,6 +26,7 @@ extension SelfTestRunner {
     runTabFromNativeViewCheck(window: window, contentView: contentView)
     await runAnimatedFrameChecks(contentView: contentView)
     await runAnimatedCornerRadiusCheck(contentView: contentView)
+    await runMoveDuringOtherAnimationCheck(contentView: contentView)
     await runRejectedAnimatedShadowsCheck(contentView: contentView)
     await runPresentedControllerTeardownCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
@@ -464,6 +465,73 @@ extension SelfTestRunner {
       "viewFixes.animatedCornerRadius",
       passed: animated == [true, true] && ends == [24, 24] && radii == "24 24",
       detail: "gradient,picture animated=\(animated) ends=\(ends) radii=\(radii)"
+    )
+  }
+
+  /// An animator that only moves a view leaves the corner radius and shadow animation of another one running, and takes
+  /// a gradient along when it takes over the size.
+  private func runMoveDuringOtherAnimationCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const shadow = { offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false };
+      const card = box(0, 20, 80, 80);
+      card.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      card.setBoxShadows([shadow]);
+      const resized = box(150, 20, 40, 40);
+      resized.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      for (const view of [card, resized]) stage.appendChild(view);
+      keep.animators = [];
+      keep.run = (change) => {
+        const animator = card.animate(30, 0, change);
+        keep.animators.push(animator);
+        animator.startAnimation();
+      };
+      keep.changeShape = () => keep.run(() => {
+        card.cornerRadius = 24;
+        resized.setFrame({ x: 150, y: 20, width: 80, height: 80 });
+      });
+      keep.move = () => keep.run(() => {
+        card.setFrame({ x: 30, y: 60, width: 80, height: 80 });
+        resized.setFrame({ x: 180, y: 60, width: 80, height: 80 });
+      });
+      Object.assign(keep, { card, resized });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let name = "viewFixes.moveKeepsOtherAnimations"
+    guard views.count == 2 else {
+      record(name, passed: false, detail: "views=\(views.count)")
+      return
+    }
+    // The key of the animation on a property, which names its animator.
+    func key(_ layer: CALayer?, _ property: String) -> String {
+      let keys = (layer?.animationKeys() ?? []).filter { $0.hasPrefix("nitro.anim.") && $0.hasSuffix("." + property) }
+      return keys.joined(separator: "+")
+    }
+    let cardLayers = collectLayers(views[0].layer)
+    let cardGradient = cardLayers.first { $0 is CAGradientLayer }
+    let resizedGradient = collectLayers(views[1].layer).first { $0 is CAGradientLayer }
+    func shapeKeys() -> [String] {
+      [
+        key(views[0].subviews.first?.layer, "cornerRadius"), key(cardGradient, "cornerRadius"),
+        key(cardLayers.first { $0.shadowPath != nil }, "shadowPath"),
+      ]
+    }
+    func animator(_ key: String) -> String { key.split(separator: ".").dropLast().joined(separator: ".") }
+
+    _ = evalJS("globalThis.__vfKeep.changeShape(); 'ok'")
+    CATransaction.flush()
+    await sleepMs(100)
+    let before = shapeKeys()
+    let resizeBefore = key(resizedGradient, "bounds")
+    _ = evalJS("globalThis.__vfKeep.move(); 'ok'")
+    let after = shapeKeys()
+    let mover = animator(key(views[0].layer, "position"))
+    let resizeAfter = [key(views[1].layer, "bounds"), key(resizedGradient, "bounds")]
+    _ = evalJS("for (const animator of globalThis.__vfKeep.animators) animator.stopAnimation(false); 'ok'")
+    record(
+      name,
+      passed: !before.contains("") && after == before && !mover.isEmpty && mover != animator(before[0])
+        && !resizeBefore.isEmpty && resizeAfter.map(animator) == [mover, mover],
+      detail: "shape=\(before)->\(after) mover=\(mover) resize=\(resizeBefore)->\(resizeAfter)"
     )
   }
 
