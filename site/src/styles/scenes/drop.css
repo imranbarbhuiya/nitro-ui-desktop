@@ -30,13 +30,13 @@
 
 .s-drop-icon.source {
 	opacity: 0.45;
+	cursor: grabbing;
 }
 
 .s-drop-icon.ghost {
 	z-index: 30;
 	pointer-events: none;
 	opacity: 0.85;
-	cursor: grabbing;
 }
 
 .s-drop-icon.ghost.over {

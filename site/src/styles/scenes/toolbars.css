@@ -97,6 +97,11 @@
 	user-select: text;
 }
 
+/* The field around it shows the ring. */
+.s-tb-search input:focus-visible {
+	outline: none;
+}
+
 .s-tb-search input::placeholder {
 	color: var(--app-dim);
 }
