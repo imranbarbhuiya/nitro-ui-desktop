@@ -255,28 +255,6 @@ final class SelfTestRunner {
       return
     }
 
-    // Create a clean host view containing 100 shadowed Nitro container views via JS so
-    // the exact production NativeContainerView + NativeBoxShadow code runs during live resize.
-    let container = NSView(frame: contentView.bounds)
-    container.wantsLayer = true
-    container.autoresizingMask = [.width, .height]
-
-    guard let runtime = delegate.activeRuntime else {
-      record("partA3.shadowBench", passed: false, detail: "Missing runtime")
-      return
-    }
-    _ = runtime // keep runtime alive
-
-    // Mount 100 opaque outset-shadowed cards directly inside the gallery via JS hook or on Visuals tab.
-    // To measure exact production NativeContainerView + NativeBoxShadow resize cost, create 100 views
-    // via a temporary JS snippet evaluated on the existing runtime.
-    let benchScript = """
-    (function() {
-      const { Application } = globalThis.__nitroBenchDeps || {};
-      return typeof Application;
-    })();
-    """
-    _ = benchScript
     // Wait until NITRO_CHECKS finishes so JS host context is ready.
     for _ in 0 ..< 200 {
       if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
@@ -285,15 +263,10 @@ final class SelfTestRunner {
       await sleepMs(50)
     }
 
-    // Switch to Visuals tab where the 100-view shadow bench toggle lives, or evaluate directly via window resize on 100 views.
-    if let benchURL = createShadowBenchScriptURL() {
-      do {
-        _ = try runtime.runJavaScript(fromFileURL: benchURL, sourceURL: benchURL)
-      } catch {
-        record("partA3.shadowBench.setup", passed: false, detail: "Setup failed: \(error)")
-        return
-      }
-      try? FileManager.default.removeItem(at: benchURL)
+    // Mounts 100 shadowed cards, so the resize below runs the app's own container and shadow code.
+    guard evalJS("globalThis.__nitroMountShadowBench(100); 'ok'") == "ok" else {
+      record("partA3.shadowBench.setup", passed: false, detail: "Could not mount the shadow bench")
+      return
     }
 
     await sleepMs(100)
@@ -330,26 +303,6 @@ final class SelfTestRunner {
         rasterShadowLayers
       )
     )
-  }
-
-  private func createShadowBenchScriptURL() -> URL? {
-    let script = """
-    (function() {
-      const bench = globalThis.__nitroMountShadowBench;
-      if (typeof bench !== 'function') {
-        throw new Error('Missing globalThis.__nitroMountShadowBench');
-      }
-      bench(100);
-      return 'ok';
-    })();
-    """
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("nitro-shadow-bench-\(UUID().uuidString).js")
-    do {
-      try script.write(to: url, atomically: true, encoding: .utf8)
-      return url
-    } catch {
-      return nil
-    }
   }
 
   // MARK: - Quit & Close Policy
