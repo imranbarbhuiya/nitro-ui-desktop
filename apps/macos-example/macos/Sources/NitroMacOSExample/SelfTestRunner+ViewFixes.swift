@@ -23,6 +23,7 @@ extension SelfTestRunner {
     await runMaskedContentOrderCheck(contentView: contentView)
     await runGestureCountChecks()
     await runPressLocationCheck(contentView: contentView)
+    runTabFromNativeViewCheck(window: window, contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
     await runAnimationFramesPauseWhileHiddenCheck(window: window)
@@ -324,6 +325,23 @@ extension SelfTestRunner {
     record("viewFixes.pressLocation", passed: pressed && points == "30,20 30,20", detail: "pressed=\(pressed) points=\(points)")
   }
 
+  /// Tab in a native view that passes its keys to `interpretKeyEvents` goes up the responder chain without an exception.
+  private func runTabFromNativeViewCheck(window: NSWindow, contentView: NSView) {
+    let name = "viewFixes.tabFromNativeView"
+    guard let stage = findTextView(in: contentView, prefix: "VF Stage")?.superview else {
+      record(name, passed: false, detail: "Missing stage")
+      return
+    }
+    let keyView = KeyInterpretingView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+    stage.addSubview(keyView)
+    let focused = window.makeFirstResponder(keyView)
+    sendKeyDown(in: window, characters: "\t", keyCode: 48)
+    sendKeyDown(in: window, characters: "\u{19}", keyCode: 48, modifiers: .shift)
+    record(name, passed: focused && keyView.keyDowns == 2, detail: "focused=\(focused) keyDowns=\(keyView.keyDowns)")
+    _ = window.makeFirstResponder(nil)
+    keyView.removeFromSuperview()
+  }
+
   // MARK: - Animator
 
   /// A delayed animator that JS drops still runs, and a paused animator that JS drops releases
@@ -440,5 +458,17 @@ extension SelfTestRunner {
       passed: whileHidden == "0" && afterShown > 0,
       detail: "framesWhileHidden=\(whileHidden) framesAfterShown=\(afterShown)"
     )
+  }
+}
+
+/// A native view that sends its keys through `interpretKeyEvents`, as text views and terminals do, without handling Tab.
+private final class KeyInterpretingView: NSView {
+  private(set) var keyDowns = 0
+
+  override var acceptsFirstResponder: Bool { true }
+
+  override func keyDown(with event: NSEvent) {
+    keyDowns += 1
+    interpretKeyEvents([event])
   }
 }

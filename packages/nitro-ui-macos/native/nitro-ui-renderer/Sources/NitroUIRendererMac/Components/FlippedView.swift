@@ -241,15 +241,17 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
     super.keyDown(with: event)
   }
 
+  // A native view inside this one that sends Tab through `interpretKeyEvents` gets here. NSView has no `insertTab(_:)`
+  // or `insertBacktab(_:)`, so calling super would raise.
   public override func insertTab(_ sender: Any?) {
     if !NitroKeyboardFocusRing.moveFocus(from: self, forward: true, includePressables: true) {
-      super.insertTab(sender)
+      nextResponder?.doCommand(by: #selector(NSResponder.insertTab(_:)))
     }
   }
 
   public override func insertBacktab(_ sender: Any?) {
     if !NitroKeyboardFocusRing.moveFocus(from: self, forward: false, includePressables: true) {
-      super.insertBacktab(sender)
+      nextResponder?.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
     }
   }
 
