@@ -1579,10 +1579,29 @@ final class SelfTestRunner {
     await sleepMs(40)
     let afterUndo = editor1.string
     editor1.undoManager?.groupsByEvent = prevGroupsByEvent
+    // Pasted lines join in a single-line input.
+    editor1.string = ""
+    pasteboard.clearContents()
+    pasteboard.setString("one\r\ntwo", forType: .string)
     sendMenuShortcut(characters: "v", modifiers: .command)
     await sleepMs(40)
+    let pastedLines = editor1.string
     // Give the user back what they had copied.
     restore(savedPasteboard, to: pasteboard)
+    // A drop or a Service hands its text over on a pasteboard of its own.
+    editor1.string = ""
+    let dropped = NSPasteboard.withUniqueName()
+    dropped.setString("three\nfour\r\nfive", forType: .string)
+    let readDropped = editor1.readSelection(from: dropped)
+    dropped.releaseGlobally()
+    let droppedLines = editor1.string
+    editor1.string = "CONTROLLED"
+    record(
+      "partB.textInput.singleLineJoinsLines",
+      passed: pastedLines == "one two" && readDropped && droppedLines == "three four five",
+      detail: "pasted='\(pastedLines)' dropped='\(droppedLines)' read=\(readDropped)"
+        .replacingOccurrences(of: "\r", with: "\\r").replacingOccurrences(of: "\n", with: "\\n")
+    )
     runClipboardRestoreCheck()
     record(
       "partB.textInput.editMenuAndUndo",
