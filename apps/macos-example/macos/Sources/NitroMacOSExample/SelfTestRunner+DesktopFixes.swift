@@ -423,11 +423,7 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroDesktopBridge.setupNotificationClickProbe()")
     let info = DesktopDiagnostics.inspectNotificationDelegate()
     let expectedOptions = UNNotificationPresentationOptions([.banner, .list])
-    let observedOptions = UNNotificationPresentationOptions(rawValue: info.willPresentOptionsRaw)
-    let optionsMatch = observedOptions.contains(.banner)
-      && observedOptions.contains(.list)
-      && !observedOptions.contains(.sound)
-      && info.willPresentOptionsRaw == expectedOptions.rawValue
+    let optionsMatch = info.willPresentOptionsRaw == expectedOptions.rawValue
 
     DesktopDiagnostics.dispatchNotificationClick(id: "selftest-notif-1", actionId: "default")
     let clickDelivered = await waitUntil {
