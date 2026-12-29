@@ -86,7 +86,6 @@ final class HybridListView: HybridListViewSpec {
     let tintColor = try tint.map(NSColor.init(rgba:))
     self.onRefresh = onRefresh
     view.updateRefreshIndicator(
-      configured: true,
       refreshing: refreshing,
       offset: CGFloat(offset),
       tint: tintColor

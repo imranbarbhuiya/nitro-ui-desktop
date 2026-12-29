@@ -207,16 +207,13 @@ final class NativeListView: FlippedView {
 
   /// Configures macOS trackpad pull-to-refresh overscroll and a native spinning `NSProgressIndicator`
   /// overlay while pulling or refreshing.
-  func updateRefreshIndicator(configured: Bool, refreshing: Bool, offset: CGFloat, tint: NSColor?) {
-    hasRefreshControl = configured
-    isRefreshing = configured && refreshing
+  func updateRefreshIndicator(refreshing: Bool, offset: CGFloat, tint: NSColor?) {
+    hasRefreshControl = true
+    isRefreshing = refreshing
     refreshOffset = offset
     refreshTint = tint
-    scrollView.isRefreshControlEnabled = configured
+    scrollView.isRefreshControlEnabled = true
     scrollView.isRefreshing = isRefreshing
-    if !configured {
-      pullProgress = 0
-    }
     syncRefreshPill()
   }
 
