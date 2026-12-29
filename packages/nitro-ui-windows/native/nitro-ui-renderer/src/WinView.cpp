@@ -1,5 +1,6 @@
 #include "Gestures.hpp"
 #include "LayoutRequests.hpp"
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/ThreadUtils.hpp>
@@ -273,14 +274,7 @@ ListenerSubscription WinView::addSizeListener(const Callback<void(const Size&)>&
     _reportedWidth = _frame.width;
     _reportedHeight = _frame.height;
   }
-  const int id = _nextSizeListener++;
-  _sizeListeners->emplace(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(const Size&)>>> weak = _sizeListeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_sizeListeners, _nextSizeListener++, listener);
 }
 
 void WinView::reportSize() {

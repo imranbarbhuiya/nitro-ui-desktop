@@ -1,5 +1,6 @@
 #include "EscapeScope.hpp"
 #include "Gestures.hpp"
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
@@ -730,14 +731,7 @@ void HybridWindow::makeKeyAndVisible() {
 }
 
 ListenerSubscription HybridWindow::addOnClosedListener(const Callback<void()>& listener) {
-  const int id = _nextClosedListener++;
-  _closedListeners->emplace(id, listener);
-  std::weak_ptr<std::map<int, Callback<void()>>> weak = _closedListeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_closedListeners, _nextClosedListener++, listener);
 }
 
 void HybridWindow::notifyClosed() {

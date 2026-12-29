@@ -1,3 +1,4 @@
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include "NativeWindow.hpp"
@@ -76,20 +77,13 @@ ListenerSubscription HybridViewController::addOnKeyPressedListener(const std::st
         break;
     }
   }
-  const int id = _nextListener++;
-  _keyListeners->insert_or_assign(id, KeyListener{name, mask, onPress});
   auto self = std::dynamic_pointer_cast<HybridViewController>(shared_from_this());
   auto& controllers = keyControllers();
   std::erase_if(controllers, [](const auto& weak) { return weak.expired(); });
   if (std::none_of(controllers.begin(), controllers.end(), [&](const auto& weak) { return weak.lock() == self; })) {
     controllers.push_back(self);
   }
-  std::weak_ptr<std::map<int, KeyListener>> weak = _keyListeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_keyListeners, _nextListener++, KeyListener{name, mask, onPress});
 }
 
 bool HybridViewController::dispatchKey(HybridWindow& window, const std::string& key, uint8_t modifiers) {
@@ -140,14 +134,7 @@ bool HybridViewController::dispatchKey(HybridWindow& window, const std::string& 
 }
 
 ListenerSubscription HybridViewController::addOnSizeChangedListener(const Callback<void(const Size&)>& listener) {
-  const int id = _nextListener++;
-  _sizeListeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(const Size&)>>> weak = _sizeListeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_sizeListeners, _nextListener++, listener);
 }
 
 void HybridViewController::setSize(double width, double height) {
@@ -162,14 +149,7 @@ void HybridViewController::setSize(double width, double height) {
 void HybridViewController::notifySizeChanged() {
   const auto& frame = _view->frame();
   const Size size(frame.width, frame.height);
-  auto listeners = *_sizeListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(size);
-    } catch (...) {
-      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-    }
-  }
+  notify(_sizeListeners, size);
 }
 
 // ------------------------------------------------------------------------------------------- present and dismiss

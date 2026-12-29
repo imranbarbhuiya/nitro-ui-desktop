@@ -1,4 +1,5 @@
 #include "ImagePixels.hpp"
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
@@ -22,6 +23,8 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::notify;
+using renderer::subscribe;
 
 // ------------------------------------------------------------------------------------------- Screen
 std::vector<std::shared_ptr<HybridNavigationScreen>> screensIn(const WinView& navigator) {
@@ -603,14 +606,7 @@ void HybridNavigationTabs::attachTo(const std::shared_ptr<renderer::HybridViewCo
 void HybridNavigationTabs::removeFromParent() {}
 
 ListenerSubscription HybridNavigationTabs::addOnTabSelectedListener(const Callback<void(double)>& listener) {
-  const int id = _nextListener++;
-  _listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(double)>>> weak = _listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe<ListenerSubscription>(_listeners, _nextListener++, listener);
 }
 
 void HybridNavigationTabs::setSelectedIndex(double selectedIndex) {
@@ -749,14 +745,7 @@ void HybridNavigationTabs::selectTabAsUser(size_t index) {
 }
 
 void HybridNavigationTabs::tabSelected(size_t index) {
-  auto listeners = *_listeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(static_cast<double>(index));
-    } catch (...) {
-      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-    }
-  }
+  notify(_listeners, static_cast<double>(index));
 }
 
 } // namespace margelo::nitro::navigation

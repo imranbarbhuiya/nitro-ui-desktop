@@ -1,3 +1,4 @@
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridKeyboard.hpp>
@@ -347,14 +348,7 @@ bool HybridTextInput::blur() {
 template <typename T>
 ListenerSubscription HybridTextInput::addListener(const Listeners<T>& listeners, const T& listener) {
   attachHandlers();
-  const int id = _nextListener++;
-  listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, T>> weak = listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto map = weak.lock()) {
-      map->erase(id);
-    }
-  }));
+  return subscribe(listeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridTextInput::addOnTextChangedListener(const ChangeListener& listener) {
@@ -371,15 +365,7 @@ void HybridTextInput::emitText() {
   const auto change = snapshot();
   _knownSelection = change.selectedTextRange;
   _knownMarked = change.markedTextRange;
-  // Copied: a listener may add or remove listeners, or drop this view.
-  auto listeners = *_textListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(change);
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_textListeners, change);
 }
 
 void HybridTextInput::emitSelection() {
@@ -392,27 +378,13 @@ void HybridTextInput::emitSelection() {
   }
   _knownSelection = change.selectedTextRange;
   _knownMarked = change.markedTextRange;
-  auto listeners = *_selectionListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(change);
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_selectionListeners, change);
 }
 
 void HybridTextInput::contentSizeChanged() {
   // NitroUI 0.6 lays an input out from native code: JS no longer asks for a pass when its listeners fire.
   invalidateLayout();
-  auto listeners = *_layoutListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync();
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_layoutListeners);
 }
 
 // ------------------------------------------------------------------------------------------- native edits

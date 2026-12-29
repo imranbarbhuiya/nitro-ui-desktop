@@ -1,6 +1,7 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
 #include "EscapeScope.hpp"
+#include "Listeners.hpp"
 #include "SidebarToggles.hpp"
 #include "SheetHost.hpp"
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -15,7 +16,9 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::notify;
 using renderer::report;
+using renderer::subscribe;
 using renderer::within;
 
 namespace {
@@ -214,29 +217,6 @@ SplitNative& splitNative(renderer::NativeElement& native) {
 template <typename Element>
 Element named(const controls::Grid& root, const wchar_t* name) {
   return root.FindName(name).as<Element>();
-}
-
-template <typename Listener, typename... Args>
-void notify(const std::shared_ptr<std::map<int, Listener>>& listeners, Args... args) {
-  auto copy = *listeners;
-  for (auto& [id, listener] : copy) {
-    try {
-      listener.callSync(args...);
-    } catch (...) {
-      report();
-    }
-  }
-}
-
-template <typename Listener>
-ListenerSubscription subscribe(const std::shared_ptr<std::map<int, Listener>>& listeners, int id, const Listener& listener) {
-  listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Listener>> weak = listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto alive = weak.lock()) {
-      alive->erase(id);
-    }
-  }));
 }
 
 /** The element with keyboard focus, if it is inside `outer`. */
@@ -578,19 +558,19 @@ void HybridNavigationSplit::removeFromParent() {
 }
 
 ListenerSubscription HybridNavigationSplit::addOnCollapsedChangedListener(const Callback<void(bool)>& listener) {
-  return subscribe(_collapsedListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_collapsedListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridNavigationSplit::addOnPopListener(const Callback<void(double)>& listener) {
-  return subscribe(_popListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_popListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridNavigationSplit::addOnDisplayModeChangedListener(const Callback<void(SplitDisplayMode)>& listener) {
-  return subscribe(_displayModeListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_displayModeListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridNavigationSplit::addOnInspectorHiddenListener(const Callback<void()>& listener) {
-  return subscribe(_inspectorHiddenListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_inspectorHiddenListeners, _nextListener++, listener);
 }
 
 void HybridNavigationSplit::restoreScreens() {

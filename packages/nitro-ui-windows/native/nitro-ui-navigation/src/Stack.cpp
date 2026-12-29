@@ -1,5 +1,6 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
+#include "Listeners.hpp"
 #include "SheetHost.hpp"
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
@@ -15,7 +16,9 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::notify;
 using renderer::report;
+using renderer::subscribe;
 using renderer::within;
 
 namespace {
@@ -379,14 +382,7 @@ void HybridNavigationStack::removeFromParent() {
 }
 
 ListenerSubscription HybridNavigationStack::addOnPopListener(const Callback<void(double)>& listener) {
-  const int id = _nextListener++;
-  _listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(double)>>> weak = _listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe<ListenerSubscription>(_listeners, _nextListener++, listener);
 }
 
 std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::cards() const {
@@ -967,14 +963,7 @@ void HybridNavigationStack::notifyPop(size_t count) {
   if (count == 0) {
     return;
   }
-  auto listeners = *_listeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(static_cast<double>(count));
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_listeners, static_cast<double>(count));
 }
 
 } // namespace margelo::nitro::navigation
