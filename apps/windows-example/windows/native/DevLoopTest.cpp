@@ -517,6 +517,12 @@ private:
     return window == nullptr ? nullptr : inputSite(window->native().hwnd);
   }
 
+  void pressEscape() {
+    if (const HWND target = site(); target != nullptr) {
+      postKey(target, VK_ESCAPE);
+    }
+  }
+
   /** Presses `key` with Ctrl held for this thread, as the shortcut handlers read them. */
   void pressShortcut(UINT key, std::function<bool()> handled, std::function<void(bool)> then, int repeats = 0) {
     const HWND target = site();
@@ -726,10 +732,7 @@ private:
               },
               [this, done](Seen menu) {
                 record("dev menu: Ctrl+D opens it, connected to the dev server", menu.ok, menu.detail);
-                const HWND target = site();
-                if (target != nullptr) {
-                  postKey(target, VK_ESCAPE);
-                }
+                pressEscape();
                 until([](Uia& uia) { return Seen{!uia.roots.empty() && uia.byId(L"DevMenu") == nullptr, "menu closed"}; }, [this, done](Seen closed) {
                   record("dev menu: Escape closes it", closed.ok, closed.detail + ", focus then \"" + focusSeen() + "\"");
                   done();
@@ -994,10 +997,7 @@ private:
                     // Stays there: the app's sheet does not pull it back.
                     AppHost::after(500, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu] {
                       const std::string kept = focusSeen();
-                      const HWND target = site();
-                      if (target != nullptr) {
-                        postKey(target, VK_ESCAPE);
-                      }
+                      pressEscape();
                       waitFor([] { return !dev::ui::menuVisible(); }, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept](bool closed) {
                         waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept, closed](bool back) {
                           runUia(probeSheetShown, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept, closed, back](Seen sheet) {
@@ -1037,10 +1037,7 @@ private:
                 const size_t logged = dev::errors::reportCount() - before;
                 waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done, fieldFocused, inField, shown, logged](bool sheetFocused) {
                   const std::string inSheet = focusSeen();
-                  const HWND target = site();
-                  if (target != nullptr) {
-                    postKey(target, VK_ESCAPE);
-                  }
+                  pressEscape();
                   waitFor([] { return !dev::errors::sheetVisible(); }, [this, done, fieldFocused, inField, shown, logged, sheetFocused, inSheet](bool closed) {
                     runUia(probeSheetShown, [this, done, fieldFocused, inField, shown, logged, sheetFocused, inSheet, closed](Seen sheet) {
                       record("errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
@@ -1069,10 +1066,7 @@ private:
       const std::string inSheet = focusSeen();
       AppHost::after(500, [this, done, sheetFocused, inSheet] {
         const std::string kept = focusSeen();
-        const HWND target = site();
-        if (target != nullptr) {
-          postKey(target, VK_ESCAPE);
-        }
+        pressEscape();
         waitFor([] { return !dev::errors::sheetVisible(); }, [this, done, sheetFocused, inSheet, kept](bool closed) {
           waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, sheetFocused, inSheet, kept, closed](bool back) {
             runUia(probeSheetShown, [this, done, sheetFocused, inSheet, kept, closed, back](Seen sheet) {
