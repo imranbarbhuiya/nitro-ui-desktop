@@ -131,13 +131,7 @@ public final class HybridViewController: HybridViewControllerSpec {
   public func addOnSafeAreaInsetsChangedListener(
     listener: any Callback<EdgeInsets, Void>
   ) throws -> ListenerSubscription {
-    return controller.addOnSafeAreaInsetsChangedListener { insets in
-      do {
-        try listener.callSync(insets)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    return controller.safeAreaInsetsListeners.add(listener)
   }
 
   public func present(

@@ -16,9 +16,9 @@ final class HybridTextInput: HybridTextInputSpec {
   private var beforeTextChange: (any Callback<TextInputEdit, String>)?
   private var isApplyingText = false
   private var lastChange: TextInputChange
-  private var listeners: [UUID: any Callback<TextInputChange, Void>] = [:]
-  private var layoutListeners: [UUID: any Callback<(), Void>] = [:]
-  private var selectionListeners: [UUID: any Callback<TextInputChange, Void>] = [:]
+  private let listeners = Listeners<TextInputChange>()
+  private let layoutListeners = Listeners<()>()
+  private let selectionListeners = Listeners<TextInputChange>()
 
   init(multiline: Bool) throws {
     let hostView = NitroTextInputHostView(multiline: multiline)
@@ -160,43 +160,24 @@ final class HybridTextInput: HybridTextInputSpec {
   func addOnTextChangedListener(
     listener: any Callback<TextInputChange, Void>
   ) throws -> ListenerSubscription {
-    let id = UUID()
-    listeners[id] = listener
-    return ListenerSubscription(remove: .native { [weak self] in
-      self?.listeners.removeValue(forKey: id)
-    })
+    return listeners.add(listener)
   }
 
   func addOnLayoutInvalidatedListener(
     listener: any Callback<(), Void>
   ) throws -> ListenerSubscription {
-    let id = UUID()
-    layoutListeners[id] = listener
-    return ListenerSubscription(remove: .native { [weak self] in
-      self?.layoutListeners.removeValue(forKey: id)
-    })
+    return layoutListeners.add(listener)
   }
 
   func addOnSelectionChangedListener(
     listener: any Callback<TextInputChange, Void>
   ) throws -> ListenerSubscription {
-    let id = UUID()
-    selectionListeners[id] = listener
-    return ListenerSubscription(remove: .native { [weak self] in
-      self?.selectionListeners.removeValue(forKey: id)
-    })
+    return selectionListeners.add(listener)
   }
 
   private func contentSizeChanged() {
     invalidateLayout()
-    let currentListeners = Array(layoutListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync()
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    layoutListeners.emit(())
   }
 
   private static func getChange(for view: NitroTextInputHostView) -> TextInputChange {
@@ -217,10 +198,10 @@ final class HybridTextInput: HybridTextInputSpec {
     lastChange = change
     let markedTextChanged = change.markedTextRange != previousChange.markedTextRange
     if change.text != previousChange.text || markedTextChanged {
-      emit(change, to: listeners)
+      listeners.emit(change)
     }
     if change.selectedTextRange != previousChange.selectedTextRange || markedTextChanged {
-      emit(change, to: selectionListeners)
+      selectionListeners.emit(change)
     }
     if change.text != previousChange.text {
       contentSizeChanged()
@@ -234,17 +215,6 @@ final class HybridTextInput: HybridTextInputSpec {
         } catch {
           UIErrorHandler.report(error)
         }
-      }
-    }
-  }
-
-  private func emit(_ change: TextInputChange, to listeners: [UUID: any Callback<TextInputChange, Void>]) {
-    let currentListeners = Array(listeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(change)
-      } catch {
-        UIErrorHandler.report(error)
       }
     }
   }

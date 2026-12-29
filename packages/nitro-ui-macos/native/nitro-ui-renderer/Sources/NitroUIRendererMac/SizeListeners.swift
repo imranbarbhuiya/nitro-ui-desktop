@@ -3,7 +3,7 @@ internal import NitroModules
 
 // AppKit layout and JavaScript access this registry on the main thread.
 final class SizeListeners {
-  private var listeners: [UUID: any Callback<Size, Void>] = [:]
+  private let listeners = Listeners<Size>()
   private var previousSize: CGSize?
 
   init(initialSize: CGSize? = nil) {
@@ -11,26 +11,13 @@ final class SizeListeners {
   }
 
   func add(_ listener: any Callback<Size, Void>, onEmpty: (() -> Void)? = nil) -> ListenerSubscription {
-    let id = UUID()
-    listeners[id] = listener
-    let remove: any Callback<(), Void> = .native { [weak self] in
-      guard let self, self.listeners.removeValue(forKey: id) != nil else { return }
-      if self.listeners.isEmpty { onEmpty?() }
-    }
-    return ListenerSubscription(remove: remove)
+    return listeners.add(listener, onEmpty: onEmpty)
   }
 
   func emitIfChanged(_ nativeSize: CGSize) {
     guard previousSize != nativeSize else { return }
     previousSize = nativeSize
-    let size = Size(width: Double(nativeSize.width), height: Double(nativeSize.height))
-    for listener in Array(listeners.values) {
-      do {
-        try listener.callSync(size)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    listeners.emit(Size(width: Double(nativeSize.width), height: Double(nativeSize.height)))
   }
 
   func removeAll() {

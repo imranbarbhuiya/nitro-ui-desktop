@@ -33,7 +33,7 @@ private final class KeyPressedListeners {
 }
 
 final class CustomViewController: NSViewController {
-  private let safeAreaInsetsListeners = SafeAreaInsetsListeners()
+  let safeAreaInsetsListeners = Listeners<EdgeInsets>()
   let sizeListeners = SizeListeners()
   private let keyPressedListeners = KeyPressedListeners()
   private var previousSafeAreaInsets: NSEdgeInsets?
@@ -70,10 +70,6 @@ final class CustomViewController: NSViewController {
   override func viewDidDisappear() {
     super.viewDidDisappear()
     contentLayoutObservation = nil
-  }
-
-  func addOnSafeAreaInsetsChangedListener(_ listener: @escaping (EdgeInsets) -> Void) -> ListenerSubscription {
-    return safeAreaInsetsListeners.add(listener)
   }
 
   func addOnKeyPressedListener(
