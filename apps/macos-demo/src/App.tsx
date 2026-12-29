@@ -187,7 +187,7 @@ function InspectorPanel({
         </Text>
         <Text fontSize={12} color={theme.textSecondary}>
           {searchQuery.trim() === ''
-            ? `Inbox messages: ${matchCount.toLocaleString()}`
+            ? `Inbox rows: ${matchCount.toLocaleString()}`
             : `Filtered matches: ${matchCount.toLocaleString()}`}
         </Text>
       </View>
@@ -487,7 +487,7 @@ export function App() {
   if (activeScreen === 'list') {
     toolbarSubtitle =
       searchQuery.trim() === ''
-        ? '100,000 messages'
+        ? '100,000 rows'
         : `${inboxMatchCount.toLocaleString()} matches`
   }
 

@@ -12,7 +12,7 @@ Demo app built on NitroUI, showcasing the native macOS AppKit target (`nitro-ui-
 ## Screens
 
 1. **Overview**: native push buttons, stepper, segmented step selector, live window geometry with native progress bar, and Inspector toggle.
-2. **Inbox**: 100,000-message mail-like list with procedural avatars, live toolbar search filtering, measured live FPS (`CVDisplayLink`), and measured live native cell counts.
+2. **Inbox**: 100,000-row mail-like list with procedural avatars, live toolbar search filtering, measured live FPS (`CVDisplayLink`), and measured live native cell counts.
 3. **Controls**: full gallery of native AppKit controls (`Button` variants including macOS 26 glass bezel, `SegmentedControl`, `Switch`, `Checkbox`, `RadioGroup`, `Slider`, `Stepper`, `ProgressIndicator`, `PopUpButton`, `ComboBox`, `SearchField`, `DatePicker`, `ColorWell`, and nested `SourceList`) with live control-size switching and controlled-value snap-back.
 4. **Liquid Glass**: high-contrast typography, color stripes, and moving gradients behind morphing and merging `LiquidGlassView` lenses inside `LiquidGlassContainerView`, a floating glass toolbar cluster, and native AppKit controls for material, tint, shape, scheme, merge spacing, and interactivity.
 5. **Composer**: single-line and multiline `NSTextView` editor with IME marked-text readout and Edit menu Undo/Redo.

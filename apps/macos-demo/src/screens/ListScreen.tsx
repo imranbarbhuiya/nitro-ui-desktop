@@ -16,7 +16,7 @@ import { Button } from '../controls'
 import type { DemoTheme } from '../theme'
 import { getProceduralAvatarPool } from '../utils/avatars'
 
-const TOTAL_MESSAGES = 100_000
+const TOTAL_ROWS = 100_000
 
 type InboxListTypes = {
   section: { title: string; subtitle: string }
@@ -75,9 +75,11 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
   const items: ListItem<InboxListTypes>[] = []
 
   if (normalized === '') {
-    for (let i = 0; i < TOTAL_MESSAGES; i += 1) {
+    for (let i = 0; i < TOTAL_ROWS; i += 1) {
       if (i % 50 === 0) {
         const groupIndex = Math.floor(i / 50)
+        // Every 50th row is a section, so each section has 49 messages.
+        const firstMessage = groupIndex * 49 + 1
         const groupLabel =
           groupIndex < dayGroups.length
             ? (dayGroups[groupIndex] ?? 'Archive')
@@ -87,7 +89,7 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
           type: 'section',
           data: {
             title: groupLabel,
-            subtitle: `Messages ${i + 1}–${Math.min(TOTAL_MESSAGES, i + 50)}`,
+            subtitle: `Messages ${firstMessage}–${firstMessage + 48}`,
           },
         })
       } else {
@@ -117,7 +119,7 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
 
   // Filter across messages for toolbar search; cap at 2,000 matches for instant responsiveness.
   let matches = 0
-  for (let i = 0; i < TOTAL_MESSAGES && matches < 2000; i += 1) {
+  for (let i = 0; i < TOTAL_ROWS && matches < 2000; i += 1) {
     if (i % 50 === 0) {
       continue
     }
@@ -161,7 +163,7 @@ export function ListScreen({
 }) {
   const avatars = useMemo(() => getProceduralAvatarPool(), [])
   const dataSource = useMemo(() => new ListDataSource<InboxListTypes>(), [])
-  const [itemCount, setItemCount] = useState(TOTAL_MESSAGES)
+  const [itemCount, setItemCount] = useState(TOTAL_ROWS)
 
   useEffect(() => {
     const nextItems = buildInboxItems(searchQuery)
@@ -318,7 +320,7 @@ export function ListScreen({
         subtitle={
           isFiltered
             ? `Showing ${itemCount.toLocaleString()} matching messages for "${searchQuery.trim()}".`
-            : `Sample mail inbox with 100,000 messages. Use the ${isMacOS() ? 'toolbar' : 'sidebar'} search field to filter.`
+            : `Sample mail inbox with 100,000 rows. Use the ${isMacOS() ? 'toolbar' : 'sidebar'} search field to filter.`
         }
         theme={theme}
         rightSlot={
