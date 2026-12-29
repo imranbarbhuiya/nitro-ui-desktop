@@ -22,6 +22,7 @@ extension SelfTestRunner {
     await runControlledTextEditingCheck()
     await runSourceListChecks()
     await runToolbarChromeCheck()
+    await runWindowStylesCheck()
     runWindowGeometryCheck()
     runCloseListenerOrderCheck()
     runOpenWindowCountCheck()
@@ -582,6 +583,46 @@ extension SelfTestRunner {
       detail: "keptStyle=\(keptStyle) restored=\(restored) title='\(window.title)' style=\(window.toolbarStyle.rawValue) visibility=\(window.titleVisibility.rawValue)"
     )
     _ = apiFixBridge("closeChromeToolbarWindow()")
+    await sleepMs(60)
+  }
+
+  /// `titleBarStyle` and `vibrancy` change the native window, and read back what was set.
+  private func runWindowStylesCheck() async {
+    _ = apiFixBridge("openWindowStylesWindow()")
+    guard let window = await waitForWindow(titled: "Window Styles"), let contentView = window.contentView else {
+      record("desktopApi.window.titleBarStyles", passed: false, detail: "fixture window missing")
+      _ = apiFixBridge("closeWindowStylesWindow()")
+      return
+    }
+    func titleBar(_ style: String) -> String {
+      let current = apiFixBridge("setTitleBarStyle('\(style)')") ?? "nil"
+      let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+        .filter { window.standardWindowButton($0)?.isHidden == false }.count
+      return "\(current) transparent=\(window.titlebarAppearsTransparent) title=\(window.titleVisibility == .visible) "
+        + "fullSize=\(window.styleMask.contains(.fullSizeContentView)) buttons=\(buttons)"
+    }
+    let titleBars = ["transparent", "hiddenInset", "hidden", "default"].map(titleBar)
+    record(
+      "desktopApi.window.titleBarStyles",
+      passed: titleBars == [
+        "transparent transparent=true title=true fullSize=true buttons=3",
+        "hiddenInset transparent=true title=false fullSize=true buttons=3",
+        "hidden transparent=true title=false fullSize=true buttons=0",
+        "default transparent=false title=true fullSize=false buttons=3",
+      ],
+      detail: "\(titleBars)"
+    )
+    func vibrancy(_ vibrancy: String) -> (current: String?, materials: [NSVisualEffectView.Material]) {
+      let current = apiFixBridge("setVibrancy('\(vibrancy)')")
+      return (current, contentView.subviews.compactMap { ($0 as? NSVisualEffectView)?.material })
+    }
+    let (sidebar, hud, none) = (vibrancy("sidebar"), vibrancy("hud"), vibrancy("none"))
+    record(
+      "desktopApi.window.vibrancy",
+      passed: sidebar == ("sidebar", [.sidebar]) && hud == ("hud", [.hudWindow]) && none == ("none", []),
+      detail: "sidebar=\(sidebar) hud=\(hud) none=\(none)"
+    )
+    _ = apiFixBridge("closeWindowStylesWindow()")
     await sleepMs(60)
   }
 

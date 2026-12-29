@@ -19,6 +19,8 @@ import {
   type DesktopSubscription,
   type SourceListItem,
   type DesktopWindow,
+  type TitleBarStyle,
+  type WindowVibrancy,
   type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
 import { View } from 'nitro-ui-renderer'
@@ -343,6 +345,10 @@ export interface DesktopApiFixBridge {
   completeChromeToggles: () => string
   getSidebarToggleCount: () => string
   closeChromeToolbarWindow: () => string
+  openWindowStylesWindow: () => string
+  setTitleBarStyle: (style: TitleBarStyle) => string
+  setVibrancy: (vibrancy: WindowVibrancy) => string
+  closeWindowStylesWindow: () => string
   checkWindowGeometry: () => string
   openSheetsToClose: () => string
   closeSheetWindows: () => string
@@ -382,6 +388,7 @@ export function installDesktopApiFixBridge(): void {
   let controlledTextWindow: DesktopWindow | undefined
   let sourceListWindow: DesktopWindow | undefined
   let chromeWindow: DesktopWindow | undefined
+  let stylesWindow: DesktopWindow | undefined
   let popUpWindow: DesktopWindow | undefined
   let shellResults: Record<string, string> = {}
   let sheetWindows: DesktopWindow[] = []
@@ -527,6 +534,31 @@ export function installDesktopApiFixBridge(): void {
     closeChromeToolbarWindow: () => {
       chromeWindow?.destroy()
       chromeWindow = undefined
+      return 'ok'
+    },
+
+    openWindowStylesWindow: () => {
+      stylesWindow = createDesktopWindow({ title: 'Window Styles', width: 320, height: 200 }, () =>
+        createElement(View, { layout: { flex: 1 } }),
+      )
+      return 'ok'
+    },
+
+    setTitleBarStyle: (style) => {
+      if (stylesWindow === undefined) return 'missing window'
+      stylesWindow.titleBarStyle = style
+      return stylesWindow.titleBarStyle
+    },
+
+    setVibrancy: (vibrancy) => {
+      if (stylesWindow === undefined) return 'missing window'
+      stylesWindow.vibrancy = vibrancy
+      return stylesWindow.vibrancy
+    },
+
+    closeWindowStylesWindow: () => {
+      stylesWindow?.destroy()
+      stylesWindow = undefined
       return 'ok'
     },
 

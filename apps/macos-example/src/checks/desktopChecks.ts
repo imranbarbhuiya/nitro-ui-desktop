@@ -139,7 +139,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
   const runCoreChecksAsync = async (): Promise<CheckOutcome[]> => {
     const outcomes: CheckOutcome[] = []
 
-    // 1. DesktopWindow lifecycle, props, titleBarStyle, vibrancy, drag region, close intercept, autosave, events.
+    // 1. DesktopWindow lifecycle, props, close intercept, autosave, events.
     try {
       let childMounted = 0
       let childUnmounted = 0
@@ -178,6 +178,8 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
           }),
       )
 
+      // The window opens with the size an earlier run saved, which is the one set below.
+      win.setSize(340, 220)
       const subMove = win.onMove(() => {
         moved = true
       })
@@ -212,23 +214,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const closableOk = win.closable === false
       win.closable = true
 
-      win.titleBarStyle = 'hiddenInset'
-      const titleBarHiddenInsetOk = win.titleBarStyle === 'hiddenInset'
-      win.titleBarStyle = 'transparent'
-      const titleBarTransparentOk = win.titleBarStyle === 'transparent'
-      win.titleBarStyle = 'hidden'
-      const titleBarHiddenOk = win.titleBarStyle === 'hidden'
-      win.titleBarStyle = 'default'
-      win.setSize(410, 260)
-      await delay(30)
       const frameBeforeClose = win.getFrame()
-
-      win.vibrancy = 'sidebar'
-      const vibrancySidebarOk = win.vibrancy === 'sidebar'
-      win.vibrancy = 'hud'
-      const vibrancyHudOk = win.vibrancy === 'hud'
-      win.vibrancy = 'none'
-      const vibrancyNoneOk = win.vibrancy === 'none'
 
       win.hide()
       const hiddenOk = win.isVisible === false
@@ -291,12 +277,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         resizableOk &&
         minimizableOk &&
         closableOk &&
-        titleBarHiddenInsetOk &&
-        titleBarTransparentOk &&
-        titleBarHiddenOk &&
-        vibrancySidebarOk &&
-        vibrancyHudOk &&
-        vibrancyNoneOk &&
         hiddenOk &&
         shownOk &&
         blockedCloseOk &&
@@ -306,7 +286,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       outcomes.push({
         name: 'desktop.window.lifecycleAndProps',
         passed: passed,
-        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} titleBar=${titleBarHiddenInsetOk && titleBarTransparentOk && titleBarHiddenOk} vib=${vibrancySidebarOk && vibrancyHudOk && vibrancyNoneOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(events=${atClose.closed},m=${atClose.mounted},u=${atClose.unmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
+        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(events=${atClose.closed},m=${atClose.mounted},u=${atClose.unmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
       })
     } catch (error) {
       outcomes.push({
