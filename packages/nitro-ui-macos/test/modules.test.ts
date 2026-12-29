@@ -249,6 +249,25 @@ describe('native module overrides', () => {
     }
   })
 
+  test('excluding one of two modules with the same C++ namespace links the other', async () => {
+    const dir = await app({ 'Package.swift': declaresMacOS })
+    try {
+      await mkdir(join(dir, 'node_modules/buzz'), { recursive: true })
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'consumer', dependencies: { buzz: '1.0.0', haptics: '1.0.0' } }))
+      await writeFile(join(dir, 'node_modules/buzz/package.json'), JSON.stringify({ name: 'buzz', version: '1.0.0' }))
+      await writeFile(
+        join(dir, 'node_modules/buzz/nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['haptics'], apple: { moduleName: 'NitroBuzz' } }),
+      )
+      await expect(discoverMacModules(dir, [])).rejects.toThrow('must have a unique module name and C++ namespace')
+      const { included, skipped } = await discoverMacModules(dir, [], { include: [], exclude: ['buzz'] })
+      expect(included.map((module) => module.packageName)).toEqual(['haptics'])
+      expect(skipped.map((module) => module.packageName)).toEqual(['buzz'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   test('adds macOS to a manifest that does not declare it', () => {
     expect(addMacOSPlatform('Package(name: "A", platforms: [.iOS(.v16)])', '.macOS(.v13)')).toBe('Package(name: "A", platforms: [.macOS(.v13), .iOS(.v16)])')
     expect(addMacOSPlatform(declaresMacOS, '.macOS(.v14)')).toBe(declaresMacOS)
