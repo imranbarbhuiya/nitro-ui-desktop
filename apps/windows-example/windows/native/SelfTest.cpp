@@ -1,18 +1,11 @@
 // In-process self-test of the Windows example, compiled into the app from windows/native.
 //
-// NITRO_WINDOWS_SELF_TEST=1 runs it after launch: it checks the JS probe (src/selfTestProbe.ts), the layout against
-// Starlight, a tap (a XAML hit test at the button's centre must reach the button, then the tap runs through the same
-// call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
-// scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, a
-// bundled font, masked views read back from the composed window, and Linking refusing file: and shell: URLs),
-// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, the
-// networking tests ported from upstream (src/networkTests) against test-server/server.ts, which it starts with Bun on
-// free loopback ports, a runtime reload from the Counter tab, and finally the teardown (with requests and sockets that
-// the reload and the exit must cancel). It sends no input to other windows: UIA calls go to the app's
-// own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
+// NITRO_WINDOWS_SELF_TEST=1 runs it after launch: the steps in SelfTest::start, in that order, then the teardown. The
+// JS side is src/selfTestProbe.ts and src/probeState.ts; the networking step starts test-server/server.ts with Bun on
+// free loopback ports. It sends no input to other windows: UIA calls go to the app's own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
 // on top, and real mouse input (SendInput, which moves the pointer: it is put back after each run) only while its
 // window is in the foreground and under the pointer. A check that cannot run because another window covers the app is
-// reported as skipped, and CI fails on any skip. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
+// reported as skipped, and CI fails on a skip, except those ci.yml allows. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
 // sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
@@ -1433,7 +1426,7 @@ private:
     std::printf("SELF_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
   }
 
-  /** A check that could not run here (another window covers the app's): counted apart, and CI fails on any. */
+  /** A check that could not run here: counted apart from the results. */
   void skip(const std::string& name, const std::string& detail) {
     if (_injectionStopped.contains(name)) {
       return;
@@ -9993,10 +9986,6 @@ private:
             auto seen = std::make_shared<WallReversal>();
             auto slowdown = Slowdown::fromEnv();
             slowdown->start();
-            // The notch down goes once the ScrollViewer's final event at the wall was seen (polled): its wheel motion up is
-            // over by then. The list folds rows above the wall in its own handler of that event, so a fold may have run
-            // already. Sent while that motion still drew its last frames, the notch was lost now and then (CI: the rows
-            // moved -0.1, the view back at 0 with no fold, the list's shift 0), which this check no longer exercises.
             if (auto* list = listOfCount(302)) {
               std::weak_ptr<WallReversal> weak = seen;
               seen->changed = list->native().scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, winrt::Microsoft::UI::Xaml::Controls::ScrollViewerViewChangedEventArgs const& args) {
@@ -11901,7 +11890,7 @@ private:
     // A vertical touch drag scrolls the list (Direct Manipulation); a sideways one on a row is the pan's around the list
     // (the list's content leaves that axis to the app), and the list does not move.
     // Without refreshControl: once the wheel was used, a RefreshContainer around the ScrollViewer keeps touch drags from
-    // panning it (WinUI; the same before the list's touch changes). Given back after the sideways drag.
+    // panning it (WinUI). Given back after the sideways drag.
     // First the wheel, Page Down, the scroll bar and the focus rectangle with refreshControl, to compare with the same
     // once it is away (checkListInput).
     checkListInput(false, [this, done] {
@@ -12094,9 +12083,9 @@ private:
   };
 
   /**
-   Two markers that trace a pull frame by frame, to tell what moves the rows (checkListPullWithoutRefresh always, the
-   other pull checks with NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1, which also prints the frames). One
-   in the list's content Canvas, which WinUI's pull translates (with anything else that moves the ScrollViewer's content
+   Two markers that trace a pull frame by frame, to tell what moves the rows (checkListPullWithoutRefresh and
+   checkListUnmountMidPull always, checkListPullGivenBack with NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1, which also prints
+   the frames). One in the list's content Canvas, which WinUI's pull translates (with anything else that moves the ScrollViewer's content
    as a whole), and one in the rows' window Canvas inside it, which the list translates back while it holds the rows
    (holdRowsAgainstPull). Each is a magenta box in a white frame, read from the composed window to a fraction of a pixel
    by the white-to-magenta blend at its edges. Per frame: `pull`, how far the content marker moved (the pull as the
