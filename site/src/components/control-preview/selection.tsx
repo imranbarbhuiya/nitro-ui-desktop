@@ -193,7 +193,7 @@ export function SwitchPreview() {
 			state={state}
 		>
 			<div className="mac-row">
-				<span className="mac-label">Sync notes with iCloud</span>
+				<span>Sync notes with iCloud</span>
 				<button
 					aria-checked={props.value}
 					aria-label="Sync notes with iCloud"

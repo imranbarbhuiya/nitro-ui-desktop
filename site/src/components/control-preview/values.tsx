@@ -185,7 +185,7 @@ export function StepperPreview() {
 			state={state}
 		>
 			<div className="mac-row">
-				<span className="mac-label">{`Copies: ${props.value}`}</span>
+				<span>{`Copies: ${props.value}`}</span>
 				<span className={cx('mac-stepper', `mac-${props.size}`)}>
 					{([1, -1] as const).map((direction) => (
 						<button
