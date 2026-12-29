@@ -37,7 +37,7 @@ jobs:
         working-directory: .
         run: |
           tag=$(git describe --tags --abbrev=0 --match 'v*')
-          # Read the release's version and supported targets without changing the workspace lockfile inputs.
+          # Read the release's version without changing the workspace lockfile inputs.
           git show "$tag:packages/nitro-ui-desktop/package.json" > "$RUNNER_TEMP/nitro-ui-desktop.json"
           echo "NITRO_DESKTOP_MANIFEST=$RUNNER_TEMP/nitro-ui-desktop.json" >> "$GITHUB_ENV"
           paths=(packages/nitro-ui-macos/docs packages/nitro-ui-macos/PARITY.md packages/nitro-ui-macos/src/config.ts packages/nitro-ui-desktop/src)
