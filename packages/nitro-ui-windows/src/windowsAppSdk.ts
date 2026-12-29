@@ -76,7 +76,7 @@ export function verifyPackageHash(pin: PinnedPackage, data: Uint8Array, source: 
   if (actual !== pin.sha512) {
     throw new Error(
       `${pin.id} ${pin.version} from ${source} has SHA-512 ${actual}, expected ${pin.sha512}. ` +
-      'Refusing to use it. Delete the file if it is a broken download and run the command again.',
+      'Refusing to use it. Run the command again if the download was broken.',
     )
   }
 }
