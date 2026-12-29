@@ -22,6 +22,7 @@ extension SelfTestRunner {
     await runMaskGeometryChecks(contentView: contentView)
     await runMaskedContentOrderCheck(contentView: contentView)
     await runGestureCountChecks()
+    await runPressLocationCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
     await runAnimationFramesPauseWhileHiddenCheck(window: window)
@@ -294,6 +295,33 @@ extension SelfTestRunner {
       passed: orders == [[10, 30, 20], [20, 10, 30], [10, 30, 20]],
       detail: "insertC=\(orders[0]) moveBFirst=\(orders[1]) moveBLast=\(orders[2])"
     )
+  }
+
+  // MARK: - Keyboard and accessibility presses
+
+  /// `gestureRecognizerShouldBegin` of an accessibility or keyboard press sees the point `onTap` reports.
+  private func runPressLocationCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const button = box(0, 0, 60, 40);
+      const tap = new (native('TapGestureRecognizer'))();
+      const at = (recognizer, view) => {
+        const point = recognizer.location(view);
+        return `${Math.round(point.x)},${Math.round(point.y)}`;
+      };
+      keep.points = [];
+      tap.gestureRecognizerShouldBegin = (recognizer, view) => {
+        keep.points.push(at(recognizer, view));
+        return true;
+      };
+      tap.onTap = (recognizer, view) => { keep.points.push(at(recognizer, view)); };
+      button.setGestureRecognizers([tap]);
+      stage.appendChild(button);
+      Object.assign(keep, { button, tap });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let pressed = views.first?.accessibilityPerformPress() ?? false
+    let points = evalJS("globalThis.__vfKeep.points.join(' ')") ?? "<nil>"
+    record("viewFixes.pressLocation", passed: pressed && points == "30,20 30,20", detail: "pressed=\(pressed) points=\(points)")
   }
 
   // MARK: - Animator

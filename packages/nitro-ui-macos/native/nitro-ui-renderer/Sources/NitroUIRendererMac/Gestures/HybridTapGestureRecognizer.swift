@@ -186,10 +186,10 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
     gestureRecognizer.action = #selector(TapActionTarget.handleTap(_:))
     gestureRecognizer.accessibilityPressHandler = { [weak self] in
       guard let self, self.gestureRecognizer.isEnabled, self.owner != nil else { return false }
+      self.gestureRecognizer.movePointerToCenter()
       if let shouldBegin = self.gestureRecognizer.shouldBegin, !shouldBegin() {
         return false
       }
-      self.gestureRecognizer.movePointerToCenter()
       self.handleTap()
       return true
     }
