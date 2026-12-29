@@ -14,7 +14,7 @@ import { WIDGET_PRODUCT } from './widgets'
 interface RunAppOptions {
   root: string
   release: boolean
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   skipBuild?: boolean

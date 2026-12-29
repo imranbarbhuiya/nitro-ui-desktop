@@ -20,7 +20,7 @@ type BuildConfiguration = 'debug' | 'release'
 interface BuildOptions {
   root: string
   release: boolean
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   clean?: boolean
@@ -36,12 +36,8 @@ interface BuildResult {
   config: ResolvedMacOSConfig
 }
 
-function defaultArch(): BuildArch {
-  return process.arch === 'x64' ? 'x86_64' : 'arm64'
-}
-
 export function parseArch(value: string | undefined): BuildArch {
-  if (value === undefined) return defaultArch()
+  if (value === undefined) return process.arch === 'x64' ? 'x86_64' : 'arm64'
   if (value === 'arm64' || value === 'x86_64') return value
   throw new Error(`Unsupported architecture "${value}". Use "arm64" or "x86_64".`)
 }
@@ -603,9 +599,8 @@ export async function cleanScratchDirectory(scratchDir: string, root: string): P
 }
 
 export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
-  const { root, release, verbose } = options
+  const { root, release, arch, verbose } = options
   const configuration: BuildConfiguration = release ? 'release' : 'debug'
-  const arch = options.arch ?? defaultArch()
 
   const sdkVersion = await verifyMacOSToolchain(root)
   const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false, envFile: options.envFile })

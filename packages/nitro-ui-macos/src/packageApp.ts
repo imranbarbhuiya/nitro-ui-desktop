@@ -8,7 +8,7 @@ import { codesignOutput, hdiutilOutput, staplerOutput } from './toolOutput'
 
 interface PackageOptions {
   root: string
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   signIdentity?: string
