@@ -2,6 +2,7 @@
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <vector>
@@ -14,14 +15,7 @@ namespace {
   std::shared_ptr<FrameSource> frameSource;
 
   double nowMs() {
-    static const double frequency = [] {
-      LARGE_INTEGER f;
-      QueryPerformanceFrequency(&f);
-      return static_cast<double>(f.QuadPart);
-    }();
-    LARGE_INTEGER value;
-    QueryPerformanceCounter(&value);
-    return static_cast<double>(value.QuadPart) * 1000.0 / frequency;
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
   }
 } // namespace
 
