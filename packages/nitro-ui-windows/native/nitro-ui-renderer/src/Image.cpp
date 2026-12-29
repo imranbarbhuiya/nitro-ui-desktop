@@ -196,7 +196,7 @@ namespace {
  */
 struct Job {
   Promise<SharedBitmap> result;
-  std::function<void(const SharedBitmap&, const std::exception_ptr&)> settled;
+  std::function<void(const SharedBitmap&)> settled;
 };
 
 /** UI thread. */
@@ -233,7 +233,7 @@ void settle(uint64_t id, const SharedBitmap& bitmap, const std::exception_ptr& e
   }
   auto job = std::move(found->second);
   jobs().erase(found);
-  job.settled(bitmap, error);
+  job.settled(bitmap);
   if (bitmap != nullptr) {
     job.result.resolve(SharedBitmap(bitmap));
   } else {
@@ -330,16 +330,9 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
     const uint64_t token = ++cacheToken;
     auto result = Promise<SharedBitmap>::pending();
     std::weak_ptr<State> weak = weak_from_this();
-    auto fail = [weak, token, result](const std::exception_ptr& error) {
-      if (auto self = weak.lock(); self != nullptr && self->cacheToken == token) {
-        // Try again next time.
-        self->source.reset();
-        self->cached.reset();
-      }
-      result.reject(std::exception_ptr(error));
-    };
-    // Keeps the decoded image for the next view asking at this size, or forgets the source after a failure. UI thread.
-    auto settled = [weak, token](const SharedBitmap& bitmap, const std::exception_ptr&) {
+    // Keeps the decoded image for the next view asking at this size, or forgets the source after a failure (null). UI
+    // thread.
+    auto settled = [weak, token](const SharedBitmap& bitmap) {
       auto self = weak.lock();
       if (self == nullptr || self->cacheToken != token) {
         return;
@@ -354,7 +347,7 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
         self->cached.reset();
       }
     };
-    // Before the listeners, which run at once for a `load` that failed synchronously: `fail` then clears it again.
+    // Before the listeners, which run at once for a `load` that failed synchronously: `settled` then clears it again.
     if (allowCaching) {
       cached = Cached{target, scale, result, nullptr};
     }
@@ -366,7 +359,7 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
           self->source.reset();
         }
         auto bitmap = std::make_shared<const images::Bitmap>(images::Bitmap{value.image->pixels(), value.image->scale()});
-        settled(bitmap, nullptr);
+        settled(bitmap);
         result.resolve(SharedBitmap(bitmap));
         return;
       }
@@ -375,7 +368,10 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
       jobs().emplace(id, Job{result, settled});
       startDecode(id, value.bytes, value.resource, target, scale);
     });
-    input.addOnRejectedListener(fail);
+    input.addOnRejectedListener([settled, result](const std::exception_ptr& error) {
+      settled(nullptr);
+      result.reject(std::exception_ptr(error));
+    });
     return result;
   }
 };
