@@ -18,6 +18,7 @@ import { NativeDesktopComboBox } from '../specs/NativeDesktopComboBox.nitro'
 import { NativeDesktopDatePicker } from '../specs/NativeDesktopDatePicker.nitro'
 import { NativeDesktopPopUpButton } from '../specs/NativeDesktopPopUpButton.nitro'
 import { NativeDesktopSearchField } from '../specs/NativeDesktopSearchField.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
 import { useLatest } from './useLatest'
 
 interface NativeDesktopPopUpButtonHostProps extends Omit<SharedViewProps, 'children'> {
@@ -94,15 +95,12 @@ const DesktopPopUpButtonHost = registerView(
   () => new NativeDesktopPopUpButton(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     options: (view, value) => { view.options = value },
     selectedId: (view, value) => { view.selectedId = value },
     placeholder: (view, value) => { view.placeholder = value },
     pullsDown: (view, value) => { view.pullsDown = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
     tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -170,15 +168,12 @@ export function PopUpButton(props: PopUpButtonProps) {
 
 const DesktopComboBoxHost = registerView('DesktopComboBox', () => new NativeDesktopComboBox(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   items: (view, value) => { view.items = value },
   value: (view, value) => { view.value = value },
   placeholder: (view, value) => { view.placeholder = value },
   completes: (view, value) => { view.completes = value },
   editable: (view, value) => { view.editable = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface ComboBoxProps extends Omit<SharedViewProps, 'children'> {
@@ -254,13 +249,10 @@ const DesktopSearchFieldHost = registerView(
   () => new NativeDesktopSearchField(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     value: (view, value) => { view.value = value },
     placeholder: (view, value) => { view.placeholder = value },
     sendsWholeSearchString: (view, value) => { view.sendsWholeSearchString = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -351,16 +343,13 @@ const DesktopDatePickerHost = registerView(
   () => new NativeDesktopDatePicker(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     timestampMs: (view, value) => { view.timestampMs = value },
     minTimestampMs: (view, value) => { view.minTimestampMs = value },
     maxTimestampMs: (view, value) => { view.maxTimestampMs = value },
     mode: (view, value) => { view.mode = value },
     pickerStyle: (view, value) => { view.pickerStyle = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
     tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -435,13 +424,10 @@ const DesktopColorWellHost = registerView(
   () => new NativeDesktopColorWell(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     color: (view, value) => { view.color = processColor(value) },
     supportsAlpha: (view, value) => { view.supportsAlpha = value },
     wellStyle: (view, value) => { view.wellStyle = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 

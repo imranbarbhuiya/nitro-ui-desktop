@@ -12,6 +12,7 @@ import type {
   SegmentedTrackingMode,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopSegmentedControl } from '../specs/NativeDesktopSegmentedControl.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
 import { useLatest } from './useLatest'
 
 interface NativeDesktopSegmentedControlHostProps extends Omit<SharedViewProps, 'children'> {
@@ -40,15 +41,12 @@ const DesktopSegmentedControlHost = registerView(
   () => new NativeDesktopSegmentedControl(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     segments: (view, value) => { view.segments = value },
     selectedIndex: (view, value) => { view.selectedIndex = value },
     selectedIndices: (view, value) => { view.selectedIndices = value },
     trackingMode: (view, value) => { view.trackingMode = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
     tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 

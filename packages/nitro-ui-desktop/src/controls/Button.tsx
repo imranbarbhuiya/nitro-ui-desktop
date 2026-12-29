@@ -12,6 +12,7 @@ import type {
   DesktopButtonVariant,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopButton } from '../specs/NativeDesktopButton.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
 import { useLatest } from './useLatest'
 
 interface NativeDesktopButtonHostProps extends Omit<SharedViewProps, 'children'> {
@@ -35,16 +36,13 @@ declare module 'nitro-ui-renderer' {
 
 const DesktopButtonHost = registerView('DesktopButton', () => new NativeDesktopButton(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   title: (view, value) => { view.title = value },
   symbolName: (view, value) => { view.symbolName = value },
   variant: (view, value) => { view.variant = value },
   role: (view, value) => { view.role = value },
   pressed: (view, value) => { view.pressed = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
   tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface ButtonProps extends Omit<SharedViewProps, 'children'> {
