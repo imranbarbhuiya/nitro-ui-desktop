@@ -146,7 +146,7 @@ enum DesktopMenuBuilder {
     }
     let defaultShortcut = removesShortcut ? nil : defaultShortcutForRole(role)
     let keyEquivalent = parsedShortcut?.menuKeyEquivalent ?? defaultShortcut?.key ?? ""
-    let modifiers = parsedShortcut?.menuModifierFlags ?? defaultShortcut?.modifiers ?? []
+    let modifiers = parsedShortcut?.modifiers ?? defaultShortcut?.modifiers ?? []
 
     let title = item.label ?? defaultTitleForRole(role)
     let nsItem = NSMenuItem(title: title, action: nil, keyEquivalent: keyEquivalent)
