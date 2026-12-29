@@ -40,7 +40,7 @@ std::vector<std::weak_ptr<HybridViewController>>& keyControllers() {
 
 /** Whether `element` is in the visual tree and neither it nor an ancestor is collapsed; its depth when it is. */
 std::optional<int> shownDepth(const mux::UIElement& element) {
-  if (element == nullptr || element.XamlRoot() == nullptr) {
+  if (!SheetHost::inWindow(element)) {
     return std::nullopt;
   }
   int depth = 0;
