@@ -212,7 +212,12 @@ std::string readFile(const fs::path& path, size_t limit = 1024 * 1024) {
 void writeFile(const fs::path& path, const std::string& contents) {
   std::error_code ignored;
   fs::create_directories(path.parent_path(), ignored);
-  std::ofstream(path, std::ios::binary | std::ios::trunc) << contents;
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file << contents;
+  file.close();
+  if (!file) {
+    throw std::runtime_error("Could not write " + winrt::to_string(path.native()) + ".");
+  }
 }
 
 void removeScripts(std::vector<fs::path> paths) {
