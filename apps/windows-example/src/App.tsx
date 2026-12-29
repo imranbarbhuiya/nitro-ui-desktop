@@ -81,10 +81,6 @@ export function App() {
   )
 }
 
-/**
- * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
- * bundled font and a paragraph cut at three lines, which the self-test checks render.
- */
 /** The gradient the Gallery's masked views show through a pill and through text. */
 const maskGradient = {
   type: 'linear-gradient' as const,
@@ -105,6 +101,10 @@ const glassStripes = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#2563eb', '#9
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/**
+ * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
+ * bundled font and a paragraph cut at three lines, which the self-test checks render.
+ */
 function GalleryScreen() {
   const theme = useExampleTheme()
   const abelRef = useRef<Label | null>(null)

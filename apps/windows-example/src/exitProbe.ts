@@ -1,15 +1,8 @@
 import { Application } from 'nitro-ui-renderer'
 
 /**
- * The dev loop test's exit mode (scripts/devLoopTest.ts): NITRO_WINDOWS_EXIT_PROBE is "<code> [where]", and the app's
- * native probe (windows/native/ExitProbe.cpp) exits there. At "top" (the default) it exits from inside this call, while
- * the bundle's top level runs and before the root window exists; at "throw" it does so and then throws. At "reload"
- * this call asks for a reload, and the old runtime's teardown queues the exit; at "hook" the teardown exits itself, at
- * "hookthrow" it does so and a later teardown hook throws, and at "hookfail" it does so in a reload whose download
- * fails. At "root", exitInRootCallbackIfAsked exits from inside the
- * root callback, before the window it makes is shown; at "started" the probe exits from an onStarted hook, before the
- * bundle runs, and at "launched" from an onLaunched hook. Without the variable, and in a Release build (which has no
- * probe), nothing happens.
+ * The JS half of the dev loop test's exit mode (scripts/devLoopTest.ts). windows/native/ExitProbe.cpp lists the places
+ * NITRO_WINDOWS_EXIT_PROBE can name. Without the variable, and in a Release build (which has no probe), nothing happens.
  */
 interface ExitProbeClass {
   requestedCode(): number
