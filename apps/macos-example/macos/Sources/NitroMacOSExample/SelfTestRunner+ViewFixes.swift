@@ -87,7 +87,7 @@ extension SelfTestRunner {
       return
     }
     let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-    sendDrag(in: window, from: center, through: [])
+    sendMouseSequence(in: window, down: center, drags: [], up: center)
     await sleepMs(120)
     let clickText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
     let panAskedOnClick = findText(in: contentView, prefix: "VF PanSB:") ?? "<missing>"
@@ -98,7 +98,8 @@ extension SelfTestRunner {
       detail: panAskedOnClick
     )
 
-    sendDrag(in: window, from: center, through: [NSPoint(x: center.x + 2, y: center.y), NSPoint(x: center.x + 4, y: center.y + 1)])
+    let wobbleEnd = NSPoint(x: center.x + 4, y: center.y + 1)
+    sendMouseSequence(in: window, down: center, drags: [NSPoint(x: center.x + 2, y: center.y), wobbleEnd], up: wobbleEnd)
     await sleepMs(120)
     let tapText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
     let panText = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
@@ -111,7 +112,7 @@ extension SelfTestRunner {
     // A tap that declines in `gestureRecognizerShouldBegin` leaves the click to its ancestor.
     if let declineLabel = findTextView(in: contentView, prefix: "VF Decline:") {
       let point = declineLabel.convert(NSPoint(x: declineLabel.bounds.midX, y: declineLabel.bounds.midY), to: nil)
-      sendDrag(in: window, from: point, through: [])
+      sendMouseSequence(in: window, down: point, drags: [], up: point)
       await sleepMs(120)
     }
     let declined = findText(in: contentView, prefix: "VF Decline:") ?? "<missing>"
@@ -125,7 +126,7 @@ extension SelfTestRunner {
     guard let panLabel = findTextView(in: contentView, prefix: "VF Pan:") else { return }
     let start = panLabel.convert(NSPoint(x: panLabel.bounds.midX, y: panLabel.bounds.midY), to: nil)
     let path = (1 ... 6).map { NSPoint(x: start.x + CGFloat($0 * 6), y: start.y) }
-    sendDrag(in: window, from: start, through: path)
+    sendMouseSequence(in: window, down: start, drags: path, up: path[path.count - 1])
     await sleepMs(120)
     let dragged = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
     record("viewFixes.panBeginsPastThreshold", passed: dragged == "VF Pan: ended", detail: dragged)
@@ -156,28 +157,6 @@ extension SelfTestRunner {
       passed: result == "taps=2 press=0.5 move=10" && nanErrors == 6,
       detail: "result=\(result) nanErrors=\(nanErrors)"
     )
-  }
-
-  private func sendDrag(in window: NSWindow, from start: NSPoint, through points: [NSPoint]) {
-    let base = ProcessInfo.processInfo.systemUptime
-    func event(_ type: NSEvent.EventType, _ point: NSPoint, _ step: Int) -> NSEvent? {
-      NSEvent.mouseEvent(
-        with: type,
-        location: point,
-        modifierFlags: [],
-        timestamp: base + 0.015 * Double(step),
-        windowNumber: window.windowNumber,
-        context: nil,
-        eventNumber: 0,
-        clickCount: 1,
-        pressure: type == .leftMouseUp ? 0 : 1
-      )
-    }
-    if let down = event(.leftMouseDown, start, 0) { window.sendEvent(down) }
-    for (index, point) in points.enumerated() {
-      if let drag = event(.leftMouseDragged, point, index + 1) { window.sendEvent(drag) }
-    }
-    if let up = event(.leftMouseUp, points.last ?? start, points.count + 1) { window.sendEvent(up) }
   }
 
   // MARK: - MaskedView
