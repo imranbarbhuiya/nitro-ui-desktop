@@ -415,7 +415,6 @@ function SecondHome({ navigation }: { navigation: StackNavigationProp<SecondPara
   useEffect(() => {
     stacks.second = navigation
     actions.secondPush = () => navigation.push('SecondDetail')
-    actions.secondPopToTop = () => navigation.popToTop()
   }, [navigation])
   return (
     <View layout={{ flex: 1 }}>

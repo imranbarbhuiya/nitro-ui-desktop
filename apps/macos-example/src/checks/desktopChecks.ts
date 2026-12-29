@@ -612,11 +612,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         )
         batchWindows.push(win)
       }
-      return JSON.stringify({
-        openCount: DesktopWindowManager.getOpenWindowCount(),
-        liveNativeCount: DesktopWindowManager.getLiveNativeWindowCount(),
-        mountCount: batchMounts,
-      })
+      return 'ok'
     },
 
     close20Windows: () => {
@@ -625,10 +621,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       for (const win of toClose) {
         win.destroy()
       }
-      return JSON.stringify({
-        openCount: DesktopWindowManager.getOpenWindowCount(),
-        unmountCount: batchUnmounts,
-      })
+      return 'ok'
     },
 
     get20WindowCounts: () => {
@@ -811,9 +804,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
     getTrayState: () => {
       return JSON.stringify({
         clicks: trayClickCount,
-        buttons: trayClickButtons,
         menuItemHits: trayMenuItemHits,
-        isRemoved: activeTray?.isRemoved ?? true,
       })
     },
 
@@ -929,9 +920,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
 
     getShortcutHits: () => {
       return JSON.stringify({
-        id: testShortcutId ?? '',
         hits: testShortcutHits,
-        registered: DesktopShortcuts.isRegistered('CmdOrCtrl+Shift+Alt+F12'),
       })
     },
 
@@ -943,7 +932,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       }
       return JSON.stringify({
         registered: DesktopShortcuts.isRegistered('CmdOrCtrl+Shift+Alt+F12'),
-        hits: testShortcutHits,
       })
     },
 
