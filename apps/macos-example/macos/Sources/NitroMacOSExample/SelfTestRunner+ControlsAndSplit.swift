@@ -335,30 +335,24 @@ extension SelfTestRunner {
 
     await sleepMs(100)
     let afterReject = evalJSON("globalThis.__nitroControlsBridge.getSnapshot()")
-    let proposedCountsIncremented =
-      ((afterReject?["toggleProposedCount"] as? Int) ?? 0) > ((beforeReject?["toggleProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["segmentProposedCount"] as? Int) ?? 0) > ((beforeReject?["segmentProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["switchProposedCount"] as? Int) ?? 0) > ((beforeReject?["switchProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["checkboxProposedCount"] as? Int) ?? 0) > ((beforeReject?["checkboxProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["radioProposedCount"] as? Int) ?? 0) > ((beforeReject?["radioProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["sliderProposedCount"] as? Int) ?? 0) > ((beforeReject?["sliderProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["stepperProposedCount"] as? Int) ?? 0) > ((beforeReject?["stepperProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["popupProposedCount"] as? Int) ?? 0) > ((beforeReject?["popupProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["comboProposedCount"] as? Int) ?? 0) > ((beforeReject?["comboProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["searchProposedCount"] as? Int) ?? 0) > ((beforeReject?["searchProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["dateProposedCount"] as? Int) ?? 0) > ((beforeReject?["dateProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["colorProposedCount"] as? Int) ?? 0) > ((beforeReject?["colorProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["sourceProposedCount"] as? Int) ?? 0) > ((beforeReject?["sourceProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["toolbarSegmentProposedCount"] as? Int) ?? 0) > ((beforeReject?["toolbarSegmentProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["toolbarSearchProposedCount"] as? Int) ?? 0) > ((beforeReject?["toolbarSearchProposedCount"] as? Int) ?? 0)
+    let proposingControls = [
+      "toggle", "segment", "switch", "checkbox", "radio", "slider", "stepper", "popup", "combo", "search", "date",
+      "color", "source", "toolbarSegment", "toolbarSearch",
+    ]
+    func proposedCount(_ control: String, in snapshot: [String: Any]?) -> Int {
+      snapshot?["\(control)ProposedCount"] as? Int ?? 0
+    }
+    let notProposed = proposingControls.filter {
+      proposedCount($0, in: afterReject) <= proposedCount($0, in: beforeReject)
+    }
 
     let allSnapped = toggleSnapped && segSnapped && switchSnapped && checkSnapped && radioSnapped
       && sliderSnapped && stepperSnapped && popUpSnapped && comboSnapped && searchSnapped
       && dateSnapped && colorSnapped && sourceSnapped && tbSegSnapped && tbSearchSnapped
     record(
       "controls.controlledRejectionSnapBack",
-      passed: allSnapped && proposedCountsIncremented,
-      detail: "toggle=\(toggleSnapped) seg=\(segSnapped) sw=\(switchSnapped) chk=\(checkSnapped) rad=\(radioSnapped) sld=\(sliderSnapped) stp=\(stepperSnapped) pop=\(popUpSnapped) cmb=\(comboSnapped) srch=\(searchSnapped) dt=\(dateSnapped) clr=\(colorSnapped) sl=\(sourceSnapped) tbSeg=\(tbSegSnapped) tbSrch=\(tbSearchSnapped) proposedInc=\(proposedCountsIncremented)"
+      passed: allSnapped && notProposed.isEmpty,
+      detail: "toggle=\(toggleSnapped) seg=\(segSnapped) sw=\(switchSnapped) chk=\(checkSnapped) rad=\(radioSnapped) sld=\(sliderSnapped) stp=\(stepperSnapped) pop=\(popUpSnapped) cmb=\(comboSnapped) srch=\(searchSnapped) dt=\(dateSnapped) clr=\(colorSnapped) sl=\(sourceSnapped) tbSeg=\(tbSegSnapped) tbSrch=\(tbSearchSnapped) notProposed=\(notProposed)"
     )
 
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-controls.png")
