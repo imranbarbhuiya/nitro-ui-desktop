@@ -13,7 +13,8 @@
 namespace margelo::nitro::desktop {
 
 /**
- - A value JS sets is its answer to every edit sent before it, so it is written whenever it differs from the text.
+ - A value JS sets is its answer to every edit sent before it, so it is written whenever it differs from the text. It is
+   not written over an edit that was not sent yet: that one is sent next, and JS answers it.
  - An edit JS rejects (it sets no new value) stays while the user edits. The JS value shows again when editing ends.
  - Text being composed by an input method is sent when the composition ends. A JS value that arrives meanwhile, and
    differs, is written then, and replaces the composed text.
@@ -58,6 +59,10 @@ public:
   /** The text last reported or written. It differs from the text box's while TextChanged is on its way. */
   const std::string& known() const {
     return _known;
+  }
+  /** The user changed the text, and TextChanged did not bring that yet. */
+  bool isUnreported() const {
+    return _box && text() != _known;
   }
   /** Tells JS of `text` with `send`, which JS may answer with a value. */
   void ask(const std::string& text, const std::function<void()>& send);

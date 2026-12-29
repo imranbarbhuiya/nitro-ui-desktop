@@ -17782,6 +17782,21 @@ private:
           }, value + "=\"Q\"|" + value + "=\"\"|")([=, this] { same(name + ", and the box stays empty", [=] { return text(box); }, "")(next); });
         };
       };
+      /** Changes the text of `box`, and has JS set the value of it and of `other`, before TextChanged can come: JS must hear of the text, and answer it. */
+      const auto typeAndSet = [=, this](std::string name, const wchar_t* box, const wchar_t* other, double set, std::string value) -> Step {
+        return [=, this](Done next) {
+          focus(box);
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
+            test::textBox(window, box).Text(L"x");
+            const auto error = actInJs("desktopControlsEdgeTagText", {set});
+            const auto now = text(box) + ", " + text(other) + log().substr(before);
+            const auto expected = "x, " + format("%.0f", set);
+            record("desktop controls: " + name + " stays when JS sets a value before it is reported", error.empty() && now == expected, error + now + (now == expected ? "" : ", expected " + expected));
+            expectControlLog(name + " is reported after that", before, value + "=\"X\"|", [=, this] { same(name + " shows what JS makes of it", [=] { return text(box); }, "X")(next); });
+          });
+        };
+      };
       /** Types into a text box and presses `key` at once: JS must be sent what it makes of the text, once. */
       const auto typeAndPress = [=, this](std::string name, const wchar_t* box, std::wstring typed, UINT key, std::string submitted) -> Step {
         return [=, this](Done next) {
@@ -17876,6 +17891,8 @@ private:
           typeAndPress("Enter right after typing in a search field submits the text JS made of it", L"Tag search", L"cd,", VK_RETURN, "tagged=|"),
           typeAndUndo("Backspace right after typing in a search field is reported", L"Tag search", VK_BACK, "query"),
           typeAndUndo("Escape right after typing in a search field is reported", L"Tag search", VK_ESCAPE, "query"),
+          typeAndSet("text typed in a combo box", L"Tag combo", L"Tag search", 1, "tag"),
+          typeAndSet("text typed in a search field", L"Tag search", L"Tag combo", 2, "query"),
           typeAndPress("and in a toolbar's search field, though its text decides which items the toolbar has", L"Edge find", L"cd,", VK_RETURN, "tagged=|"),
           keys("a combo box's list is used with the arrow keys and Enter", [=] {
             focus(L"Free combo");

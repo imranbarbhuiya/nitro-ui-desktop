@@ -1,4 +1,4 @@
-import { Activity, useEffect, useState } from 'react'
+import { Activity, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import {
   Button, Checkbox, ColorWell, ComboBox, createDesktopWindow, DatePicker, PopUpButton, ProgressIndicator, RadioGroup, SearchField,
   SegmentedControl, Slider, SourceList, Stepper, Switch, WindowToolbar,
@@ -170,6 +170,14 @@ let edges: DesktopWindow | undefined
 let changeEdges: ((change: Partial<EdgeSettings>) => void) | undefined
 const evening = new Date(2026, 4, 15, 18, 45).getTime()
 
+/** A value for "Tag combo" and "Tag search". In a store, because React renders its change before the action returns, and that of a state later. */
+let tagText = ''
+let tagTextChanged: (() => void) | undefined
+function subscribeToTagText(changed: () => void) {
+  tagTextChanged = changed
+  return () => { tagTextChanged = undefined }
+}
+
 /** Props and input that the first window leaves out. */
 function EdgeScene() {
   const theme = useExampleTheme()
@@ -184,6 +192,10 @@ function EdgeScene() {
     return () => { changeEdges = undefined }
   }, [])
   useEffect(() => { state.settings = JSON.stringify(settings) }, [settings])
+  const text = useSyncExternalStore(subscribeToTagText, () => tagText)
+  useLayoutEffect(() => {
+    if (text !== '') setValues((current) => ({ ...current, tag: text, query: text }))
+  }, [text])
   const press = (name: string) => () => { state.log += `pressed=${name}|` }
   const items = ['Calendar', 'Notes', 'Reminders']
   const search: ToolbarItemConfig = { id: 'find', kind: 'search', label: 'Edge find', searchValue: values.find }
@@ -327,13 +339,17 @@ export const desktopControlActions = {
     splitController.present(sheet, false, () => {})
   },
   desktopControlsEdges() {
-    state.log = state.settings = ''
+    state.log = state.settings = tagText = ''
     edges = createDesktopWindow({ title: 'Nitro control edges', width: 760, height: 760 }, () => <EdgeScene />)
   },
   desktopControlsEdgeToolbar(toolbar = 0) { edge({ toolbar }) },
   desktopControlsLastDay(day = 0) { edge({ lastDay: day === 0 ? undefined : new Date(2026, 4, day, 12).getTime() }) },
   desktopControlsEdgeDisable(disabled = 1) { edge({ disabled: disabled === 1 }) },
   desktopControlsEdgeSection(section = 1) { edge({ section: section === 1 }) },
+  desktopControlsEdgeTagText(text = 0) {
+    tagText = String(text)
+    tagTextChanged?.()
+  },
   desktopControlsIdle(idle = 1) { edge({ idle: idle === 1 }) },
   desktopControlsClose() {
     edges?.destroy()

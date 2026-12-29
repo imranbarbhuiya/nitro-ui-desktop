@@ -330,7 +330,7 @@ void HybridDesktopComboBox::setValue(const std::string& value) {
   auto& parts = partsOf<ComboParts>(*this);
   parts.text->setValue(value);
   // Selecting the item would select all of the text being typed.
-  if (!_typed || !parts.text->isEditing()) showValue();
+  if (!parts.text->isUnreported() && (!_typed || !parts.text->isEditing())) showValue();
 }
 
 void HybridDesktopComboBox::setPlaceholder(const std::optional<std::string>& placeholder) {

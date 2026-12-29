@@ -157,7 +157,7 @@ void ControlledText::setValue(const std::optional<std::string>& value) {
     return;
   }
   if (_composing) _deferred = text() != *value;
-  else showValue();
+  else if (!isUnreported()) showValue();
 }
 
 void ControlledText::showValue() {
