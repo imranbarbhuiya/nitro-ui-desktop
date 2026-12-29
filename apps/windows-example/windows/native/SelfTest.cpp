@@ -217,15 +217,6 @@ std::vector<std::string> layoutMismatches(size_t* checked = nullptr) {
   return mismatches;
 }
 
-struct UiaResult {
-  HRESULT status = E_FAIL;
-  bool found = false;
-  bool hasInvoke = false;
-  HRESULT invoked = E_FAIL;
-  std::string className;
-  std::string error;
-};
-
 /** A caught exception's message: std::exception, winrt::hresult_error, or anything else. */
 std::string describe(std::exception_ptr error) {
   try {
@@ -237,72 +228,6 @@ std::string describe(std::exception_ptr error) {
   } catch (...) {
     return "unknown exception";
   }
-}
-
-enum class UiaAction { Invoke, Select };
-
-/**
- UI Automation client calls on a worker thread: a client on the UI thread would wait for the provider it is calling,
- which runs on that same thread. Finds the element named `name` in the window (a Button, when `button`) and invokes or
- selects it.
- */
-void actThroughUia(HWND window, std::wstring name, bool button, UiaAction action, std::function<void(UiaResult)> done) {
-  std::thread([window, name, button, action, done = std::move(done)] {
-    UiaResult result;
-    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    try {
-      winrt::com_ptr<IUIAutomation> automation;
-      winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
-      winrt::com_ptr<IUIAutomationElement> root;
-      winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
-      VARIANT type{};
-      type.vt = VT_I4;
-      type.lVal = UIA_ButtonControlTypeId;
-      winrt::com_ptr<IUIAutomationCondition> byType;
-      winrt::check_hresult(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, type, byType.put()));
-      VARIANT label{};
-      label.vt = VT_BSTR;
-      label.bstrVal = SysAllocString(name.c_str());
-      winrt::com_ptr<IUIAutomationCondition> byName;
-      const HRESULT nameCondition = automation->CreatePropertyCondition(UIA_NamePropertyId, label, byName.put());
-      VariantClear(&label);
-      winrt::check_hresult(nameCondition);
-      winrt::com_ptr<IUIAutomationCondition> both;
-      winrt::check_hresult(automation->CreateAndCondition(byType.get(), byName.get(), both.put()));
-      winrt::com_ptr<IUIAutomationElement> element;
-      winrt::check_hresult(root->FindFirst(TreeScope_Descendants, button ? both.get() : byName.get(), element.put()));
-      if (element != nullptr) {
-        result.found = true;
-        BSTR className = nullptr;
-        if (SUCCEEDED(element->get_CurrentClassName(&className))) {
-          result.className = narrow(className);
-          SysFreeString(className);
-        }
-        if (action == UiaAction::Select) {
-          winrt::com_ptr<IUIAutomationSelectionItemPattern> select;
-          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), select.put_void())) &&
-              select != nullptr) {
-            result.hasInvoke = true;
-            result.invoked = select->Select();
-          }
-        } else {
-          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
-          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
-            result.hasInvoke = true;
-            result.invoked = invoke->Invoke();
-          }
-        }
-      }
-      result.status = S_OK;
-    } catch (const winrt::hresult_error& error) {
-      result.status = error.code();
-      result.error = winrt::to_string(error.message());
-    }
-    if (SUCCEEDED(apartment)) {
-      CoUninitialize();
-    }
-    margelo::nitro::windows::enqueueOnUIThread([done, result] { done(result); });
-  }).detach();
 }
 
 struct JsReport {
@@ -483,8 +408,8 @@ struct UiaOutcome {
 };
 
 /**
- Runs `work` with a UI Automation client on a worker thread (see actThroughUia), with the window's element as root, then
- `done` with its outcome on the UI thread.
+ Runs `work` with a UI Automation client on a worker thread (a client on the UI thread would wait for the provider it is
+ calling, which runs on that same thread), with the window's element as root, then `done` with its outcome on the UI thread.
  */
 void runUia(HWND window, std::function<UiaOutcome(IUIAutomation&, IUIAutomationElement&)> work, std::function<void(UiaOutcome)> done) {
   std::thread([window, work = std::move(work), done = std::move(done)] {
@@ -510,12 +435,18 @@ void runUia(HWND window, std::function<UiaOutcome(IUIAutomation&, IUIAutomationE
   }).detach();
 }
 
-/** Every element under `root` whose `property` equals `value` (a VT_BOOL, VT_I4 or VT_BSTR VARIANT the call clears). */
-std::vector<winrt::com_ptr<IUIAutomationElement>> findAll(IUIAutomation& automation, IUIAutomationElement& root, PROPERTYID property, VARIANT value) {
+/** The condition that `property` equals `value` (a VT_BOOL, VT_I4 or VT_BSTR VARIANT the call clears). */
+winrt::com_ptr<IUIAutomationCondition> propertyIs(IUIAutomation& automation, PROPERTYID property, VARIANT value) {
   winrt::com_ptr<IUIAutomationCondition> condition;
   const HRESULT created = automation.CreatePropertyCondition(property, value, condition.put());
   VariantClear(&value);
   winrt::check_hresult(created);
+  return condition;
+}
+
+/** Every element under `root` whose `property` equals `value` (a VARIANT the call clears, as propertyIs does). */
+std::vector<winrt::com_ptr<IUIAutomationElement>> findAll(IUIAutomation& automation, IUIAutomationElement& root, PROPERTYID property, VARIANT value) {
+  const auto condition = propertyIs(automation, property, value);
   winrt::com_ptr<IUIAutomationElementArray> found;
   winrt::check_hresult(root.FindAll(TreeScope_Descendants, condition.get(), found.put()));
   std::vector<winrt::com_ptr<IUIAutomationElement>> elements;
@@ -536,6 +467,13 @@ VARIANT variantBool(bool value) {
   VARIANT variant{};
   variant.vt = VT_BOOL;
   variant.boolVal = value ? VARIANT_TRUE : VARIANT_FALSE;
+  return variant;
+}
+
+VARIANT variantInt(LONG value) {
+  VARIANT variant{};
+  variant.vt = VT_I4;
+  variant.lVal = value;
   return variant;
 }
 
@@ -561,6 +499,59 @@ bool hasPattern(IUIAutomationElement& element, PROPERTYID availability) {
   const bool available = SUCCEEDED(element.GetCurrentPropertyValue(availability, &value)) && value.vt == VT_BOOL && value.boolVal == VARIANT_TRUE;
   VariantClear(&value);
   return available;
+}
+
+struct UiaResult {
+  bool found = false;
+  bool hasInvoke = false;
+  HRESULT invoked = E_FAIL;
+  std::string className;
+  std::string error;
+};
+
+enum class UiaAction { Invoke, Select };
+
+/** Finds the element named `name` in the window (a Button, when `button`) and invokes or selects it (see runUia). */
+void actThroughUia(HWND window, std::wstring name, bool button, UiaAction action, std::function<void(UiaResult)> done) {
+  auto result = std::make_shared<UiaResult>();
+  runUia(
+      window,
+      [name = std::move(name), button, action, result](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+        const auto byName = propertyIs(automation, UIA_NamePropertyId, variantString(name.c_str()));
+        const auto byType = propertyIs(automation, UIA_ControlTypePropertyId, variantInt(UIA_ButtonControlTypeId));
+        winrt::com_ptr<IUIAutomationCondition> both;
+        winrt::check_hresult(automation.CreateAndCondition(byType.get(), byName.get(), both.put()));
+        winrt::com_ptr<IUIAutomationElement> element;
+        winrt::check_hresult(root.FindFirst(TreeScope_Descendants, button ? both.get() : byName.get(), element.put()));
+        if (element == nullptr) {
+          return {};
+        }
+        result->found = true;
+        BSTR className = nullptr;
+        if (SUCCEEDED(element->get_CurrentClassName(&className))) {
+          result->className = narrow(className);
+          SysFreeString(className);
+        }
+        if (action == UiaAction::Select) {
+          winrt::com_ptr<IUIAutomationSelectionItemPattern> select;
+          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), select.put_void())) &&
+              select != nullptr) {
+            result->hasInvoke = true;
+            result->invoked = select->Select();
+          }
+        } else {
+          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+            result->hasInvoke = true;
+            result->invoked = invoke->Invoke();
+          }
+        }
+        return {};
+      },
+      [result, done = std::move(done)](UiaOutcome outcome) {
+        result->error = outcome.detail;
+        done(*result);
+      });
 }
 
 /**
@@ -1569,7 +1560,7 @@ private:
     auto window = AppHost::rootWindow();
     actThroughUia(window->native().hwnd, L"Increment Counter", true, UiaAction::Invoke, [this, done](UiaResult result) {
       record("uia: Increment Counter is a Button", result.found,
-             result.found ? "class " + result.className : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+             result.found ? "class " + result.className : "not found " + result.error);
       record("uia: the button supports Invoke", result.hasInvoke && SUCCEEDED(result.invoked),
              format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked)));
       waitUntil([] { return findLabel("Count: 2") != nullptr; },
@@ -2362,11 +2353,7 @@ private:
             winrt::com_ptr<IUIAutomationCacheRequest> request;
             winrt::com_ptr<IUIAutomationCondition> raw;
             winrt::check_hresult(automation.get_RawViewCondition(raw.put()));
-            winrt::com_ptr<IUIAutomationCondition> named;
-            VARIANT name = variantString(L"NITRO UI");
-            const HRESULT created = automation.CreatePropertyCondition(UIA_NamePropertyId, name, named.put());
-            VariantClear(&name);
-            winrt::check_hresult(created);
+            const auto named = propertyIs(automation, UIA_NamePropertyId, variantString(L"NITRO UI"));
             winrt::check_hresult(automation.CreateCacheRequest(request.put()));
             winrt::check_hresult(request->put_TreeFilter(raw.get()));
             winrt::com_ptr<IUIAutomationElementArray> found;
@@ -4238,7 +4225,7 @@ private:
                   [this, name, ready = std::move(ready), then = std::move(then)](UiaResult result) mutable {
                     record("tabs: UI Automation selects the " + name + " tab", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                            result.found ? format("Select returned 0x%08lx", static_cast<unsigned long>(result.invoked))
-                                        : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+                                        : "not found " + result.error);
                     waitUntil(std::move(ready), std::move(then));
                   });
   }
@@ -4792,55 +4779,29 @@ private:
    touched.
    */
   static void dialogAction(HWND window, std::wstring name, std::wstring button, std::function<void(DialogResult)> done) {
-    std::thread([window, name, button, done = std::move(done)] {
-      DialogResult result;
-      const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-      try {
-        winrt::com_ptr<IUIAutomation> automation;
-        winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
-        winrt::com_ptr<IUIAutomationElement> root;
-        winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
-        const auto byName = [&](const std::wstring& text) {
-          VARIANT label{};
-          label.vt = VT_BSTR;
-          label.bstrVal = SysAllocString(text.c_str());
-          winrt::com_ptr<IUIAutomationCondition> condition;
-          const HRESULT created = automation->CreatePropertyCondition(UIA_NamePropertyId, label, condition.put());
-          VariantClear(&label);
-          winrt::check_hresult(created);
-          return condition;
-        };
-        VARIANT isDialog{};
-        isDialog.vt = VT_BOOL;
-        isDialog.boolVal = VARIANT_TRUE;
-        winrt::com_ptr<IUIAutomationCondition> byDialog;
-        winrt::check_hresult(automation->CreatePropertyCondition(UIA_IsDialogPropertyId, isDialog, byDialog.put()));
-        const auto named = byName(name);
-        winrt::com_ptr<IUIAutomationElement> any;
-        winrt::check_hresult(root->FindFirst(TreeScope_Descendants, named.get(), any.put()));
-        result.found = any != nullptr;
-        winrt::com_ptr<IUIAutomationCondition> both;
-        winrt::check_hresult(automation->CreateAndCondition(byDialog.get(), named.get(), both.put()));
-        winrt::com_ptr<IUIAutomationElement> dialog;
-        winrt::check_hresult(root->FindFirst(TreeScope_Descendants, both.get(), dialog.put()));
-        result.dialog = dialog != nullptr;
-        if (dialog != nullptr && !button.empty()) {
-          winrt::com_ptr<IUIAutomationElement> target;
-          winrt::check_hresult(dialog->FindFirst(TreeScope_Descendants, byName(button).get(), target.put()));
-          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
-          if (target != nullptr &&
-              SUCCEEDED(target->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
-            result.invoked = SUCCEEDED(invoke->Invoke());
+    auto result = std::make_shared<DialogResult>();
+    runUia(
+        window,
+        [name = std::move(name), button = std::move(button), result](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          const auto named = findAll(automation, root, UIA_NamePropertyId, variantString(name.c_str()));
+          result->found = !named.empty();
+          const auto dialog = std::find_if(named.begin(), named.end(), [](const auto& element) { return hasPattern(*element, UIA_IsDialogPropertyId); });
+          result->dialog = dialog != named.end();
+          if (!result->dialog || button.empty()) {
+            return {};
           }
-        }
-      } catch (const winrt::hresult_error& error) {
-        result.error = winrt::to_string(error.message());
-      }
-      if (SUCCEEDED(apartment)) {
-        CoUninitialize();
-      }
-      margelo::nitro::windows::enqueueOnUIThread([done, result] { done(result); });
-    }).detach();
+          const auto targets = findAll(automation, **dialog, UIA_NamePropertyId, variantString(button.c_str()));
+          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+          if (!targets.empty() &&
+              SUCCEEDED(targets.front()->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+            result->invoked = SUCCEEDED(invoke->Invoke());
+          }
+          return {};
+        },
+        [result, done = std::move(done)](UiaOutcome outcome) {
+          result->error = outcome.detail;
+          done(*result);
+        });
   }
 
   /** Whether keyboard focus is inside an open sheet (its layer among the window's sheets), or 0. */
@@ -17021,7 +16982,7 @@ private:
           actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore, closed](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
-                                : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+                                : "not found " + result.error);
             waitUntil(
                 [reloads, old] {
                   auto window = AppHost::rootWindow();
@@ -18376,12 +18337,11 @@ private:
   // Only repeat discovery. Once Invoke was attempted, even a failed call must never be replayed.
   void pingDesktopCompanion(HWND child, double deadline, Done finish, int attempt = 1) {
     actThroughUia(child, L"Send a ping", true, UiaAction::Invoke, [this, child, deadline, finish, attempt](UiaResult result) {
-      if (SUCCEEDED(result.status) && !result.hasInvoke && clockMs() < deadline && desktopTestWindow(L"NitroUI companion") == child) {
+      if (result.error.empty() && !result.hasInvoke && clockMs() < deadline && desktopTestWindow(L"NitroUI companion") == child) {
         AppHost::after(kWaitPoll, [this, child, deadline, finish, attempt] { pingDesktopCompanion(child, deadline, finish, attempt + 1); });
         return;
       }
-      const auto detail = format("lookup %d, status 0x%08lx, found %d, Invoke pattern %d, Invoke 0x%08lx ", attempt,
-                                 static_cast<unsigned long>(result.status), result.found, result.hasInvoke,
+      const auto detail = format("lookup %d, found %d, Invoke pattern %d, Invoke 0x%08lx ", attempt, result.found, result.hasInvoke,
                                  static_cast<unsigned long>(result.invoked)) + result.error;
       const bool invoked = result.hasInvoke && SUCCEEDED(result.invoked);
       record("desktop example: invoke Send a ping in the companion", invoked, detail);
