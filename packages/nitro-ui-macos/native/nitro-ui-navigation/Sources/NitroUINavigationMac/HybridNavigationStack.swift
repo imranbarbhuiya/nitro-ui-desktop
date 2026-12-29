@@ -45,7 +45,7 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
       self?.notifyPop(count)
     }
     stackController.onTopViewControllerChanged = { [weak self] _ in
-      self?.syncWindowChrome()
+      self?.windowToolbar.update()
     }
     stackController.sharedElementIdForController = { [weak self] controller in
       guard let self else { return nil }
@@ -125,7 +125,7 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     if let presented = presentedModals.first(where: { $0.screen === screen }) {
       configure(presented.host, for: screen)
     }
-    syncWindowChrome()
+    windowToolbar.update()
   }
 
   /// Chrome and sheets need a window, so they are applied, or given up, whenever the stack moves between windows.
@@ -159,7 +159,7 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     stackController.setViewControllers(controllers, animated: view.window != nil)
     pruneStaleSharedElementIds()
     updateModals()
-    syncWindowChrome()
+    windowToolbar.update()
   }
 
   private func parentSizeForSheets() -> NSSize {
@@ -251,10 +251,6 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     if canGoBack { return .buttons }
     if topScreen.headerShown || stackController.viewControllers.count > 1 { return .title }
     return .none
-  }
-
-  private func syncWindowChrome() {
-    windowToolbar.update()
   }
 
   private func applyWindowChrome() {

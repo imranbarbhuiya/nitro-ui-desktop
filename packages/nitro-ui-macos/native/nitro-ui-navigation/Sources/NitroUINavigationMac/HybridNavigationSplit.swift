@@ -148,7 +148,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   var showsSidebarToggle = true {
     didSet {
-      syncWindowTitleAndToolbar()
+      windowToolbar.update()
     }
   }
 
@@ -239,7 +239,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       self?.notifyPop(count)
     }
     secondary.onTopViewControllerChanged = { [weak self] _ in
-      self?.syncWindowTitleAndToolbar()
+      self?.windowToolbar.update()
     }
 
     windowToolbar.delegate.onToggleSidebar = { [weak self] in
@@ -289,7 +289,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed) { [weak self] _, _ in
         guard let self else { return }
         // A navigator in a collapsed column is hidden, so the toolbar may change hands.
-        self.syncWindowTitleAndToolbar()
+        self.windowToolbar.update()
         guard !self.isUpdatingCollapseProgrammatically else { return }
         self.reportDisplayModeSoon()
       }
@@ -297,7 +297,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if inspectorCollapsedObserver == nil {
       inspectorCollapsedObserver = inspectorItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] item, change in
         guard let self else { return }
-        self.syncWindowTitleAndToolbar()
+        self.windowToolbar.update()
         guard !self.isUpdatingInspectorProgrammatically else { return }
         if change.oldValue == false, item.isCollapsed == true, self.inspectorVisible {
           self.didCloseInspectorFromUser()
@@ -399,7 +399,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
         if !collapsed {
           self.applyPreferredSidebarWidthIfPossible()
         }
-        self.syncWindowTitleAndToolbar()
+        self.windowToolbar.update()
       })
     } else {
       sidebarItem.isCollapsed = collapsed
@@ -407,7 +407,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
         applyPreferredSidebarWidthIfPossible()
       }
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
     reportDisplayModeSoon()
   }
 
@@ -423,7 +423,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if screen === screens.dropFirst().first, let inspectorSheet {
       configure(inspectorSheet, for: screen)
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
   }
 
   func diagnosticsSnapshot() -> NitroSplitDiagnosticsSnapshot {
@@ -545,10 +545,6 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     return showsSidebarToggle || canGoBack ? .buttons : .title
   }
 
-  private func syncWindowTitleAndToolbar() {
-    windowToolbar.update()
-  }
-
   /// Whether the split's top edge is under the window's titlebar. Only then may the toolbar track the sidebar
   /// divider: AppKit draws a titlebar background across the top of every column that has a titlebar section,
   /// which would cover a split placed lower in the window.
@@ -605,7 +601,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       applyPreferredSidebarWidthIfPossible()
     }
     updateInspector()
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
 
     let currentListeners = Array(collapsedListeners.values)
     for listener in currentListeners {
@@ -629,7 +625,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       sidebarItem.isCollapsed = false
       applyPreferredSidebarWidthIfPossible()
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
     reportDisplayModeSoon()
   }
 
@@ -711,7 +707,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     for target in targets {
       target.column.setViewControllers(target.controllers, animated: animated)
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
   }
 
   private func updateInspectorSoon() {
@@ -728,7 +724,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     isUpdatingInspectorProgrammatically = true
     defer {
       isUpdatingInspectorProgrammatically = false
-      syncWindowTitleAndToolbar()
+      windowToolbar.update()
     }
 
     if !inspectorVisible {
