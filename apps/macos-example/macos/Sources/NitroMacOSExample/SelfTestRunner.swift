@@ -2818,14 +2818,7 @@ final class SelfTestRunner {
   }
 
   func findText(in root: NSView, prefix: String) -> String? {
-    for view in allSubviews(in: root) {
-      if showsText(view),
-         let value = view.accessibilityValue() as? String,
-         value.hasPrefix(prefix) {
-        return value
-      }
-    }
-    return nil
+    findTextView(in: root, prefix: prefix)?.accessibilityValue() as? String
   }
 
   private func findVisibleText(in root: NSView, containing needle: String) -> String? {
