@@ -504,19 +504,13 @@ void HybridNavigationSplit::setPrefersCollapsed(bool prefersCollapsed) {
 
 void HybridNavigationSplit::setPreferredDisplayMode(SplitDisplayMode mode) {
   _preferredDisplayMode = mode;
-  if (!_collapsed) {
-    // Also where the sidebar shows: beside the detail or over it.
-    setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
-  }
+  // Also where the sidebar shows: beside the detail or over it.
+  setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
 }
 
 void HybridNavigationSplit::setPreferredSplitBehavior(SplitBehavior behavior) {
   _preferredSplitBehavior = behavior;
-  const auto focus = sidebarFocus();
-  updateColumns();
-  moveSidebarFocus(focus);
-  reportDisplayMode();
-  replaceInspector();
+  setSidebarHidden(_sidebarHidden);
 }
 
 HybridNavigationSplit::SidebarPlacement HybridNavigationSplit::sidebarPlacement() const {
@@ -617,15 +611,11 @@ void HybridNavigationSplit::restoreScreens() {
 }
 
 void HybridNavigationSplit::showSidebar() {
-  if (!_collapsed) {
-    setSidebarHidden(false);
-  }
+  setSidebarHidden(false);
 }
 
 void HybridNavigationSplit::hideSidebar() {
-  if (!_collapsed) {
-    setSidebarHidden(true);
-  }
+  setSidebarHidden(true);
 }
 
 // ------------------------------------------------------------------------------------------- Screens
