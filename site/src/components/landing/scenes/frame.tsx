@@ -22,8 +22,8 @@ interface SceneFrameProps {
 	readonly active: boolean;
 	/** Whether the frame may press Run by itself, the first time it is shown: only once the reader can see it. */
 	readonly autoPlay: boolean;
-	/** Called with each line the scene logs, so the page can point at the code that produced it. */
-	readonly onLog: (text: string) => void;
+	/** Called with the entry and each line its scene logs, so the page can point at the code that produced it. */
+	readonly onLog: (href: string, text: string) => void;
 }
 
 /** The desk a scene plays on, with Run, Reset and the log of what the code's callbacks receive. */
@@ -63,9 +63,9 @@ export function SceneFrame({ href, active, autoPlay, onLog }: SceneFrameProps) {
 			nextId.current += 1;
 			const id = nextId.current;
 			setLines((list) => [...list.slice(-2), { id, text }]);
-			onLog(text);
+			onLog(href, text);
 		},
-		[onLog],
+		[href, onLog],
 	);
 
 	// The first time the reader sees a scene, a pointer travels to Run and presses it, so the desk shows what the
@@ -95,7 +95,7 @@ export function SceneFrame({ href, active, autoPlay, onLog }: SceneFrameProps) {
 		frame.addEventListener('pointerdown', stop, { once: true });
 		frame.addEventListener('keydown', stop, { once: true });
 		return () => {
-			for (const timer of timers) clearTimeout(timer);
+			stop();
 			frame.removeEventListener('pointerdown', stop);
 			frame.removeEventListener('keydown', stop);
 		};
