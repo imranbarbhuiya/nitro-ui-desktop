@@ -67,23 +67,25 @@ final class NativeBoxShadow {
   private var color: CGColor
 
   init(options: BoxShadowOptions) throws {
-    guard options.offsetX.isFinite, options.offsetY.isFinite, options.spreadDistance.isFinite,
-          options.blurRadius.isFinite, options.blurRadius >= 0 else {
-      throw RuntimeError("Box shadows require finite lengths and a nonnegative blur radius.")
-    }
-    self.color = try resolvedShadowColor(options.color)
+    self.color = try Self.validatedColor(of: options)
     self.options = options
     // The host layer is already flipped (FlippedView); keeping `isGeometryFlipped = false`
     // inherits top-down coordinates without double-flipping `shadowPath` and the mask.
     layer.isGeometryFlipped = false
   }
 
-  func updateOptions(_ nextOptions: BoxShadowOptions) throws {
-    guard nextOptions.offsetX.isFinite, nextOptions.offsetY.isFinite, nextOptions.spreadDistance.isFinite,
-          nextOptions.blurRadius.isFinite, nextOptions.blurRadius >= 0 else {
+  /// The color of `options`. Throws when one of its values is invalid.
+  static func validatedColor(of options: BoxShadowOptions) throws -> CGColor {
+    guard options.offsetX.isFinite, options.offsetY.isFinite, options.spreadDistance.isFinite,
+          options.blurRadius.isFinite, options.blurRadius >= 0 else {
       throw RuntimeError("Box shadows require finite lengths and a nonnegative blur radius.")
     }
-    self.color = try resolvedShadowColor(nextOptions.color)
+    return try resolvedShadowColor(options.color)
+  }
+
+  /// Takes `nextOptions` and their `validatedColor`.
+  func updateOptions(_ nextOptions: BoxShadowOptions, color: CGColor) {
+    self.color = color
     self.options = nextOptions
   }
 

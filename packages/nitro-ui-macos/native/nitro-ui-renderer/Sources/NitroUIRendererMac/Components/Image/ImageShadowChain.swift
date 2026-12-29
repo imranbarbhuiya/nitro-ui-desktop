@@ -15,11 +15,7 @@ final class ImageShadowChain {
     contentView.autoresizingMask = [.width, .height]
     contentView.isUserInteractionEnabled = false
     for shadow in options {
-      guard shadow.offsetX.isFinite, shadow.offsetY.isFinite, shadow.standardDeviation.isFinite,
-            shadow.standardDeviation >= 0 else {
-        throw RuntimeError("Drop shadows require finite offsets and a nonnegative standard deviation.")
-      }
-      let color = try resolvedShadowColor(shadow.color)
+      let color = try Self.validatedColor(of: shadow)
       let stage = FlippedView(frame: bounds)
       stage.isUserInteractionEnabled = false
       stage.autoresizingMask = [.width, .height]
@@ -40,13 +36,21 @@ final class ImageShadowChain {
     }
   }
 
+  /// The color of `shadow`. Throws when one of its values is invalid.
+  private static func validatedColor(of shadow: DropShadowOptions) throws -> CGColor {
+    guard shadow.offsetX.isFinite, shadow.offsetY.isFinite, shadow.standardDeviation.isFinite,
+          shadow.standardDeviation >= 0 else {
+      throw RuntimeError("Drop shadows require finite offsets and a nonnegative standard deviation.")
+    }
+    return try resolvedShadowColor(shadow.color)
+  }
+
   func updateAnimated(_ nextOptions: [DropShadowOptions], session: NitroAnimationSession) throws {
-    for (stage, shadow) in zip(stages, nextOptions) {
-      guard shadow.offsetX.isFinite, shadow.offsetY.isFinite, shadow.standardDeviation.isFinite,
-            shadow.standardDeviation >= 0 else {
-        throw RuntimeError("Drop shadows require finite offsets and a nonnegative standard deviation.")
-      }
-      let nextColor = try resolvedShadowColor(shadow.color)
+    // Every shadow is checked before the first one changes.
+    let nextColors = try nextOptions.map(Self.validatedColor)
+    for (index, stage) in stages.enumerated() {
+      let shadow = nextOptions[index]
+      let nextColor = nextColors[index]
       let nextRadius = CGFloat(shadow.standardDeviation)
       let nextOffset = CGSize(width: CGFloat(shadow.offsetX), height: CGFloat(shadow.offsetY))
       let stageLayer = stage.ensureLayer()

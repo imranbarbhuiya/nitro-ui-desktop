@@ -26,6 +26,7 @@ extension SelfTestRunner {
     runTabFromNativeViewCheck(window: window, contentView: contentView)
     await runAnimatedFrameChecks(contentView: contentView)
     await runAnimatedCornerRadiusCheck(contentView: contentView)
+    await runRejectedAnimatedShadowsCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
     await runAnimationFramesPauseWhileHiddenCheck(window: window)
@@ -463,6 +464,59 @@ extension SelfTestRunner {
       passed: animated == [true, true] && ends == [24, 24] && radii == "24 24",
       detail: "gradient,picture animated=\(animated) ends=\(ends) radii=\(radii)"
     )
+  }
+
+  /// A shadow list with an invalid shadow changes nothing inside `View.animate`, and a valid one applies after it.
+  private func runRejectedAnimatedShadowsCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const card = box(0, 20, 40, 20, 0xffffffff);
+      const picture = new (native('ImageView'))();
+      picture.setFrame({ x: 100, y: 20, width: 40, height: 20 });
+      keep.boxShadows = (...radii) => card.setBoxShadows(radii.map((blurRadius) => (
+        { offsetX: 0, offsetY: 0, blurRadius, spreadDistance: 0, color: 0x000000ff, inset: false }
+      )));
+      keep.dropShadows = (...deviations) => picture.setDropShadows(deviations.map((standardDeviation) => (
+        { offsetX: 0, offsetY: 0, standardDeviation, color: 0x000000ff }
+      )));
+      keep.boxShadows(2, 4);
+      keep.dropShadows(1, 2);
+      stage.appendChild(card);
+      stage.appendChild(picture);
+      Object.assign(keep, { card, picture });
+      """, in: contentView)
+    defer { clearStage(views) }
+    // The radii Core Animation has, from the shadow nearest the content outwards. A box shadow's is half its blur.
+    func radii() -> [[CGFloat]] {
+      views.map { collectLayers($0.layer).filter { $0.shadowOpacity > 0 }.map(\.shadowRadius).sorted() }
+    }
+    func animate(_ first: Double, _ second: Double) {
+      _ = evalJS("""
+      (function() {
+        const keep = globalThis.__vfKeep;
+        for (const change of [
+          () => keep.boxShadows(\(first * 2), \(second * 2)),
+          () => keep.dropShadows(\(first), \(second)),
+        ]) {
+          keep.card.animate(0.01, 0, () => {
+            try { change(); } catch (error) {}
+          }).startAnimation();
+        }
+        return 'ok';
+      })();
+      """)
+    }
+    let before = radii()
+    animate(8, -1)
+    let afterInvalid = radii()
+    // One of the shadows as it was, the other as in the rejected list.
+    animate(8, 2)
+    let afterValid = radii()
+    record(
+      "viewFixes.rejectedAnimatedShadows",
+      passed: before == [[1, 2], [1, 2]] && afterInvalid == before && afterValid == [[2, 8], [2, 8]],
+      detail: "before=\(before) afterInvalid=\(afterInvalid) afterValid=\(afterValid)"
+    )
+    await sleepMs(60)
   }
 
   // MARK: - Animator

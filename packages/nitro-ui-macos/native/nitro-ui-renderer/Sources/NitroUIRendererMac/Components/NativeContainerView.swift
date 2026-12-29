@@ -279,8 +279,10 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
        shadows.count == options.count,
        !shadows.isEmpty,
        zip(shadows, options).allSatisfy({ $0.options.inset == $1.inset }) {
-      for (shadow, nextOption) in zip(shadows, options) {
-        try shadow.updateOptions(nextOption)
+      // Every shadow is checked before the first one changes.
+      let colors = try options.map(NativeBoxShadow.validatedColor)
+      for (index, shadow) in shadows.enumerated() {
+        shadow.updateOptions(options[index], color: colors[index])
       }
       shadowGeometry = nil
       updateShadowGeometry()
