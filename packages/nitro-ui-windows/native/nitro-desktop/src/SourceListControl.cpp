@@ -282,6 +282,8 @@ void HybridDesktopSourceList::updateRow(size_t node) {
       content.Children().Append(label);
       mux::Automation::AutomationProperties::SetHeadingLevel(container, peers::AutomationHeadingLevel::Level3);
     } else {
+      container.ClearValue(controls::Control::VerticalContentAlignmentProperty());
+      container.ClearValue(mux::Automation::AutomationProperties::HeadingLevelProperty());
       container.MinHeight(rowHeight(_controlSize));
       for (const auto width : {mux::GridLengthHelper::Auto(), mux::GridLengthHelper::Auto(), mux::GridLengthHelper::FromValueAndType(1, mux::GridUnitType::Star),
                                mux::GridLengthHelper::Auto()}) {
