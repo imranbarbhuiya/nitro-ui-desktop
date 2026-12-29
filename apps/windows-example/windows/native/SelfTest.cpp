@@ -9056,13 +9056,7 @@ private:
                              "are on screen";
     // Animated whatever the system setting (the slide it checks for exists only then), and whatever a step before set.
     HybridAnimator::overrideAnimationsEnabled(true);
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto rest = list->metrics();
       const auto row = static_cast<size_t>((rest.firstVisible + rest.lastVisible) / 2);
       const double before = shownAt(*list, row);
@@ -9192,9 +9186,12 @@ private:
     });
   }
 
-  /** The scene list of rows 64 points tall estimated at 24, at rest in its middle with a shift (rows above measured taller). */
-  void middleWithShift(std::function<void(bool, std::string, bool)> then) {
-    sceneKindStart(7, 302, 20'000, [this, then](bool shown, std::string error) {
+  /**
+   The scene list of rows 64 points tall estimated at 24, at rest in its middle with a shift (rows above measured taller).
+   With no list, `name` fails and `done` runs instead of `then`.
+   */
+  void middleWithShift(const std::string& name, Done done, std::function<void(ListView*, bool, std::string, bool)> then) {
+    sceneKindStart(7, 302, 20'000, [this, name, done, then](bool shown, std::string error) {
       if (auto* list = listOfCount(302)) {
         list->scrollTo(0.5 * list->metrics().maxOffset, false);
       }
@@ -9203,8 +9200,16 @@ private:
             auto* list = listOfCount(302);
             return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
           },
-          [this, then, shown, error](bool middle) {
-            scrollUpToShift(302, 150, 6, [then, shown, error, middle](bool shifted) { then(shown, error, middle && shifted); });
+          [this, name, done, then, shown, error](bool middle) {
+            scrollUpToShift(302, 150, 6, [this, name, done, then, shown, error, middle](bool shifted) {
+              auto* list = listOfCount(302);
+              if (list == nullptr) {
+                record(name, false, "no list; " + error);
+                done();
+                return;
+              }
+              then(list, shown, error, middle && shifted);
+            });
           });
     });
   }
@@ -9230,13 +9235,7 @@ private:
     // check it follows (queued right after it, before the next can come), not on a poll a stall could make miss it.
     const std::string name = "list: a motion ends at rest only after rest checks in a row with no view event between them: three quiet checks before its "
                              "first frame, a stall after it, and an intermediate ViewChanged do not end it";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       auto steps = std::make_shared<QuietSteps>();
       const auto before = ListView::stats();
       std::weak_ptr<QuietSteps> weak = steps;
@@ -9313,13 +9312,7 @@ private:
     // 600 ms, and nothing else.
     const std::string name = "list: the user's input starts a motion at once (a snapshot in the same turn keeps the shift), and with no view event the rest "
                              "check ends it after about 600 ms";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto rest = list->metrics();
       const auto before = ListView::stats();
       // From the input, which arms the rest check (the JS call and the snapshot after it can take a while in Debug).
@@ -9365,13 +9358,7 @@ private:
     // The input's first frame and its own final event end it.
     const std::string name = "list: a final ViewChanged from the motion before the user's input does not end the input's motion: a snapshot after it keeps "
                              "the shift, and the input's own frame and final event end it";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto rest = list->metrics();
       const auto before = ListView::stats();
       list->userScrolled();
@@ -9404,13 +9391,7 @@ private:
     // motion goes on while the input does. It ends at rest once the input stops, not before a whole 600 ms after it.
     const std::string name = "list: input that moves nothing, every 40 ms, does not put the rest check off, and the motion ends only once the input has "
                              "stopped for 600 ms";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto before = ListView::stats();
       const double rest = list->metrics().offset;
       inputStream(302, 38, 40, [this, done, name, shown, error, ready, before, rest](bool movingThroughout, ListView::Stats during) {
@@ -9452,13 +9433,7 @@ private:
                                  ? "list: at the wall with rows above it, a wheel still going up at the rest check: the check folds at the wall"
                                  : "list: at the wall with rows above it, a wheel down before the rest check: the check does not fold or scroll, and the fold "
                                    "comes once the motion is over";
-    middleWithShift([this, done, name, towardStart](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name, towardStart](ListView* list, bool shown, std::string error, bool ready) {
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
         bool nextUpSent = false;
@@ -9562,13 +9537,7 @@ private:
     // no scroll from the list between it and the motion's first frame. The key's own motion then goes all the way.
     const std::string name = "list: a final ViewChanged from before Home's or End's first frame does not scroll ahead of the key's motion, and the key "
                              "still takes the list to the start or the end";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
         bool watching = false;
@@ -9673,13 +9642,7 @@ private:
     // headed for.
     const std::string name = "list: End or Home whose motion never comes leaves no heading behind: a later scroll the list did not ask for stays where it "
                              "goes";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       namespace mux = winrt::Microsoft::UI::Xaml;
       auto scroller = list->native().scroller;
       auto taken = std::make_shared<int>(0);
