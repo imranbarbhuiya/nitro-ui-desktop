@@ -44,11 +44,10 @@ export function windowsFileNameIssue(value: string): string | undefined {
   return undefined
 }
 
-/** `10.0.<build>.<revision>`, as the MSIX `MinVersion` and the app manifest want it. */
-export function parseWindowsVersion(value: string): { build: number; revision: number } | undefined {
-  const match = /^10\.0\.(\d+)\.(\d+)$/.exec(value)
-  if (match === null) return undefined
-  return { build: Number(match[1]), revision: Number(match[2]) }
+/** The build number of a `10.0.<build>.<revision>` version, as the MSIX `MinVersion` wants it, or undefined when invalid. */
+function windowsBuild(value: string): number | undefined {
+  const match = /^10\.0\.(\d+)\.\d+$/.exec(value)
+  return match === null ? undefined : Number(match[1])
 }
 
 /** `1`, `1.2`, `1.2.3`, or `1.2.3.4` as the four-part version Windows wants (`1.2.3.0`), or undefined when invalid. */
@@ -70,7 +69,7 @@ export const windowsConfigSchema = z.strictObject({
   }),
   /** Window title and the name shown in Windows. Defaults to `name`. */
   displayName: z.string().trim().min(1, 'displayName must not be empty').optional(),
-  /** Application identity (the MSIX package name later), such as `com.example.myapp`. */
+  /** Application identity (the MSIX package name), such as `com.example.myapp`. */
   appId: z.string().regex(
     /^[A-Za-z0-9][A-Za-z0-9.-]{2,49}$/,
     'appId must be 3 to 50 letters, digits, dots, or hyphens (e.g. com.example.myapp)',
@@ -85,10 +84,10 @@ export const windowsConfigSchema = z.strictObject({
   }),
   /** Oldest Windows version the app runs on. */
   minimumWindows: z.string().default(DEFAULT_MINIMUM_WINDOWS).superRefine((value, ctx) => {
-    const parsed = parseWindowsVersion(value)
-    if (parsed === undefined) {
+    const build = windowsBuild(value)
+    if (build === undefined) {
       ctx.addIssue({ code: 'custom', message: `minimumWindows must be a version like "${DEFAULT_MINIMUM_WINDOWS}"` })
-    } else if (parsed.build < OLDEST_MINIMUM_WINDOWS_BUILD) {
+    } else if (build < OLDEST_MINIMUM_WINDOWS_BUILD) {
       ctx.addIssue({ code: 'custom', message: `minimumWindows must be 10.0.${OLDEST_MINIMUM_WINDOWS_BUILD}.0 or newer (Windows 10 2004)` })
     }
   }),
