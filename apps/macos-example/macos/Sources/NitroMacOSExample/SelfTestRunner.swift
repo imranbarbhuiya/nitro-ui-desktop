@@ -596,12 +596,8 @@ final class SelfTestRunner {
   }
 
   private func runListChecks(window: NSWindow, contentView: NSView) async {
-    guard let listTab = findViewContainingText(in: contentView, exact: "Tab:List") else {
-      record("list.tabLookup", passed: false, detail: "Could not locate Tab:List")
-      return
-    }
-    sendClick(in: window, view: listTab)
-    await settle(180, window: window, contentView: contentView)
+    guard await clickTab("Tab:List", in: window, contentView: contentView) else { return }
+    await settle(60, window: window, contentView: contentView)
 
     let metricsList = NitroListDiagnostics.inspect(in: contentView)
     let verticalInitial = metricsList.first
@@ -749,12 +745,8 @@ final class SelfTestRunner {
   }
 
   private func runGlassChecks(window: NSWindow, contentView: NSView) async {
-    guard let glassTab = findViewContainingText(in: contentView, exact: "Tab:Glass") else {
-      record("glass.tabLookup", passed: false, detail: "Could not locate Tab:Glass")
-      return
-    }
-    sendClick(in: window, view: glassTab)
-    await settle(160, window: window, contentView: contentView)
+    guard await clickTab("Tab:Glass", in: window, contentView: contentView) else { return }
+    await settle(40, window: window, contentView: contentView)
 
     let isSupportedJS = evalJS("String(globalThis.__nitroGlassBridge.isSupported())") == "true"
     let expectedSupported: Bool
