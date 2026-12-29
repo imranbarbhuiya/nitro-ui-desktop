@@ -154,7 +154,9 @@ function trickle(url: URL) {
   return new Response(stream, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' } })
 }
 
-function delayed(request: Request, url: URL, seconds: number) {
+function delayed(request: Request, url: URL, server: Bun.Server<SocketData>, seconds: number) {
+  // Windows: without this Bun drops the silent connection after 10 seconds, which would read as the client's abort.
+  server.timeout(request, 0)
   const id = url.searchParams.get('id')
   if (id !== null) dripAborted.set(id, false)
   return new Promise<Response>((resolve) => {
@@ -379,7 +381,7 @@ const server = Bun.serve<SocketData>({
     if (path === '/drip') return drip(request, url, server)
     if (path === '/drip/aborted' || path === '/aborted') return Response.json({ aborted: dripAborted.get(url.searchParams.get('id') ?? '') ?? null })
     if (path === '/trickle') return trickle(url)
-    if (first === 'delay') return delayed(request, url, Math.min(60, Math.max(0, Number.parseInt(second ?? '0', 10) || 0)))
+    if (first === 'delay') return delayed(request, url, server, Math.min(60, Math.max(0, Number.parseInt(second ?? '0', 10) || 0)))
     return new Response('Not found', { status: 404 })
   },
   websocket: {
