@@ -260,12 +260,14 @@ jobs:
       # effects): the self-test skips its glass blur check there, saying so, rather than failing it as it does elsewhere.
       NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK: '1'
     steps:
-      - name: Configure git (no line ending conversion, long paths)
+      - &configure-git
+        name: Configure git (no line ending conversion, long paths)
         run: |
           git config --global core.autocrlf false
           git config --global core.longpaths true
 
-      - name: Enable long paths
+      - &enable-long-paths
+        name: Enable long paths
         shell: pwsh
         run: New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
 
@@ -305,10 +307,11 @@ jobs:
             if (-not (& $vswhere -products * -latest -requires $cpp $clang -property installationPath)) { throw "$clang is still missing." }
           }
 
-      - name: Install the Windows App Runtime
+      - &install-app-runtime
+        name: Install the Windows App Runtime
         shell: pwsh
         run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-x64.exe'
+          $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall.exe'
           Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
           $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash
           if ($hash -ne $env:WINDOWS_APP_RUNTIME_SHA256) { throw "The Windows App Runtime installer has SHA-256 $hash, expected $env:WINDOWS_APP_RUNTIME_SHA256." }
@@ -316,13 +319,15 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "The Windows App Runtime installer exited with $($process.ExitCode)." }
           Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2*' | Format-Table Name, Version, Architecture
 
-      - name: Check the toolchain
+      - &check-toolchain
+        name: Check the toolchain
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows doctor
 
       # Pinned and hash-checked by prepare; cached so CI doesn't depend on nuget.org. Build directories are not cached:
       # Ninja compares timestamps, and a fresh checkout makes every source newer than any restored object.
-      - name: Restore Windows App SDK packages
+      - &restore-app-sdk
+        name: Restore Windows App SDK packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Local/nitro-ui-windows/nuget
@@ -348,7 +353,8 @@ jobs:
       # stack its error was raised on in the heap, which a minidump leaves out. The app writes its own dump on the crashes
       # it reports (NITRO_WINDOWS_CRASH_DUMPS). Each configuration has a folder of its own, so a Debug crash's dumps do not
       # count against the Release run's.
-      - name: Keep crash dumps of the Debug example
+      - &keep-debug-dumps
+        name: Keep crash dumps of the Debug example
         shell: pwsh
         run: |
           $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug'
@@ -379,7 +385,7 @@ jobs:
       - name: Show how the Debug self-test ended
         if: failure() && steps.windows-debug-self-test.outcome == 'failure'
         shell: pwsh
-        run: |
+        run: &show-debug-crash |
           # The app's own report (NITRO_CRASH, NITRO_ESCAPED) is in the log; Windows' record of the crash, if any, is here.
           $since = (Get-Date).AddMinutes(-30)
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
@@ -421,7 +427,8 @@ jobs:
         working-directory: apps/windows-example
         run: bun run check:release
 
-      - name: Keep crash dumps of the Release example
+      - &keep-release-dumps
+        name: Keep crash dumps of the Release example
         shell: pwsh
         run: |
           $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release'
@@ -446,7 +453,7 @@ jobs:
       - name: Show how the Release self-test ended
         if: failure() && steps.windows-release-self-test.outcome == 'failure'
         shell: pwsh
-        run: |
+        run: &show-release-crash |
           # The app's own report (NITRO_CRASH, NITRO_ESCAPED) is in the log; Windows' record of the crash, if any, is here.
           $since = (Get-Date).AddMinutes(-30)
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
@@ -586,14 +593,9 @@ jobs:
       # effects): the self-test skips its glass blur check there, saying so, rather than failing it as it does elsewhere.
       NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK: '1'
     steps:
-      - name: Configure git (no line ending conversion, long paths)
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.longpaths true
+      - *configure-git
 
-      - name: Enable long paths
-        shell: pwsh
-        run: New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+      - *enable-long-paths
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -629,26 +631,11 @@ jobs:
             if (-not (& $vswhere -products * -latest -requires $cpp $clang -property installationPath)) { throw "$cpp or $clang is still missing." }
           }
 
-      - name: Install the Windows App Runtime
-        shell: pwsh
-        run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-arm64.exe'
-          Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
-          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash
-          if ($hash -ne $env:WINDOWS_APP_RUNTIME_SHA256) { throw "The Windows App Runtime installer has SHA-256 $hash, expected $env:WINDOWS_APP_RUNTIME_SHA256." }
-          $process = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "The Windows App Runtime installer exited with $($process.ExitCode)." }
-          Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2*' | Format-Table Name, Version, Architecture
+      - *install-app-runtime
 
-      - name: Check the toolchain
-        working-directory: apps/windows-example
-        run: bun run nitro-ui-windows doctor
+      - *check-toolchain
 
-      - name: Restore Windows App SDK packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/AppData/Local/nitro-ui-windows/nuget
-          key: windows-app-sdk-${{ hashFiles('packages/nitro-ui-windows/src/windowsAppSdk.ts') }}
+      - *restore-app-sdk
 
       - name: Use a 1920x1080 display
         # As in the windows job: the example's checks at an emulated 150% and 200% display scale need a large window.
@@ -693,17 +680,7 @@ jobs:
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build --arch arm64
 
-      - name: Keep crash dumps of the Debug example
-        shell: pwsh
-        run: |
-          $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug'
-          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpCount -Value 2 -PropertyType DWord -Force | Out-Null
-          New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
+      - *keep-debug-dumps
 
       - name: Ready the desktop session for the Debug self-test
         # This runner showed a "Windows Setup" window over the screen and no Explorer, and on a later run its user's
@@ -737,12 +714,7 @@ jobs:
       - name: Show how the Debug self-test ended
         if: failure() && steps.windows-arm64-debug-self-test.outcome == 'failure'
         shell: pwsh
-        run: |
-          $since = (Get-Date).AddMinutes(-30)
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match 'NitroUIExample' } |
-            ForEach-Object { "---- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; $_.Message }
-          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug') -ErrorAction SilentlyContinue | Format-Table Name, Length
+        run: *show-debug-crash
 
       - name: Fail on skipped Debug self-test checks
         # Unlike the windows job: up to three checks skipped because another app's window covered the app's, kept it from
@@ -760,13 +732,7 @@ jobs:
         working-directory: apps/windows-example
         run: bun run check:release --arch arm64
 
-      - name: Keep crash dumps of the Release example
-        shell: pwsh
-        run: |
-          $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release'
-          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
-          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
-          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+      - *keep-release-dumps
 
       - name: Ready the desktop session for the Release self-test
         shell: pwsh
@@ -794,12 +760,7 @@ jobs:
       - name: Show how the Release self-test ended
         if: failure() && steps.windows-arm64-release-self-test.outcome == 'failure'
         shell: pwsh
-        run: |
-          $since = (Get-Date).AddMinutes(-30)
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match 'NitroUIExample' } |
-            ForEach-Object { "---- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; $_.Message }
-          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release') -ErrorAction SilentlyContinue | Format-Table Name, Length
+        run: *show-release-crash
 
       - name: Fail on skipped Release self-test checks
         # As for the Debug self-test above.
