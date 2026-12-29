@@ -7821,11 +7821,7 @@ private:
     // An insert below the first rows: rows 0 and 1 keep their cells without a rebind (same row, same place), and UI
     // Automation must still read the new count on them.
     const std::string name = "list: after an insert, UI Automation reads the new number of rows on every row, the ones kept without a rebind too";
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done, name](bool top) {
+    listToTop([this, done, name](bool top) {
       const double count = probeNumber("list.count");
       const std::string second = cellText(2);
       listChange("listInsert", {2}, count + 1, [second] { return cellText(2) != second && cellText(3) == second; }, [this, done, name, top, count](bool inserted, size_t, size_t) {
@@ -7882,11 +7878,7 @@ private:
 
   void checkListChanges(Done done) {
     HybridAnimator::overrideAnimationsEnabled(true);
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
+    listToTop([this, done](bool top) {
       const double count = probeNumber("list.count");
       listChange("listInsert", {2}, count + 1, [] { return cellText(2).find("Row 100000") != std::string::npos; },
                  [this, done, top, count](bool inserted, size_t insertAnimations, size_t insertApplied) {
@@ -8106,11 +8098,7 @@ private:
   }
 
   void checkListFrameTimes(Done done) {
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
+    listToTop([this, done](bool top) {
       const size_t memoryStart = privateBytes();
       const std::string start = top ? "" : "; not at the top first: " + listState(bigList());
       // About 3,600 points a second at 60 Hz: a fast fling, down 300 frames, then back up, then down again.
@@ -8137,11 +8125,7 @@ private:
                               static_cast<double>(memoryStart) / megabyte, static_cast<double>(memoryDown) / megabyte, static_cast<double>(memoryUp) / megabyte,
                               static_cast<double>(memoryAgain) / megabyte, growth) +
                        start);
-            auto* list = bigList();
-            if (list != nullptr) {
-              list->scrollTo(0, false);
-            }
-            waitUntil([] { return bigList() != nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+            listToTop([done](bool) { done(); });
           });
         });
       });
@@ -11206,11 +11190,7 @@ private:
                  at80 && at90 && at100 && seams80.clean() && seams90.clean() && seams100.clean() && after.lengthReports == before.lengthReports,
                  "at 80%: " + seams80.text() + "; at 90%: " + seams90.text() + "; at the end: " + seams100.text() +
                      format("; %zu length reports; ", after.lengthReports - before.lengthReports) + listState(bigList()));
-          auto* list = bigList();
-          if (list != nullptr) {
-            list->scrollTo(0, false);
-          }
-          waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [done](bool) { done(); });
+          listToTop([done](bool) { done(); });
         });
       });
     });
