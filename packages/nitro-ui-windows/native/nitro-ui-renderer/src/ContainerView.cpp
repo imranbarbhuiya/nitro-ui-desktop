@@ -211,10 +211,6 @@ namespace {
       uint32_t y = 0;
       for (size_t row = 0; row < heights.size(); ++row) {
         const uint32_t from = pieces->rows[row].pixels;
-        if (from == 0) {
-          y += heights[row];
-          continue;
-        }
         for (uint32_t line = 0; line < heights[row]; ++line, ++y) {
           // A stretch's rows (columns) are all the same: which one is copied does not matter.
           const uint32_t sourceLine = std::min(from - 1, static_cast<uint32_t>(static_cast<uint64_t>(line) * from / heights[row]));
@@ -596,9 +592,6 @@ void HybridContainerView::transformChanged() {
 
 void HybridContainerView::drawShadows() {
   auto* state = shadowContent(native());
-  if (state == nullptr) {
-    return;
-  }
   const auto plan = shadowPlan();
   if (state->drawn && !_shadowsDirty && state->drawnFor == plan) {
     placeShadows();
@@ -664,9 +657,6 @@ void HybridContainerView::drawShadows() {
 
 void HybridContainerView::placeShadows() {
   auto* state = shadowContent(native());
-  if (state == nullptr) {
-    return;
-  }
   const double dw = state->drawnFor.has_value() ? frame().width - state->drawnFor->width : 0;
   const double dh = state->drawnFor.has_value() ? frame().height - state->drawnFor->height : 0;
   // Transformed, or until it has not been for kSettle, the shadow shows as one image; while the size keeps changing (a
