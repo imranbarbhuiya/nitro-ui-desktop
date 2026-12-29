@@ -758,10 +758,6 @@ private:
         4);
   }
 
-  /**
-   A reload while the server chosen last is still downloading (Ctrl+R right after picking another server) loads that
-   server, not the one the app ran from. The other server is this one as `localhost`.
-   */
   /** Reloads from the test's server (after a check that loaded from another), then `then`. */
   void backToTestServer(std::function<void(bool)> then) {
     const size_t back = AppHost::reloadCount();
@@ -1021,9 +1017,7 @@ private:
   /**
    Two console errors in one turn, logged from the app's sheet with its field focused: the second draws the error sheet
    again before the first one's first layout, and the sheet still takes the focus (Escape dismisses it, not the app's).
-   A regression check: over the app's window the sheet takes the focus at once, before its first layout, so this passes
-   without the focus the sheet asks for again at a redraw. That is for a sheet drawn into a launcher window made in the
-   same call, which happened only while a runtime was torn down, where errors are now dropped.
+   Over the app's window the sheet takes the focus at once, so this passes even without `focusPending` (DevErrors.cpp).
    */
   void checkTwoErrorsOverAppSheet(Done done) {
     until(
@@ -1048,8 +1042,7 @@ private:
                       record("errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
                              fieldFocused.ok && inField && shown && logged == 2 && sheetFocused && closed && sheet.ok,
                              fieldFocused.detail + ", " + std::to_string(logged) + " errors logged, " + (shown ? "sheet shown" : "no sheet") + ", focus \"" + inSheet +
-                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail +
-                                 " (a regression check: over the app's window the sheet takes the focus at once)");
+                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail);
                       dev::errors::hide();
                       invoke(L"Close probe sheet", [this, done](Seen) {
                         until([](Uia& uia) -> Seen {
@@ -1092,6 +1085,10 @@ private:
     });
   }
 
+  /**
+   A reload while the server chosen last is still downloading (Ctrl+R right after picking another server) loads that
+   server, not the one the app ran from. The other server is this one as `localhost`.
+   */
   void checkReloadKeepsChosenServer(Done done) {
     const std::string port = _serverURL.substr(_serverURL.rfind(':'));
     const std::string other = "http://localhost" + port;
