@@ -2298,7 +2298,7 @@ final class SelfTestRunner {
       if let rightDown = makeMouseEvent(.rightMouseDown, at: center, timestamp: ts + 0.03, window: window) {
         window.sendEvent(rightDown)
       }
-      if let middleDown = makeOtherMouseEvent(at: center, timestamp: ts + 0.04, window: window, buttonNumber: 2) {
+      if let middleDown = makeMiddleMouseDown(at: center, timestamp: ts + 0.04, window: window) {
         window.sendEvent(middleDown)
       }
       await sleepMs(60)
@@ -2317,7 +2317,7 @@ final class SelfTestRunner {
       await sleepMs(40)
       let hasRingLayer = (focusCard.layer?.sublayers ?? []).contains { $0 is CAShapeLayer }
       sendKeyDown(in: window, characters: "a", keyCode: 0)
-      sendKeyUp(in: window, characters: "a", keyCode: 0)
+      sendKeyEvent(.keyUp, in: window, characters: "a", keyCode: 0)
       await sleepMs(50)
       let focusText = findText(in: contentView, prefix: "Focused:") ?? ""
       focusOk = became && focusText.contains("Focused: true")
@@ -2447,63 +2447,12 @@ final class SelfTestRunner {
     )
   }
 
-  private func makeOtherMouseEvent(
-    at point: NSPoint,
-    timestamp: TimeInterval,
-    window: NSWindow,
-    buttonNumber: Int
-  ) -> NSEvent? {
-    guard let cg = CGEvent(
-      mouseEventSource: nil,
-      mouseType: .otherMouseDown,
-      mouseCursorPosition: .zero,
-      mouseButton: CGMouseButton(rawValue: UInt32(buttonNumber)) ?? .center
-    ) else {
-      return nil
-    }
-    cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
-    // Use NSEvent with exact windowNumber and locationInWindow via mouseEvent when possible,
-    // falling back to CGEvent-backed NSEvent.
-    eventCounter += 1
-    if let base = NSEvent.mouseEvent(
-      with: .otherMouseDown,
-      location: point,
-      modifierFlags: [],
-      timestamp: timestamp,
-      windowNumber: window.windowNumber,
-      context: nil,
-      eventNumber: eventCounter,
-      clickCount: 1,
-      pressure: 1.0
-    ), let baseCG = base.cgEvent?.copy() {
-      baseCG.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
-      return NSEvent(cgEvent: baseCG) ?? base
-    }
-    return NSEvent(cgEvent: cg)
-  }
-
-  private func sendKeyUp(
-    in window: NSWindow,
-    characters: String,
-    keyCode: UInt16,
-    modifiers: NSEvent.ModifierFlags = []
-  ) {
-    let ts = ProcessInfo.processInfo.systemUptime
-    guard let event = NSEvent.keyEvent(
-      with: .keyUp,
-      location: .zero,
-      modifierFlags: modifiers,
-      timestamp: ts,
-      windowNumber: window.windowNumber,
-      context: nil,
-      characters: characters,
-      charactersIgnoringModifiers: characters,
-      isARepeat: false,
-      keyCode: keyCode
-    ) else {
-      return
-    }
-    window.sendEvent(event)
+  /// `NSEvent.mouseEvent` takes no button number, so it is set on the event's `CGEvent`.
+  private func makeMiddleMouseDown(at point: NSPoint, timestamp: TimeInterval, window: NSWindow) -> NSEvent? {
+    let event = makeMouseEvent(.otherMouseDown, at: point, timestamp: timestamp, window: window)
+    guard let cgEvent = event?.cgEvent?.copy() else { return nil }
+    cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+    return NSEvent(cgEvent: cgEvent)
   }
 
   // MARK: - Section 9: Reload Lifecycle & Weak-Ref Release
@@ -2745,9 +2694,19 @@ final class SelfTestRunner {
     keyCode: UInt16,
     modifiers: NSEvent.ModifierFlags = []
   ) {
+    sendKeyEvent(.keyDown, in: window, characters: characters, keyCode: keyCode, modifiers: modifiers)
+  }
+
+  private func sendKeyEvent(
+    _ type: NSEvent.EventType,
+    in window: NSWindow,
+    characters: String,
+    keyCode: UInt16,
+    modifiers: NSEvent.ModifierFlags = []
+  ) {
     let ts = ProcessInfo.processInfo.systemUptime
     guard let event = NSEvent.keyEvent(
-      with: .keyDown,
+      with: type,
       location: .zero,
       modifierFlags: modifiers,
       timestamp: ts,
@@ -2758,7 +2717,7 @@ final class SelfTestRunner {
       isARepeat: false,
       keyCode: keyCode
     ) else {
-      failures.append("Failed to create keyDown event for '\(characters)'")
+      failures.append("Failed to create key event for '\(characters)'")
       return
     }
     window.sendEvent(event)
