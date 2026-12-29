@@ -8,6 +8,15 @@ enum DesktopErrorHandler {
   static func report(_ error: any Error) {
     UIErrorHandler.report(error)
   }
+
+  /// Runs `body`, which calls into JS, and reports the error it throws.
+  static func reporting(_ body: () throws -> Void) {
+    do {
+      try body()
+    } catch {
+      report(error)
+    }
+  }
 }
 
 /// Listeners called in the order they were added. `forEach` walks a copy, so a listener may add

@@ -61,11 +61,7 @@ final class ControlledValue {
 
   func propose(restore: () -> Void, _ send: () throws -> Void) {
     let expected = generation
-    do {
-      try send()
-    } catch {
-      DesktopErrorHandler.report(error)
-    }
+    DesktopErrorHandler.reporting(send)
     if generation == expected {
       restore()
     }

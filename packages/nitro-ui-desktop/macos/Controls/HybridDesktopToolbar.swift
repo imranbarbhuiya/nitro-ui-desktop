@@ -476,13 +476,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         if let window = self.attachedWindow {
           _ = NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: sender ?? window)
         }
-        if let listener = self.onSidebarToggleListener {
-          do {
-            try listener.callSync()
-          } catch {
-            DesktopErrorHandler.report(error)
-          }
-        }
+        DesktopErrorHandler.reporting { try self.onSidebarToggleListener?.callSync() }
       }
       actionProxies[config.id] = proxy
       item.target = proxy
@@ -500,12 +494,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       let itemId = config.id
       let proxy = ControlActionProxy()
       proxy.onAction = { [weak self] _ in
-        guard let self, let listener = self.onItemPressListener else { return }
-        do {
-          try listener.callSync(itemId)
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
+        DesktopErrorHandler.reporting { try self?.onItemPressListener?.callSync(itemId) }
       }
       actionProxies[itemId] = proxy
       item.target = proxy
@@ -615,11 +604,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         // React can clear the listener while the submit waits.
         guard let self, let del, let listener = self.onSearchSubmitListener else { return }
         del.textState.submit(text) { text in
-          do {
-            try listener.callSync(itemId, text)
-          } catch {
-            DesktopErrorHandler.report(error)
-          }
+          DesktopErrorHandler.reporting { try listener.callSync(itemId, text) }
         }
       }
       searchDelegates[itemId] = del
@@ -684,12 +669,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       let proxy = ControlActionProxy()
       let optionId = opt.id
       proxy.onAction = { [weak self] _ in
-        guard let self, let listener = self.onMenuSelectListener else { return }
-        do {
-          try listener.callSync(toolbarItemId, optionId)
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
+        DesktopErrorHandler.reporting { try self?.onMenuSelectListener?.callSync(toolbarItemId, optionId) }
       }
       proxies.append(proxy)
       let entry = NSMenuItem(

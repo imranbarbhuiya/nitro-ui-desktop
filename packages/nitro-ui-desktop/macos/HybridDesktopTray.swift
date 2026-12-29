@@ -347,12 +347,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   }
 
   private func invokeClickListener(_ button: TrayClickButton) {
-    guard let clickListener else { return }
-    do {
-      try clickListener.callSync(button)
-    } catch {
-      DesktopErrorHandler.report(error)
-    }
+    DesktopErrorHandler.reporting { try clickListener?.callSync(button) }
   }
 
   fileprivate func handleMenuWillOpen(_ openingMenu: NSMenu) {

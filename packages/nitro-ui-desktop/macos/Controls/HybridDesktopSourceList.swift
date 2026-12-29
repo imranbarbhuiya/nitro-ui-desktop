@@ -543,13 +543,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
       // The selected item can be in the group that opened.
       applySelection()
     }
-    if let listener = onToggleExpandListener {
-      do {
-        try listener.callSync(id, expanded)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    DesktopErrorHandler.reporting { try onToggleExpandListener?.callSync(id, expanded) }
   }
 
   /// Whether the list has the item and `parent`, `nil` for the top level, is neither the item nor inside it.
@@ -564,14 +558,10 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
   }
 
   fileprivate func handleReorder(itemId: String, newParentId: String?, newIndex: Int) {
-    if let listener = onReorderListener {
-      do {
-        try listener.callSync(
-          SourceListReorderEvent(itemId: itemId, newParentId: newParentId, newIndex: Double(newIndex))
-        )
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
+    DesktopErrorHandler.reporting {
+      try onReorderListener?.callSync(
+        SourceListReorderEvent(itemId: itemId, newParentId: newParentId, newIndex: Double(newIndex))
+      )
     }
   }
 
@@ -584,11 +574,8 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     let itemId = node.item.id
     do {
       let built = try DesktopMenuBuilder.buildMenu(title: node.item.label, items: contextMenuItems) { [weak self] menuItemId in
-        guard let self, let listener = self.onContextMenuActionListener else { return }
-        do {
-          try listener.callSync(SourceListContextMenuEvent(itemId: itemId, menuItemId: menuItemId))
-        } catch {
-          DesktopErrorHandler.report(error)
+        DesktopErrorHandler.reporting {
+          try self?.onContextMenuActionListener?.callSync(SourceListContextMenuEvent(itemId: itemId, menuItemId: menuItemId))
         }
       }
       activeContextMenuTarget = built.target

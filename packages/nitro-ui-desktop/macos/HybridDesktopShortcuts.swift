@@ -92,11 +92,7 @@ private final class DesktopShortcutsManager {
 
   func dispatchHotKey(numericID: UInt32) -> Bool {
     guard let entry = byNumericID[numericID] else { return false }
-    do {
-      try entry.onTrigger.callSync()
-    } catch {
-      DesktopErrorHandler.report(error)
-    }
+    DesktopErrorHandler.reporting { try entry.onTrigger.callSync() }
     return true
   }
 
