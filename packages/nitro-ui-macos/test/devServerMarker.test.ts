@@ -1,17 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
 import { devServerMarkerPath, isMacOSDevServer, writeDevServerMarker } from '../src/devServerMarker'
-
-async function withApp(body: (root: string) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), 'nitro-macos-marker-'))
-  try {
-    await body(root)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}
+import { withApp } from './withApp'
 
 describe('dev server marker', () => {
   test('recognises this app\'s running macOS dev server on its port only', async () => {
