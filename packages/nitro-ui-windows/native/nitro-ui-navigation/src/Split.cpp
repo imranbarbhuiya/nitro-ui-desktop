@@ -19,8 +19,8 @@ using renderer::WinView;
 
 namespace {
 
-// As the macOS port: the sidebar between 180 and 360 points (224 by default), the detail at least 320, the inspector
-// between 240 and 360 (or the width asked for, at least 180).
+// As the macOS port: the sidebar between 180 and 360 points (224 by default), the detail at least 320. The inspector is
+// 300, or the width asked for, at least 180 (macOS lets it range from 240 to 360).
 constexpr double kDefaultSidebarWidth = 224;
 constexpr double kMinimumSidebarWidth = 180;
 constexpr double kMaximumSidebarWidth = 360;
