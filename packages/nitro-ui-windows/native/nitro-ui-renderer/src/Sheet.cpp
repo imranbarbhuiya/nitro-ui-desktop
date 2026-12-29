@@ -251,9 +251,6 @@ void SheetHost::build() {
 }
 
 void SheetHost::layout() {
-  if (_overlay == nullptr) {
-    return;
-  }
   // The window's content in points, scaled as the root view is (an emulated display scale in tests).
   const double scale = windowTestScale(_host);
   const double width = _host.ActualWidth() / scale;
@@ -373,9 +370,6 @@ bool SheetHost::stepDetent(int direction, bool wrap) {
 }
 
 void SheetHost::updateResizeStatus() {
-  if (_resize == nullptr) {
-    return;
-  }
   const auto& detents = _options.detents;
   size_t index = 0;
   for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
@@ -498,9 +492,6 @@ void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
 }
 
 void SheetHost::dragEnded(bool cancelled) {
-  if (!_drag.has_value()) {
-    return;
-  }
   const Drag drag = *_drag;
   _drag.reset();
   // Its capture goes too (the capture-lost event this raises finds no drag).
@@ -827,9 +818,6 @@ void SheetHost::removeOverlay() {
   const bool wasOpen = _open;
   _open = false;
   _closing = false;
-  if (_overlay == nullptr) {
-    return;
-  }
   // Focus back where it was before the sheet opened, if that is still in the window and the sheet had it.
   const auto root = _host.XamlRoot();
   const bool hadFocus = root != nullptr && within(mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>(), _overlay);
