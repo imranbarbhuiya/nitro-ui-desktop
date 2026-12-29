@@ -30,7 +30,10 @@ public:
   /** Evaluates a JS source or Hermes bytecode file and returns the completion value as a string. */
   std::string runFile(const std::string& filePath, const std::string& sourceURL);
 
-  /** Registers the release framework unit (`sh_export_nitro_framework`), evaluated before the first file. */
+  /**
+   Replaces the release framework unit evaluated before the first file. The one compiled into the executable registers
+   itself (`NitroUIRegisterStaticFramework`); `nullptr` skips it, for a bundle that carries the framework.
+   */
   void setStaticFramework(SHUnit* (*createUnit)());
 
   /** Whether a release framework unit registered itself (then the bundle is main.hbc). */
