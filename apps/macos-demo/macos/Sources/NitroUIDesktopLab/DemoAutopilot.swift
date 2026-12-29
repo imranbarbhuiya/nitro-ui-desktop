@@ -84,7 +84,7 @@ final class DemoAutopilot {
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 
-    // SECTION 1: Overview, Sidebar Collapse & Resize (00:00.0 -> 00:08.5)
+    // SECTION 1: Overview, Sidebar Collapse & Resize (00:00.0 -> 00:07.0)
     logSection("Overview: Native SplitView, Sidebar Collapse & Resize, Counter")
 
     if let incBtn = findButton(in: contentView, title: "Increment") {
@@ -116,7 +116,7 @@ final class DemoAutopilot {
     _ = NitroSplitDiagnostics.setSidebarDividerPosition(224, in: contentView)
     await sleepUntil(targetSeconds: 7.0 * scale)
 
-    // SECTION 2: Inbox (100k List) & Toolbar Search (00:08.5 -> 00:17.5)
+    // SECTION 2: Inbox (100k List) & Toolbar Search (00:07.0 -> 00:17.5)
     logSection("Inbox (100,000 Rows): Toolbar Search Filter & Live Scroll")
     sendKeyDown(in: window, characters: "2", keyCode: 19, modifiers: [.command])
     for _ in 0 ..< 80 {
