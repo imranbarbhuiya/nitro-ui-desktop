@@ -17744,31 +17744,19 @@ private:
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           send([](HWND site) { postKey(site, VK_TAB); }),
           same("a second Escape and leaving change nothing", [=] { return text(L"Free combo") + " " + since(); }, "Later "),
-          [=](Done next) {
-            focus(L"Free combo");
-            test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
-            AppHost::after(2 * kLateReport, next);
-          },
+          openList(L"Free combo"),
           send([](HWND site) { postKey(site, VK_DOWN); }),
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           same("Escape closes the list and keeps the text", [=] {
             return text(L"Free combo") + (test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen() ? " open" : " closed");
           }, "Later closed"),
           types("a combo box whose items follow the typing keeps the text", L"Plain combo", L"e", "e", "plain=\"e\"|"),
-          [=](Done next) {
-            focus(L"Plain combo");
-            AppHost::after(kLateReport, next);
-          },
-          send([](HWND site) { postText(site, L"no"); }),
+          typeInto(L"Plain combo", L"no"),
           send([](HWND site) { postText(site, L"te"); }),
           same("and can be typed in further", [=] { return text(L"Plain combo") + (test::textBox(window, L"Plain combo").FocusState() == FocusState::Unfocused ? " unfocused" : ""); }, "note"),
           types("also when no item is left", L"Plain combo", L"Cal x", "Cal x", "plain=\"Cal x\"|"),
           types("and when the items are back", L"Plain combo", L"\b", "", "plain=\"\"|"),
-          [=](Done next) {
-            focus(L"Plain combo");
-            AppHost::after(kLateReport, next);
-          },
-          send([](HWND site) { postText(site, L"Rem"); }),
+          typeInto(L"Plain combo", L"Rem"),
           mark,
           act("desktopControlsEdgeDisable", 1),
           same("a combo box disabled while it is typed in keeps the text", [=] {
