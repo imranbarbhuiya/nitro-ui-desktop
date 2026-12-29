@@ -389,20 +389,7 @@ jobs:
 
       - name: Fail on skipped Debug self-test checks
         # A skip means injected input could not reach the window (another window covered it, or it was not in front).
-        run: |
-          bun -e '
-            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
-            // this job) is expected here: that skip, by its name and reason, and no other.
-            const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
-            for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
-            data.skipped = data.skipped.filter((line) => !acrylic.test(line));
-            console.log(`Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            if (data.skipped.length !== 0) {
-              console.error("::error::Skipped self-test checks:\n" + data.skipped.join("\n"));
-              process.exit(1);
-            }
-          ' "$RUNNER_TEMP/windows-debug-selftest.json"
+        run: bun scripts/windows/checkSkips.ts "$RUNNER_TEMP/windows-debug-selftest.json" --label Debug
 
       - name: Run the dev loop test
         working-directory: apps/windows-example
@@ -469,20 +456,7 @@ jobs:
 
       - name: Fail on skipped Release self-test checks
         # A skip means injected input could not reach the window (another window covered it, or it was not in front).
-        run: |
-          bun -e '
-            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
-            // this job) is expected here: that skip, by its name and reason, and no other.
-            const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
-            for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
-            data.skipped = data.skipped.filter((line) => !acrylic.test(line));
-            console.log(`Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            if (data.skipped.length !== 0) {
-              console.error("::error::Skipped self-test checks:\n" + data.skipped.join("\n"));
-              process.exit(1);
-            }
-          ' "$RUNNER_TEMP/windows-release-selftest.json"
+        run: bun scripts/windows/checkSkips.ts "$RUNNER_TEMP/windows-release-selftest.json" --label Release
 
       # The example's crash report (windows/native/CrashReport.cpp) is opt-in: without NITRO_WINDOWS_CRASH_REPORT none of
       # it is installed and a crash ends the app as without it, exit code included; with it, the same crash ends the same
@@ -780,36 +754,7 @@ jobs:
         # are a warning here, since this runner's session may come up at its first sign-in (Ready the desktop session lists
         # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself or one it
         # could not name, or more than three, fails, as there.
-        run: |
-          bun -e '
-            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
-            // this job) is expected here: that skip, by its name and reason, and no other.
-            const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
-            for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
-            data.skipped = data.skipped.filter((line) => !acrylic.test(line));
-            console.log(`ARM64 Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
-            // A window of the app itself (a popup a check left up, say) is a failure of the app, not of the runner.
-            const own = /\(NitroUIExample\.exe\)/;
-            // A window the self-test could not name ("no window", or a process whose name it could not read) may be one of the app itself.
-            const unnamed = /\((by )?no window[) ]|\(\?\)/;
-            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line) && !unnamed.test(line));
-            const other = data.skipped.filter((line) => !allowed.includes(line));
-            if (allowed.length > 0) {
-              console.log(`::warning::${allowed.length} self-test checks skipped: another window covered the app or kept it from the front:\n` + allowed.join("\n"));
-            }
-            if (other.length > 0) {
-              console.error("::error::Skipped self-test checks:\n" + other.join("\n"));
-              process.exit(1);
-            }
-            // The session of the runner comes up clear now: a few covered checks are a stray window, more are a real problem.
-            const maxCovered = 3;
-            if (allowed.length > maxCovered) {
-              console.error(`::error::${allowed.length} self-test checks skipped as covered, more than the ${maxCovered} allowed`);
-              process.exit(1);
-            }
-          ' "$RUNNER_TEMP/windows-arm64-debug-selftest.json"
+        run: bun scripts/windows/checkSkips.ts "$RUNNER_TEMP/windows-arm64-debug-selftest.json" --label "ARM64 Debug" --allow-covered 3
 
       - name: Build Release windows-example for arm64 with symbols
         working-directory: apps/windows-example
@@ -861,41 +806,8 @@ jobs:
           Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Release self-test checks
-        # Unlike the windows job: up to three checks skipped because another app's window covered the app's, kept it from
-        # the front or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path,
-        # are a warning here, since this runner's session may come up at its first sign-in (Ready the desktop session lists
-        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself or one it
-        # could not name, or more than three, fails, as there.
-        run: |
-          bun -e '
-            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
-            // this job) is expected here: that skip, by its name and reason, and no other.
-            const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
-            for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
-            data.skipped = data.skipped.filter((line) => !acrylic.test(line));
-            console.log(`ARM64 Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
-            // A window of the app itself (a popup a check left up, say) is a failure of the app, not of the runner.
-            const own = /\(NitroUIExample\.exe\)/;
-            // A window the self-test could not name ("no window", or a process whose name it could not read) may be one of the app itself.
-            const unnamed = /\((by )?no window[) ]|\(\?\)/;
-            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line) && !unnamed.test(line));
-            const other = data.skipped.filter((line) => !allowed.includes(line));
-            if (allowed.length > 0) {
-              console.log(`::warning::${allowed.length} self-test checks skipped: another window covered the app or kept it from the front:\n` + allowed.join("\n"));
-            }
-            if (other.length > 0) {
-              console.error("::error::Skipped self-test checks:\n" + other.join("\n"));
-              process.exit(1);
-            }
-            // The session of the runner comes up clear now: a few covered checks are a stray window, more are a real problem.
-            const maxCovered = 3;
-            if (allowed.length > maxCovered) {
-              console.error(`::error::${allowed.length} self-test checks skipped as covered, more than the ${maxCovered} allowed`);
-              process.exit(1);
-            }
-          ' "$RUNNER_TEMP/windows-arm64-release-selftest.json"
+        # As for the Debug self-test above.
+        run: bun scripts/windows/checkSkips.ts "$RUNNER_TEMP/windows-arm64-release-selftest.json" --label "ARM64 Release" --allow-covered 3
 
       # The ARM64 package (package refuses a layout with an x64 DLL in it), run unzipped as the windows-packaged job
       # runs x64's. Here on the build runner: it is the only ARM64 one.
