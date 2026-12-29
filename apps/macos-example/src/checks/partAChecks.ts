@@ -6,7 +6,7 @@ import {
   type ViewSpec,
   type Window as HybridWindow,
 } from 'nitro-ui-renderer'
-import { Application, Fonts, ImageFactory, ImageLoader, Label, ScrollView } from 'nitro-ui-renderer/hybrids'
+import { Application, Fonts, ImageFactory, ImageLoader, Label, ScrollView, type Image } from 'nitro-ui-renderer/hybrids'
 
 export interface CheckOutcome {
   name: string
@@ -16,6 +16,20 @@ export interface CheckOutcome {
 
 function approxEqual(actual: number, expected: number, epsilon: number = 0.5): boolean {
   return Math.abs(actual - expected) <= epsilon
+}
+
+/** The pixels of `image`, row by row: R is opaque red, B is opaque blue and - is anything else. */
+function redAndBlue(image: Image): string {
+  const raw = image.toRawPixelData()
+  const bytes = new Uint8Array(raw.buffer)
+  const [red, blue] = raw.pixelFormat === 'BGRA' ? [2, 0] : [0, 2]
+  const letters = Array.from({ length: raw.width * raw.height }, (_, pixel) => {
+    const [r = 0, g = 0, b = 0, a = 0] = [red, 1, blue, 3].map((channel) => bytes[pixel * 4 + channel])
+    if (a < 250 || g > 60) return '-'
+    if (r > 200 && b < 60) return 'R'
+    return b > 200 && r < 60 ? 'B' : '-'
+  }).join('')
+  return Array.from({ length: raw.height }, (_, row) => letters.slice(row * raw.width, (row + 1) * raw.width)).join('/')
 }
 
 export async function runProgrammaticChecks(
@@ -435,7 +449,34 @@ export async function runProgrammaticChecks(
     const savedPath = await blank.saveToTemporaryFileAsync('png', 100)
     const fromFile = await ImageFactory.loadFromFileAsync(savedPath)
 
+    // One red corner in a blue image shows which way each of them moves the pixels.
+    const redPixel = [255, 0, 0, 255]
+    const bluePixel = [0, 0, 255, 255]
+    const corner = ImageFactory.loadFromRawPixelData({
+      buffer: new Uint8Array([redPixel, bluePixel, bluePixel, bluePixel].flat()).buffer,
+      width: 2,
+      height: 2,
+      pixelFormat: 'RGBA',
+    })
+    const blue = ImageFactory.createBlankImage(3, 3, true, { r: 0, g: 0, b: 1, a: 1 })
+    const pixels = {
+      raw: redAndBlue(corner),
+      png: redAndBlue(ImageFactory.loadFromEncodedImageData(corner.toEncodedImageData('png', 100).buffer)),
+      mirrored: redAndBlue(corner.mirrorHorizontally()),
+      rotated: redAndBlue(corner.rotate(90)),
+      cropped: redAndBlue(corner.crop(0, 0, 1, 2)),
+      rendered: redAndBlue(blue.renderInto(corner.crop(0, 0, 1, 1), 2, 0, 1, 1)),
+    }
+    const pixelsOk =
+      pixels.raw === 'RB/BB' &&
+      pixels.png === 'RB/BB' &&
+      pixels.mirrored === 'BR/BB' &&
+      pixels.rotated === 'BR/BB' &&
+      pixels.cropped === 'R/B' &&
+      pixels.rendered === 'BBR/BBB/BBB'
+
     const imageOk =
+      pixelsOk &&
       raw.width === 16 &&
       raw.height === 12 &&
       roundTrip.width === 16 &&
@@ -457,7 +498,7 @@ export async function runProgrammaticChecks(
     outcomes.push({
       name: 'partB.imageAPI',
       passed: imageOk,
-      detail: `raw=${raw.width}x${raw.height}/${raw.pixelFormat}, rot=${rotated.width}x${rotated.height}, crop=${cropped.width}x${cropped.height}, sym=${symbol.width.toFixed(0)}x${symbol.height.toFixed(0)}, bundled=${bundled.width.toFixed(0)}x${bundled.height.toFixed(0)}, file=${fromFile.width}x${fromFile.height}`,
+      detail: `raw=${raw.width}x${raw.height}/${raw.pixelFormat}, rot=${rotated.width}x${rotated.height}, crop=${cropped.width}x${cropped.height}, sym=${symbol.width.toFixed(0)}x${symbol.height.toFixed(0)}, bundled=${bundled.width.toFixed(0)}x${bundled.height.toFixed(0)}, file=${fromFile.width}x${fromFile.height}, pixels=${JSON.stringify(pixels)}`,
     })
   }
 
