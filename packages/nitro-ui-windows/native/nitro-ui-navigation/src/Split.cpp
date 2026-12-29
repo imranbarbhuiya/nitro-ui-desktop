@@ -189,6 +189,7 @@ struct SplitNative {
   mux::FrameworkElement::SizeChanged_revoker detailSizeChanged;
   mux::UIElement::KeyDown_revoker keyDown;
   mux::FrameworkElement::Loaded_revoker loaded;
+  mux::FrameworkElement::Unloaded_revoker unloaded;
   winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
   /** The element that had focus in a screen that moved and is not shown now, focused again once it shows. */
   winrt::weak_ref<mux::UIElement> rememberedFocus;
@@ -469,6 +470,21 @@ HybridNavigationSplit::HybridNavigationSplit()
       self.moveSidebarFocus({false, false});
     });
   });
+  // Out of the window, the inspector's sheet closes with it, as a stack's sheets do (Stack.cpp). Loaded opens it again.
+  state->unloaded = outer.Unloaded(winrt::auto_revoke, [raw](auto&&, auto&&) {
+    std::weak_ptr<HybridNavigationSplit> weak = raw->owner.lock();
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
+      auto self = weak.lock();
+      if (self == nullptr || SheetHost::inWindow(self->_native->element)) {
+        return;
+      }
+      try {
+        self->closeInspectorSheet();
+      } catch (...) {
+        report();
+      }
+    });
+  });
 
   _native->element = outer;
   _native->surface = outer;
@@ -504,9 +520,7 @@ void HybridNavigationSplit::setPreferredSplitBehavior(SplitBehavior behavior) {
   updateColumns();
   moveSidebarFocus(focus);
   reportDisplayMode();
-  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
-    scheduleUpdate();
-  }
+  replaceInspector();
 }
 
 HybridNavigationSplit::SidebarPlacement HybridNavigationSplit::sidebarPlacement() const {
@@ -525,17 +539,20 @@ void HybridNavigationSplit::setShowsSidebarToggle(bool showsSidebarToggle) {
 void HybridNavigationSplit::setPreferredSidebarWidth(const std::optional<double>& width) {
   _preferredSidebarWidth = width;
   updateColumns();
+  replaceInspector();
 }
 
 void HybridNavigationSplit::setMinimumSidebarWidth(const std::optional<double>& width) {
   _minimumSidebarWidth = width;
   evaluateCollapsed();
   updateColumns();
+  replaceInspector();
 }
 
 void HybridNavigationSplit::setMaximumSidebarWidth(const std::optional<double>& width) {
   _maximumSidebarWidth = width;
   updateColumns();
+  replaceInspector();
 }
 
 void HybridNavigationSplit::setInspectorVisible(bool inspectorVisible) {
@@ -546,11 +563,13 @@ void HybridNavigationSplit::setInspectorVisible(bool inspectorVisible) {
 void HybridNavigationSplit::setPreferredInspectorWidth(const std::optional<double>& width) {
   _preferredInspectorWidth = width;
   updateColumns();
+  replaceInspector();
 }
 
 void HybridNavigationSplit::setMinimumDetailWidth(const std::optional<double>& width) {
   _minimumDetailWidth = width;
   evaluateCollapsed();
+  replaceInspector();
 }
 
 double HybridNavigationSplit::sidebarColumnWidth() const {
@@ -577,9 +596,7 @@ void HybridNavigationSplit::attachTo(const std::shared_ptr<renderer::HybridViewC
 }
 
 void HybridNavigationSplit::removeFromParent() {
-  if (auto sheet = std::move(_inspectorSheet)) {
-    sheet->close(false, [sheet] {});
-  }
+  closeInspectorSheet();
 }
 
 ListenerSubscription HybridNavigationSplit::addOnCollapsedChangedListener(const Callback<void(bool)>& listener) {
@@ -711,10 +728,8 @@ void HybridNavigationSplit::removeChildElement(uint32_t, WinView& child) {
       pane->clear();
     }
   }
-  if (_inspectorSheet != nullptr && mux::Media::VisualTreeHelper::GetParent(child.native().element) != nullptr &&
-      SheetHost::sheetLayer(child.native().element) > 0) {
-    auto sheet = std::move(_inspectorSheet);
-    sheet->close(false, [sheet] {});
+  if (_inspectorSheet != nullptr && _sheetScreen.lock().get() == &child) {
+    closeInspectorSheet();
   }
   detach(child.native().element);
 }
@@ -828,6 +843,18 @@ bool HybridNavigationSplit::inspectorFits() const {
   return _width <= 0 || _width - sidebar - inspectorColumnWidth() - 1 >= minimumDetail();
 }
 
+void HybridNavigationSplit::replaceInspector() {
+  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
+    scheduleUpdate();
+  }
+}
+
+void HybridNavigationSplit::closeInspectorSheet() {
+  if (auto sheet = std::move(_inspectorSheet)) {
+    sheet->close(false, [sheet] {});
+  }
+}
+
 void HybridNavigationSplit::updateInspector() {
   auto& state = splitNative(*_native);
   const auto all = screens();
@@ -848,9 +875,7 @@ void HybridNavigationSplit::updateInspector() {
   _inspectorFitted = inspectorFits();
   if (!_collapsed && _inspectorFitted) {
     // In its column: a sheet it was in closes without taking it along.
-    if (auto sheet = std::move(_inspectorSheet)) {
-      sheet->close(false, [sheet] {});
-    }
+    closeInspectorSheet();
     state.inspectorPane.show(inspector);
     updateColumns();
     return;
@@ -879,6 +904,7 @@ void HybridNavigationSplit::updateInspector() {
   });
   std::weak_ptr<HybridNavigationScreen> weakScreen = inspector;
   _inspectorSheet = sheet;
+  _sheetScreen = inspector;
   sheet->show(
       inspector->native().element,
       [weakScreen](double width, double height) {
@@ -994,10 +1020,7 @@ void HybridNavigationSplit::frameChanged() {
 void HybridNavigationSplit::sizeChanged(double width) {
   _width = width;
   evaluateCollapsed();
-  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
-    // The inspector moves between its column and a sheet.
-    scheduleUpdate();
-  }
+  replaceInspector();
 }
 
 void HybridNavigationSplit::evaluateCollapsed() {
@@ -1027,9 +1050,7 @@ void HybridNavigationSplit::setSidebarHidden(bool hidden) {
   updateBar();
   moveSidebarFocus(focus);
   reportDisplayMode();
-  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
-    scheduleUpdate();
-  }
+  replaceInspector();
 }
 
 HybridNavigationSplit::SidebarFocus HybridNavigationSplit::sidebarFocus() const {

@@ -140,6 +140,10 @@ private:
   void evaluateCollapsed();
   /** Whether the inspector's column leaves the detail its minimum width. */
   bool inspectorFits() const;
+  /** Schedules the move between its column and a sheet when a width changed whether the column fits. */
+  void replaceInspector();
+  /** At once, without animation. */
+  void closeInspectorSheet();
   void setCollapsed(bool collapsed);
   void setSidebarHidden(bool hidden);
   /** Whether the sidebar is over the detail, and whether focus is in it: taken before a change, for moveSidebarFocus. */
@@ -190,6 +194,8 @@ private:
   /** Whether the screens were placed with the split in the window: the details there on mount are not newly shown. */
   bool _placedInWindow = false;
   std::shared_ptr<renderer::SheetHost> _inspectorSheet;
+  /** The screen `_inspectorSheet` shows. */
+  std::weak_ptr<HybridNavigationScreen> _sheetScreen;
   std::shared_ptr<std::map<int, Callback<void(double)>>> _popListeners;
   std::shared_ptr<std::map<int, Callback<void(bool)>>> _collapsedListeners;
   std::shared_ptr<std::map<int, Callback<void(SplitDisplayMode)>>> _displayModeListeners;
