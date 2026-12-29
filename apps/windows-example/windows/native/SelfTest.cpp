@@ -17266,8 +17266,7 @@ private:
       if (!window || !toolbar) return finish();
       waitUntil([toolbar] { return toolbar.ActualHeight() > 0; }, [this, window, finish](bool laidOut) {
         record("desktop controls: the toolbar is laid out", laidOut, waited(laidOut));
-        checkControlPictures(window, [this, window, finish] {
-          HybridWindow::setThemeOverride(std::nullopt);
+        checkControlPictures(window, "desktop-controls", [this, window, finish] {
           const auto all = std::make_shared<std::vector<selftest::controls::Check>>(selftest::controls::checks());
           checkControlChanges(window, all, 0, false, [this, window, all, finish] {
             checkSourceListKeys(window, [this, window, all, finish] {
@@ -17289,7 +17288,7 @@ private:
     });
   }
 
-  void controlPicture(HWND window, const char* name, Done next) {
+  void controlPicture(HWND window, const std::string& name, Done next) {
     if (_screenshots.empty()) return next();
     // The theme's colors fade in.
     AppHost::after(400, [this, window, name, next] {
@@ -17297,12 +17296,15 @@ private:
     });
   }
 
-  /** Every control in light, then in dark mode, as pictures to look at. */
-  void checkControlPictures(HWND window, Done done) {
+  /** The window in light, then in dark mode, as pictures `name`-light.png and `name`-dark.png to look at. */
+  void checkControlPictures(HWND window, const std::string& name, Done done) {
     HybridWindow::setThemeOverride(false);
-    controlPicture(window, "desktop-controls-light.png", [this, window, done] {
+    controlPicture(window, name + "-light.png", [this, window, name, done] {
       HybridWindow::setThemeOverride(true);
-      controlPicture(window, "desktop-controls-dark.png", done);
+      controlPicture(window, name + "-dark.png", [done] {
+        HybridWindow::setThemeOverride(std::nullopt);
+        done();
+      });
     });
   }
 
@@ -17677,7 +17679,7 @@ private:
         picker.Time(std::chrono::hours(9) + std::chrono::minutes(30));
         next();
       };
-      const auto picture = [this, window](Done next) { checkEdgePictures(window, next); };
+      const auto picture = [this, window](Done next) { checkControlPictures(window, "desktop-control-edges", next); };
       const auto run = std::make_shared<std::vector<Step>>(std::vector<Step>{
           types("a combo box keeps text that is no item, and submits it once", L"Free combo", L"Something", "Something", "free=\"Something\"|sent=Something|"),
           types("a combo box with such text can be focused and left", L"Free combo", L"", "Something", ""),
@@ -17839,17 +17841,6 @@ private:
         }
       };
       (*next)(0);
-    });
-  }
-
-  void checkEdgePictures(HWND window, Done done) {
-    HybridWindow::setThemeOverride(false);
-    controlPicture(window, "desktop-control-edges-light.png", [this, window, done] {
-      HybridWindow::setThemeOverride(true);
-      controlPicture(window, "desktop-control-edges-dark.png", [done] {
-        HybridWindow::setThemeOverride(std::nullopt);
-        done();
-      });
     });
   }
 
