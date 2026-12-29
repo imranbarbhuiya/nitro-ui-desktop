@@ -83,15 +83,7 @@ final class HybridListView: HybridListViewSpec {
     guard offset.isFinite else {
       throw RuntimeError("List refresh indicator offset must be finite.")
     }
-    let tintColor: NSColor?
-    if let tint {
-      guard let rgba = UInt32(exactly: tint) else {
-        throw RuntimeError("Invalid refresh indicator color.")
-      }
-      tintColor = NSColor(rgba: rgba)
-    } else {
-      tintColor = nil
-    }
+    let tintColor = try tint.map(NSColor.init(rgba:))
     self.onRefresh = onRefresh
     view.updateRefreshIndicator(
       configured: true,

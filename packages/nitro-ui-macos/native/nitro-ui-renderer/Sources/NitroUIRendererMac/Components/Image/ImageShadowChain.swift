@@ -42,7 +42,7 @@ final class ImageShadowChain {
           shadow.standardDeviation >= 0 else {
       throw RuntimeError("Drop shadows require finite offsets and a nonnegative standard deviation.")
     }
-    return try resolvedShadowColor(shadow.color)
+    return try NSColor(rgba: shadow.color).cgColor
   }
 
   func updateAnimated(_ nextOptions: [DropShadowOptions], session: HybridAnimator) throws {

@@ -377,9 +377,7 @@ final class HybridLabel: HybridLabelSpec {
           throw RuntimeError("iosRenderer \"core-text\" draws a single line. Set numberOfLines to 1 or use the \"label\" renderer.")
         }
       }
-      guard let rgba = UInt32(exactly: color) else {
-        throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
-      }
+      let rgba = try UInt32(validRGBA: color)
       if let lineHeight {
         guard lineHeight.isFinite && lineHeight > 0 else {
           throw RuntimeError("lineHeight must be a positive, finite number.")

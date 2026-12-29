@@ -26,13 +26,6 @@ func transferShadowContentStyle(from source: FlippedView, to destination: Flippe
   }
 }
 
-func resolvedShadowColor(_ value: Double) throws -> CGColor {
-  guard let rgba = UInt32(exactly: value) else {
-    throw RuntimeError("Shadow colors must be unsigned 0xRRGGBBAA integers.")
-  }
-  return NSColor(rgba: rgba).cgColor
-}
-
 struct BoxShadowGeometry: Equatable {
   let bounds: CGRect
   let borderWidth: CGFloat
@@ -80,7 +73,7 @@ final class NativeBoxShadow {
           options.blurRadius.isFinite, options.blurRadius >= 0 else {
       throw RuntimeError("Box shadows require finite lengths and a nonnegative blur radius.")
     }
-    return try resolvedShadowColor(options.color)
+    return try NSColor(rgba: options.color).cgColor
   }
 
   /// Takes `nextOptions` and their `validatedColor`.

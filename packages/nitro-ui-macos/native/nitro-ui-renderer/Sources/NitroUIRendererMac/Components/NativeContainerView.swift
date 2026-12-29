@@ -127,12 +127,7 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
     guard colors.count >= 2 else {
       throw RuntimeError("Linear gradients require at least two colors.")
     }
-    let nativeColors = try colors.map { value -> CGColor in
-      guard let rgba = UInt32(exactly: value) else {
-        throw RuntimeError("Gradient colors must be integers in 0xRRGGBBAA format.")
-      }
-      return NSColor(rgba: rgba).cgColor
-    }
+    let nativeColors = try colors.map { try NSColor(rgba: $0).cgColor }
 
     let nativeLocations: [NSNumber]?
     if let locations = gradient.locations {

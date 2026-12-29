@@ -82,18 +82,7 @@ public extension View {
   }
 
   func setBackgroundColor(color: Double?) throws {
-    let nsColor: NSColor?
-    if let color {
-      guard let rgba = UInt32(exactly: color) else {
-        throw RuntimeError(
-          "Invalid background color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-        )
-      }
-      nsColor = NSColor(rgba: rgba)
-    } else {
-      nsColor = nil
-    }
-
+    let nsColor = try color.map(NSColor.init(rgba:))
     let apply: () -> Void = {
       if let flipped = self.view as? FlippedView {
         flipped.nitroBackgroundColor = nsColor
@@ -228,18 +217,7 @@ public extension View {
   }
 
   func setBorderColor(color: Double?) throws {
-    let nsColor: NSColor?
-    if let color {
-      guard let rgba = UInt32(exactly: color) else {
-        throw RuntimeError(
-          "Invalid border color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-        )
-      }
-      nsColor = NSColor(rgba: rgba)
-    } else {
-      nsColor = nil
-    }
-
+    let nsColor = try color.map(NSColor.init(rgba:))
     let content = styledContent
     let apply: () -> Void = {
       if let flipped = content as? FlippedView {
