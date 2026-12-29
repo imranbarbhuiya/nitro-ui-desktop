@@ -10,10 +10,6 @@ See [PARITY.md](../../packages/nitro-ui-macos/PARITY.md) for the complete NitroU
 
 Run from this directory (`apps/macos-example`) or with `bun run --cwd apps/macos-example <script>`:
 
-- **Step 0 link test** (starts Hermes + Nitro + Starlight layout and calls `core.Platform` and `core.Performance`):
-  ```sh
-  bun run step0
-  ```
 - **Build the `.app` bundle** (runs `nitro-ui-macos build`, assembling `macos/build/<config>/NitroUIExample.app`):
   ```sh
   bun run build
