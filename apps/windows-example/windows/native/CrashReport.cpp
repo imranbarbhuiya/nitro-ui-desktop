@@ -98,8 +98,6 @@ struct ThreadState {
   Thrown lastThrow;
   /** Set while this thread prints a report: a crash in the report itself goes on unreported. */
   bool reportingHere = false;
-  /** Set while this thread is in DbgHelp: a fault in there reports no symbols (and takes no lock it holds). */
-  bool inDbgHelp = false;
   /** Until when the report under way waits for DbgHelp (GetTickCount64), 0 when none is. */
   ULONGLONG dbgHelpUntil = 0;
 };
@@ -160,32 +158,23 @@ void loadDbgHelp() {
   loadFunction(module, "MiniDumpWriteDump", dbgHelpFunctions.writeDump);
 }
 
-/**
- DbgHelp for this thread, if it gets it in time: the report under way waits at most until its `dbgHelpUntil` in all, a
- use outside one at most kDbgHelpWaitMs. Not entered on a thread that is in DbgHelp already.
- */
+/** DbgHelp for this thread, only inside a Report, which waits for it at most until its `dbgHelpUntil` in all. */
 struct DbgHelpUse {
   ThreadState* state = threadState();
   bool entered = false;
   DbgHelpUse() {
-    if (state == nullptr || state->inDbgHelp) {
-      return;
-    }
-    const ULONGLONG until = state->dbgHelpUntil != 0 ? state->dbgHelpUntil : GetTickCount64() + kDbgHelpWaitMs;
     while (!TryEnterCriticalSection(&dbgHelp)) {
-      if (GetTickCount64() >= until) {
+      if (GetTickCount64() >= state->dbgHelpUntil) {
         // Given up: the rest of this report does not wait again.
         state->dbgHelpUntil = 1;
         return;
       }
       Sleep(5);
     }
-    state->inDbgHelp = true;
     entered = true;
   }
   ~DbgHelpUse() {
     if (entered) {
-      state->inDbgHelp = false;
       LeaveCriticalSection(&dbgHelp);
     }
   }
@@ -273,7 +262,7 @@ std::wstring exeDirectory() {
 
 /**
  Symbols for the frames' function names and lines, looking for PDBs next to the exe only (no symbol server). Inside a
- DbgHelpUse; tried once (a fault inside SymInitialize does not come back here: `inDbgHelp`).
+ DbgHelpUse; tried once (a fault inside SymInitialize does not come back here: `reportingHere`).
  */
 bool symbolsReady() {
   static bool tried = false;
