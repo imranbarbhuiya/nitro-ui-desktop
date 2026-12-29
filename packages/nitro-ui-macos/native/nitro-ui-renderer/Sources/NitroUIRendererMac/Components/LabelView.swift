@@ -354,13 +354,6 @@ final class LabelView: FlippedView {
     }
   }
 
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    if !renderedText.isEmpty {
-      markContentDirty()
-    }
-  }
-
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     let scale = currentBackingScale()

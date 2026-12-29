@@ -1320,7 +1320,10 @@ final class SelfTestRunner {
       if let row41, let row41Wrapper {
         row41Wrapper.isHidden = true
         row41.layer?.contents = nil
-        row41.viewDidChangeEffectiveAppearance()
+        // A size change marks the label's content dirty.
+        let size = row41.frame.size
+        row41.setFrameSize(NSSize(width: size.width + 1, height: size.height))
+        row41.setFrameSize(size)
         await waitForFrame()
         let blankWhileHidden = row41.layer?.contents == nil
         row41Wrapper.isHidden = false
