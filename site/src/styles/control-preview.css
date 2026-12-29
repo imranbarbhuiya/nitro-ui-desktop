@@ -1194,10 +1194,6 @@
 	outline: none;
 }
 
-.mac-menu-item[aria-disabled='true'] {
-	opacity: 0.4;
-}
-
 .mac-menu-check {
 	display: inline-grid;
 	width: 14px;

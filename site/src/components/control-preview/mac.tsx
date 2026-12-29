@@ -53,7 +53,6 @@ export interface MenuEntry {
 	id: string;
 	label: string;
 	symbolName?: string;
-	disabled?: boolean;
 	isSeparator?: boolean;
 }
 
@@ -102,7 +101,7 @@ export function MacMenu({
 	const ref = useDismiss(onClose);
 
 	useEffect(() => {
-		ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
+		ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
 	}, [ref]);
 
 	return (
@@ -112,11 +111,9 @@ export function MacMenu({
 					<div className="mac-menu-sep" key={item.id} role="separator" />
 				) : (
 					<button
-						aria-disabled={item.disabled}
 						className="mac-menu-item"
 						key={item.id}
 						onClick={() => {
-							if (item.disabled) return;
 							onChoose(item.id, index);
 							onClose();
 						}}
