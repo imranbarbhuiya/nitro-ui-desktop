@@ -13942,11 +13942,11 @@ private:
     return {};
   }
 
-  /** What the escape target holds besides its own file: anything an image save made through the junction. */
-  static std::vector<std::string> escapeTargetExtras() {
+  /** What `folder`, in the escape target, holds besides its own file: anything an image save made through a junction. */
+  static std::vector<std::string> escapeTargetExtras(const std::filesystem::path& folder) {
     std::vector<std::string> extras;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(escapeTarget(), error)) {
+    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
       if (entry.path().filename() != L"outside.png") {
         extras.push_back(winrt::to_string(entry.path().filename().wstring()));
       }
@@ -14156,12 +14156,8 @@ private:
            "bitmap " + sizeText(shownSize("img:fallback")));
     record("images: loaders decode on the thread pool, never on the UI thread", stats.decodes > statsBefore.decodes && stats.decodesOnUIThread == 0,
            format("%zu decodes, %zu on the UI thread; load ran %zu times", stats.decodes, stats.decodesOnUIThread, stats.loads));
-    const auto extras = escapeTargetExtras();
-    std::string made;
-    for (const auto& name : extras) {
-      made += (made.empty() ? "" : ", ") + name;
-    }
-    record("images: nothing was made outside the app's folders through the junction", extras.empty(), extras.empty() ? "nothing" : made);
+    const auto extras = escapeTargetExtras(escapeTarget());
+    record("images: nothing was made outside the app's folders through the junction", extras.empty(), extras.empty() ? "nothing" : joined(extras));
 
     // An 800x600 image at its original size, tinted on the thread pool (over 512x512 pixels).
     auto* bigTint = taggedImage("img:bigTint");
@@ -14400,13 +14396,7 @@ private:
         [this, done, name, restore, targetImages, actError](bool met) {
           const std::string result = probeString("images.linked");
           restore();
-          std::vector<std::string> written;
-          std::error_code error;
-          for (const auto& entry : std::filesystem::directory_iterator(targetImages, error)) {
-            if (entry.path().filename() != L"outside.png") {
-              written.push_back(winrt::to_string(entry.path().filename().wstring()));
-            }
-          }
+          const auto written = escapeTargetExtras(targetImages);
           const auto saveAt = result.find("; save: ");
           const bool readRefused = saveAt != std::string::npos && result.substr(0, saveAt).find("is refused") != std::string::npos;
           const bool saveRefused = saveAt != std::string::npos && result.find("is refused", saveAt) != std::string::npos;
