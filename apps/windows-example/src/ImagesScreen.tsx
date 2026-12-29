@@ -272,7 +272,6 @@ export function ImagesScreen() {
   useEffect(() => {
     probeActions.imagesStart = (port = 0, rawHeadersPort = 0) => {
       configureTestServer(port, rawHeadersPort)
-      probeState.images.shown = true
       const loaders = remoteLoaders()
       setRemote(loaders)
       runImageChecks(loaders)

@@ -27,12 +27,10 @@ export function ScrollScreen() {
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const onScroll = useCallback((event: ScrollEvent) => {
     probeState.scroll.events++
-    probeState.scroll.x = event.contentOffset.x
     probeState.scroll.y = event.contentOffset.y
     setOffset(event.contentOffset)
   }, [])
   const onRowScroll = useCallback((event: ScrollEvent) => {
-    probeState.scroll.rowEvents++
     probeState.scroll.rowX = event.contentOffset.x
   }, [])
 

@@ -193,7 +193,6 @@ export function InputScreen() {
   // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.
   const clearAndPresent = useMemo(
     () => () => {
-      probeState.input.clearAndPresent++
       try {
         rowInputRef.current?.setText('')
         const sheet = new ViewController()
