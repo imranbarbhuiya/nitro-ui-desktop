@@ -37,11 +37,6 @@ final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
 
   func setHtml(html: String, fallbackText: String?) throws {
     pasteboard.clearContents()
-    var types: [NSPasteboard.PasteboardType] = [.html]
-    if fallbackText != nil {
-      types.append(.string)
-    }
-    pasteboard.declareTypes(types, owner: nil)
     pasteboard.setString(html, forType: .html)
     if let fallbackText {
       pasteboard.setString(fallbackText, forType: .string)
@@ -67,7 +62,6 @@ final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
     if let tiffData = image.nsImage.tiffRepresentation,
        let rep = NSBitmapImageRep(data: tiffData),
        let pngData = rep.representation(using: .png, properties: [:]) {
-      pasteboard.declareTypes([.png, .tiff], owner: nil)
       pasteboard.setData(pngData, forType: .png)
       pasteboard.setData(tiffData, forType: .tiff)
       return
