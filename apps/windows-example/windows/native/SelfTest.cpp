@@ -10713,17 +10713,15 @@ private:
             *press = [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, site, presses, press] {
               ++*presses;
               postKey(site, VK_PRIOR);
-              auto still = std::make_shared<std::pair<double, int>>(-1.0, 0);
+              auto settle = std::make_shared<Settle>(-1);
               waitUntil(
-                  [still] {
+                  [settle] {
                     auto* list = listOfCount(300);
                     if (list == nullptr) {
                       return false;
                     }
                     const auto metrics = list->metrics();
-                    still->second = metrics.offset == still->first ? still->second + 1 : 0;
-                    still->first = metrics.offset;
-                    return still->second >= 3 && !metrics.moving && listSettled(list) && !metrics.fillScheduled;
+                    return settle->settled(metrics.offset) && !metrics.moving && listSettled(list) && !metrics.fillScheduled;
                   },
                   [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, presses, press](bool stopped) {
                     auto* list = listOfCount(300);
@@ -11341,16 +11339,10 @@ private:
   // ------------------------------------------------------------------------------------------- List: the user's scrolling
   /** The rows in view stopped moving: the long list's offset is the same over three polls, and it settled. */
   static std::function<bool()> listStill() {
-    auto last = std::make_shared<std::pair<double, int>>(-1.0, 0);
-    return [last] {
+    auto settle = std::make_shared<Settle>(-1);
+    return [settle] {
       auto* list = bigList();
-      if (list == nullptr) {
-        return false;
-      }
-      const double offset = list->metrics().offset;
-      last->second = offset == last->first ? last->second + 1 : 0;
-      last->first = offset;
-      return last->second >= 3 && listSettled(list);
+      return list != nullptr && settle->settled(list->metrics().offset) && listSettled(list);
     };
   }
 
