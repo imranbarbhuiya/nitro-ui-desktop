@@ -41,17 +41,11 @@ describe('parseSigning', () => {
 })
 
 describe('signCommand', () => {
-  test('sign with SHA-256 by thumbprint from the user store, and an RFC 3161 timestamp when given', () => {
+  test('sign with SHA-256 by thumbprint from the user store (no .pfx or password), and an RFC 3161 timestamp when given', () => {
     expect(signCommand({ signtool: 'signtool.exe', file: 'a.msix', thumbprint: 'AB', timestampUrl: 'http://ts.example' })).toEqual([
       'signtool.exe', 'sign', '/fd', 'SHA256', '/s', 'My', '/sha1', 'AB', '/tr', 'http://ts.example', '/td', 'SHA256', 'a.msix',
     ])
     expect(signCommand({ signtool: 'signtool.exe', file: 'a.exe', thumbprint: 'AB' })).toEqual(['signtool.exe', 'sign', '/fd', 'SHA256', '/s', 'My', '/sha1', 'AB', 'a.exe'])
-  })
-
-  test('never put a password or a .pfx on the command line', () => {
-    const command = signCommand({ signtool: 'signtool.exe', file: 'a.exe', thumbprint: 'AB' })
-    expect(command).not.toContain('/p')
-    expect(command).not.toContain('/f')
   })
 })
 
@@ -230,8 +224,6 @@ describe('import record', () => {
     expect(parseImportRecord(JSON.stringify({ imports: [{ thumbprints: [SIGNER.toLowerCase(), "x'; Remove-Item C:\\"], intermediates: [INTERMEDIATE, 'nope'], publicParts: ['MIIB', 'not base64!'] }, { thumbprints: [] }] }))).toEqual([
       { thumbprints: [SIGNER], intermediates: [INTERMEDIATE], publicParts: ['MIIB'] },
     ])
-    // A record written before intermediates were recorded.
-    expect(parseImportRecord(JSON.stringify({ imports: [{ thumbprints: [SIGNER], publicParts: [] }] }))).toEqual([{ thumbprints: [SIGNER], intermediates: [], publicParts: [] }])
     expect(parseImportRecord(JSON.stringify({ imports: [{ pid: 42, thumbprints: [SIGNER] }, { pid: 'x', thumbprints: [SIGNER] }, { pid: -1, thumbprints: [SIGNER] }] }))).toEqual([
       { pid: 42, thumbprints: [SIGNER], intermediates: [], publicParts: [] },
       { thumbprints: [SIGNER], intermediates: [], publicParts: [] },
@@ -253,10 +245,10 @@ describe('import record', () => {
     expect(ownerRunning(entry, new Map([[7, 1_090_000]]))).toBe(false)
     expect(ownerRunning(entry, new Map())).toBe(false)
     expect(ownerRunning({ ...entry, pid: undefined }, new Map([[7, 1_000_000]]))).toBe(false)
-    // Written by an earlier version, without a start time: by the ID alone, and never this process's own.
-    const { started: _, ...legacy } = entry
-    expect(ownerRunning(legacy, new Map([[7, 5]]), 9)).toBe(true)
-    expect(ownerRunning(legacy, new Map([[7, 5]]), 7)).toBe(false)
+    // Without a start time, which Windows did not give: by the ID alone, and never this process's own.
+    const { started: _, ...unstarted } = entry
+    expect(ownerRunning(unstarted, new Map([[7, 5]]), 9)).toBe(true)
+    expect(ownerRunning(unstarted, new Map([[7, 5]]), 7)).toBe(false)
   })
 
   test('remove what ended runs left, but never a certificate that a running package names, nor put its public copy back', () => {
@@ -271,6 +263,14 @@ describe('import record', () => {
       { entry: live, running: true },
       {
         entry: dead,
+        running: false,
+        remove: { thumbprints: [c], intermediates: [SIGNER], publicParts: [partC] },
+        keep: { pid: 2, started: 20, thumbprints: [a], intermediates: [INTERMEDIATE], publicParts: [partA] },
+      },
+      { entry: gone, running: false, remove: { thumbprints: [c], intermediates: [], publicParts: [] } },
+    ])
+  })
+
   // Windows has no permission bits to make a file unreadable with.
   test.skipIf(process.platform === 'win32')('is not taken for empty when it cannot be read', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'nitro-signing-'))
@@ -282,14 +282,6 @@ describe('import record', () => {
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
-  })
-
-        running: false,
-        remove: { thumbprints: [c], intermediates: [SIGNER], publicParts: [partC] },
-        keep: { pid: 2, started: 20, thumbprints: [a], intermediates: [INTERMEDIATE], publicParts: [partA] },
-      },
-      { entry: gone, running: false, remove: { thumbprints: [c], intermediates: [], publicParts: [] } },
-    ])
   })
 
   test('touch neither the store nor the record when there is nothing to import', async () => {

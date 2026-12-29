@@ -503,8 +503,8 @@ const START_TIME_TOLERANCE_MS = 1000
 
 /**
  * Whether the `package` that wrote an entry still runs: a process with its ID runs, and started when the entry says
- * (an ID Windows has given to another process since does not count). An entry with no start time (written by an
- * earlier version) goes by the ID alone.
+ * (an ID Windows has given to another process since does not count). An entry with no start time (Windows
+ * did not give it) goes by the ID alone.
  */
 export function ownerRunning(entry: RecordedImport, startTimes: ReadonlyMap<number, number>, self = process.pid): boolean {
   if (entry.pid === undefined) return false

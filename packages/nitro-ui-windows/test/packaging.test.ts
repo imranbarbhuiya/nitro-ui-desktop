@@ -262,7 +262,7 @@ describe('build output', () => {
     expect(outputStampProblem({ ...current, files: { ...files, 'main.hbc': '00' } }, current, 'App.exe')).toContain('main.hbc changed')
     expect(outputStampProblem({ ...current, files: { 'ExampleApp.exe': 'aa', 'main.hbc': 'bb' } }, current, 'App.exe')).toContain('assets/font.ttf is new since the build')
     expect(outputStampProblem({ ...current, files: { ...files, 'assets/old.png': 'dd' } }, current, 'App.exe')).toContain('assets/old.png is gone since the build')
-    // A record from before files were recorded (the executable's hash only) does not match.
+    // A record that lists no files does not match.
     expect(outputStampProblem({ cli: '0.4.0', windowsAppSdk: current.windowsAppSdk, config: current.config, executable: 'aa' }, current, 'App.exe')).toContain('are new since the build')
     expect(outputStampProblem({ ...current, cli: '0.3.0' }, current, 'App.exe')).toEndWith('Run `nitro-ui-windows package` without --skip-build.')
   })
