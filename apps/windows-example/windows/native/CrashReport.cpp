@@ -37,6 +37,7 @@
 // error reported through RoReportUnhandledError is not settled, and the report must change nothing.
 
 #include <NitroWindows/AppHost.hpp>
+#include "CrashReport.hpp"
 #include "TestArguments.hpp"
 #include <dbghelp.h>
 #include <winrt/Microsoft.UI.Xaml.h>
@@ -678,4 +679,57 @@ bool install() {
 
 const bool installed = install();
 
+/** The frames of `thread`, suspended while they are read: nothing here may take a lock it could hold (the heap's). */
+USHORT framesOf(HANDLE thread, void** frames) {
+  CONTEXT context{};
+  context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+  if (SuspendThread(thread) == static_cast<DWORD>(-1)) {
+    return 0;
+  }
+  USHORT count = 0;
+  if (GetThreadContext(thread, &context)) {
+#if defined(_M_ARM64)
+    auto& at = context.Pc;
+#else
+    auto& at = context.Rip;
+#endif
+    while (at != 0 && count < kMostFrames) {
+      frames[count++] = reinterpret_cast<void*>(at);
+      DWORD64 base = 0;
+      const auto function = RtlLookupFunctionEntry(at, &base, nullptr);
+      if (function != nullptr) {
+        void* handlerData = nullptr;
+        DWORD64 establisher = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, at, function, &context, &handlerData, &establisher, nullptr);
+      } else if (count == 1) {
+        // A leaf function has no entry: its return address is where the call left it.
+#if defined(_M_ARM64)
+        at = context.Lr;
+#else
+        at = *reinterpret_cast<DWORD64*>(context.Rsp);
+        context.Rsp += sizeof(DWORD64);
+#endif
+      } else {
+        break;
+      }
+    }
+  }
+  ResumeThread(thread);
+  return count;
+}
+
 } // namespace
+
+void nitro_example::printStackOf(HANDLE thread) {
+  if (!installed) {
+    return;
+  }
+  void* frames[kMostFrames];
+  const USHORT count = framesOf(thread, frames);
+  const DbgHelpUse use;
+  const bool symbols = use.entered && symbolsReady();
+  for (USHORT index = 0; index < count; ++index) {
+    std::printf("NITRO_STALL_FRAME %s\n", frameText(frames[index], symbols).c_str());
+  }
+  std::fflush(stdout);
+}

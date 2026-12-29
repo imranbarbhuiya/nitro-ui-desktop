@@ -14,6 +14,7 @@
 //
 // An installed MSIX gets none of its launcher's environment: there, pass these variables as launch arguments,
 // `--nitro-test-env NAME=VALUE` (TestArguments.hpp).
+#include "CrashReport.hpp"
 #include "DesktopControls.hpp"
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
@@ -920,6 +921,77 @@ struct Injection {
   Outcome outcome = Outcome::Injected;
   std::string detail;
   std::vector<double> sent;
+};
+
+/** A gap between two injected frames that counts as late: about eight times what the UI thread's timer gives them. */
+constexpr double kLateFrameMs = 250;
+
+/**
+ Windows ends an injected contact that gets no new frame for a while, and the next frame starts another one: one drag
+ becomes two. The gap (ms) between frames sent at `sent` in which the contact was `released` that way, or 0 when it was
+ not: no frame was late, or the release did not come around the late one.
+ */
+double lateFrameThatLifted(const std::vector<double>& sent, double released) {
+  for (size_t index = 1; index + 1 < sent.size(); ++index) {
+    const double gap = sent[index] - sent[index - 1];
+    if (gap >= kLateFrameMs && released > sent[index - 1] && released < sent[index + 1]) {
+      return gap;
+    }
+  }
+  return 0;
+}
+
+/**
+ Watches from a thread of its own that the UI thread (which makes this) sends its next input frame, and prints the UI
+ thread's stack while a frame is late.
+ */
+class FrameWatch {
+public:
+  FrameWatch() {
+    const HANDLE uiThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, GetCurrentThreadId());
+    _thread = std::thread([this, uiThread] {
+      double last = clockMs();
+      double printed = 0;
+      while (!_stop.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const double now = clockMs();
+        _longestPause.store(std::max(_longestPause.load(), now - last));
+        const double sent = _sent.load();
+        if (uiThread != nullptr && sent != 0 && sent != printed && now - sent >= kLateFrameMs) {
+          printed = sent;
+          std::printf("SELF_TEST_NOTE the UI thread sent no input frame for %.0f ms; it is at:\n", now - sent);
+          nitro_example::printStackOf(uiThread);
+        }
+        // Printing is not a pause.
+        last = clockMs();
+      }
+      if (uiThread != nullptr) {
+        CloseHandle(uiThread);
+      }
+    });
+  }
+  ~FrameWatch() {
+    stop();
+  }
+  void frameSent() {
+    _sent.store(clockMs());
+  }
+  void stop() {
+    _stop.store(true);
+    if (_thread.joinable()) {
+      _thread.join();
+    }
+  }
+  /** The longest the watching thread's own 20 ms sleep took: as long as the UI thread's gap when the whole machine stood still. */
+  double longestPause() const {
+    return _longestPause.load();
+  }
+
+private:
+  std::atomic<bool> _stop{false};
+  std::atomic<double> _sent{0};
+  std::atomic<double> _longestPause{0};
+  std::thread _thread;
 };
 
 /** Synthetic pointer frames for one device, injected 16 ms apart: each frame has every contact's state. */
@@ -2962,17 +3034,19 @@ private:
 
   /**
    Runs `script`, then `then(next)` checks the result (`_injection` has when each frame went out) and runs `next`. A
-   covered window skips the check named `name` and a failing injection API fails it; `next` runs either way.
+   covered window skips the check named `name` and a failing injection API fails it; `next` runs either way. `sent` is
+   called as `inject` does.
    */
-  void gestureStep(const std::string& name, PointerScript script, Done next, std::function<void(Done)> then) {
-    inject(std::move(script), [this, name, next, then](Injection injection) {
+  void gestureStep(const std::string& name, PointerScript script, Done next, std::function<void(Done)> then, std::function<void(size_t)> sent = {}) {
+    const auto done = [this, name, next, then](Injection injection) {
       _injection = injection;
       if (injected(name, injection)) {
         then(next);
       } else {
         next();
       }
-    });
+    };
+    inject(std::move(script), done, std::move(sent));
   }
 
   /** `gestureStep` with mouse input. */
@@ -14719,7 +14793,10 @@ private:
                     [this, done] { checkInputOwnClick(done); });
   }
 
-  /** The pointer events an element sees until stop(), for a check's detail: when, which pointer, where, and handled or not. */
+  /**
+   The pointer events an element sees until stop(), for a check's detail: when, which pointer, when Windows stamped it,
+   where, and handled or not.
+   */
   struct PointerTrace {
     explicit PointerTrace(winrt::Microsoft::UI::Xaml::UIElement traced) : element(std::move(traced)) {
       using winrt::Microsoft::UI::Xaml::UIElement;
@@ -14730,10 +14807,16 @@ private:
                                                                                        {UIElement::PointerCanceledEvent(), "canceled"}};
       namespace input = winrt::Microsoft::UI::Xaml::Input;
       for (const auto& [event, kind] : kinds) {
-        handlers.emplace_back(event, winrt::box_value(input::PointerEventHandler([events = events, kind = kind](auto&&, const input::PointerRoutedEventArgs& args) {
+        handlers.emplace_back(event, winrt::box_value(input::PointerEventHandler([events = events, released = released,
+                                                                                  kind = kind](auto&&, const input::PointerRoutedEventArgs& args) {
                                 const auto point = args.GetCurrentPoint(nullptr);
-                                *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(),
-                                                  point.Position().X, point.Position().Y, args.Handled() ? ", handled" : "", args.IsGenerated() ? ", generated" : "");
+                                const double now = clockMs();
+                                if (*released == 0 && std::string_view(kind) == "released") {
+                                  *released = now;
+                                }
+                                *events += format("%s@%.0f(id %u, frame %u, stamped %.0f, %.0f, %.0f%s%s) ", kind, now, args.Pointer().PointerId(), point.FrameId(),
+                                                  static_cast<double>(point.Timestamp()) / 1000, point.Position().X, point.Position().Y,
+                                                  args.Handled() ? ", handled" : "", args.IsGenerated() ? ", generated" : "");
                               })));
         element.AddHandler(event, handlers.back().second, true);
       }
@@ -14745,6 +14828,8 @@ private:
     }
     winrt::Microsoft::UI::Xaml::UIElement element;
     std::shared_ptr<std::string> events = std::make_shared<std::string>();
+    /** When the element saw its first release (`clockMs`), 0 before. */
+    std::shared_ptr<double> released = std::make_shared<double>(0);
     std::vector<std::pair<winrt::Microsoft::UI::Xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers;
   };
 
@@ -14815,37 +14900,64 @@ private:
                     "nesting.outerTaps", std::move(next));
   }
 
-  /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
-  void checkOuterPan(const std::string& device, bool mouse, Done next) {
+  /**
+   A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. A touch drag
+   that fails because the system lifted its contact while a frame was late is sent again, twice at most (`resent`: how
+   often it was already). With its frames on time it fails at once.
+   */
+  void checkOuterPan(const std::string& device, bool mouse, Done next, int resent = 0) {
     const std::string before = probeString("nesting.outerPan");
     const std::string name = "nesting: a " + device + " drag sideways inside a vertical scroll view pans the view around it";
     const auto start = pointIn(*nestingLine(), 0.2, 0.5);
     const POINT end{start.x + pixels(120), start.y};
     const PointerTrace trace(nestingOuter()->native().element);
-    const auto finish = [trace, next] {
+    const auto resend = std::make_shared<bool>(false);
+    const auto finish = [this, trace, device, mouse, next, resent, resend] {
       trace.stop();
-      next();
+      if (*resend) {
+        checkOuterPan(device, mouse, next, resent + 1);
+      } else {
+        next();
+      }
     };
-    const auto then = [this, name, before, trace](Done next) {
+    const auto watch = mouse ? nullptr : std::make_shared<FrameWatch>();
+    const auto then = [this, name, before, trace, watch, resent, resend](Done next) {
+      if (watch) {
+        watch->stop();
+      }
       waitUntil([before] {
         const auto states = appended("nesting.outerPan", before);
         return states.ends_with("ended") || states.ends_with("cancelled") || states.ends_with("failed");
       },
-                [this, next, name, before, trace](bool met) {
+                [this, next, name, before, trace, watch, resent, resend](bool met) {
                   const auto states = appended("nesting.outerPan", before);
                   const bool passed = met && states.starts_with("began,changed") && states.ends_with("ended");
-                  std::string sent;
-                  for (const double time : _injection.sent) {
-                    sent += format("%.0f ", time);
+                  std::string detail = format("pan states \"%s\"", states.c_str()) + (resent > 0 ? format(", sent again %d times", resent) : "");
+                  if (!passed) {
+                    detail += "; sent at ";
+                    for (const double time : _injection.sent) {
+                      detail += format("%.0f ", time);
+                    }
+                    detail += "; events " + *trace.events;
                   }
-                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *trace.events) + waited(met));
+                  const double gap = passed || !watch ? 0 : lateFrameThatLifted(_injection.sent, *trace.released);
+                  if (gap > 0) {
+                    detail += format("; the system lifted the contact while a frame was %.0f ms late (a thread beside the UI thread: at most %.0f ms)", gap,
+                                     watch->longestPause());
+                  }
+                  if (gap > 0 && resent < 2) {
+                    std::printf("SELF_TEST_NOTE %s: not counted, sent again: %s\n", name.c_str(), detail.c_str());
+                    *resend = true;
+                  } else {
+                    record(name, passed, detail + waited(met));
+                  }
                   next();
                 });
     };
     if (mouse) {
       mouseStep(name, mouseDrag(start, end, 12), finish, then);
     } else {
-      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), finish, then);
+      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), finish, then, [watch](size_t) { watch->frameSent(); });
     }
   }
 
