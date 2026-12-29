@@ -8,6 +8,7 @@
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINavigation/HybridNavigationTabs.hpp>
 #include <NitroUIRenderer/HybridImageLoaderSpec.hpp>
+#include <NitroUIRenderer/HybridImageView.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
 #include <array>
@@ -36,6 +37,15 @@ const std::shared_ptr<renderer::HybridViewController>& HybridNavigationScreen::c
     _viewController->setShownAs(sharedView());
   }
   return _viewController;
+}
+
+void HybridNavigationScreen::setShown(bool shown) {
+  const auto element = _native->element;
+  const bool appears = shown && element.Visibility() == mux::Visibility::Collapsed;
+  element.Visibility(shown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  if (appears) {
+    renderer::HybridImageView::retryFailed(*this);
+  }
 }
 
 void HybridNavigationScreen::setTitle(const std::optional<std::string>& title) {
@@ -673,7 +683,7 @@ void HybridNavigationTabs::applySelection() {
   const auto current = screens();
   const auto selected = static_cast<size_t>(_selectedIndex < 0 ? 0 : _selectedIndex);
   for (size_t index = 0; index < current.size(); ++index) {
-    current[index]->native().element.Visibility(index == selected ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+    current[index]->setShown(index == selected);
   }
   auto items = state.bar.Items();
   if (selected < items.Size()) {

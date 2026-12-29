@@ -617,10 +617,8 @@ void HybridNavigationStack::updateCards(bool animated) {
     }
     return;
   }
-  if (state.timer == nullptr) {
-    for (const auto& screen : desired) {
-      screen->native().element.Visibility(screen == newTop ? mux::Visibility::Visible : mux::Visibility::Collapsed);
-    }
+  for (const auto& screen : desired) {
+    screen->setShown(screen == newTop);
   }
 }
 
@@ -631,7 +629,7 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
   auto& state = stackNative(*_native);
   const auto in = incoming->native().element;
   const auto out = outgoing->native().element;
-  in.Visibility(mux::Visibility::Visible);
+  incoming->setShown(true);
   out.Visibility(mux::Visibility::Visible);
   auto children = _native->panel.Children();
   uint32_t inIndex = 0;

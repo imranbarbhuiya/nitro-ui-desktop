@@ -812,7 +812,7 @@ void HybridNavigationSplit::update() {
       detach(element);
       children.InsertAt(position, element);
     }
-    element.Visibility(screen == details.back() ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+    screen->setShown(screen == details.back());
     screen->controller()->setSize(panel.ActualWidth(), panel.ActualHeight());
     ++position;
   }

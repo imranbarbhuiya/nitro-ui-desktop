@@ -357,6 +357,10 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
         self->cached.reset();
       }
     };
+    // Before the listeners, which run at once for a `load` that failed synchronously: `fail` then clears it again.
+    if (allowCaching) {
+      cached = Cached{target, scale, result, nullptr};
+    }
     input.addOnResolvedListener([weak, token, result, settled, target, scale](const LoadedSource& value) {
       if (value.image != nullptr) {
         // As on iOS: an Image is shown as it is (nothing to decode), and a caller-supplied Image is asked for again next
@@ -375,9 +379,6 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
       startDecode(id, value.bytes, value.resource, target, scale);
     });
     input.addOnRejectedListener(fail);
-    if (allowCaching) {
-      cached = Cached{target, scale, result, nullptr};
-    }
     return result;
   }
 };
@@ -485,6 +486,7 @@ void HybridImageLoader::requestImage(HybridImageView& view, bool clearOnMiss) {
   result.addOnRejectedListener([weakView, request](const std::exception_ptr& error) {
     if (auto target = weakView.lock(); target != nullptr && target->currentRequest() == request) {
       failureCount++;
+      target->requestFailed();
       report(error);
     }
   });
@@ -614,6 +616,57 @@ void HybridImageView::afterUpdate() {
   }
   _needsImageUpdate = false;
   updateImage();
+}
+
+namespace {
+
+struct FailedRequest {
+  std::weak_ptr<HybridImageView> view;
+  uint64_t request;
+
+  /** The view, unless it is gone or asked again since. */
+  std::shared_ptr<HybridImageView> current() const {
+    auto alive = view.lock();
+    return alive != nullptr && alive->currentRequest() == request ? alive : nullptr;
+  }
+};
+
+/** UI thread. */
+std::vector<FailedRequest>& failedRequests() {
+  static std::vector<FailedRequest> requests;
+  return requests;
+}
+
+} // namespace
+
+void HybridImageView::requestFailed() {
+  auto& requests = failedRequests();
+  std::erase_if(requests, [](const FailedRequest& failed) { return failed.current() == nullptr; });
+  requests.push_back({std::dynamic_pointer_cast<HybridImageView>(shared_from_this()), _request});
+}
+
+void HybridImageView::retryFailed(WinView& shown) {
+  const mux::DependencyObject screen = shown.native().element;
+  for (const auto& failed : failedRequests()) {
+    const auto view = failed.current();
+    mux::DependencyObject node = view == nullptr ? nullptr : view->_native->element;
+    while (node != nullptr && node != screen) {
+      node = mux::Media::VisualTreeHelper::GetParent(node);
+    }
+    if (node == nullptr) {
+      continue;
+    }
+    // The loader calls JS, and the screen may be shown from inside a React commit.
+    nitro::windows::enqueueOnUIThread([failed] {
+      try {
+        if (const auto view = failed.current(); view != nullptr && view->_loader != nullptr) {
+          view->_loader->requestImage(view);
+        }
+      } catch (...) {
+        report(std::current_exception());
+      }
+    });
+  }
 }
 
 bool HybridImageView::isAttached() {

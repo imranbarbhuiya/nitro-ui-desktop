@@ -86,6 +86,8 @@ public:
   }
   /** The screen's view controller, shown as this screen (its key listeners and `present` go by where the screen is). */
   const std::shared_ptr<renderer::HybridViewController>& controller();
+  /** Shows or collapses the screen where its navigator placed it. Shown again, it asks for its images that failed. */
+  void setShown(bool shown);
   /** The tab title: the title, with the badge in parentheses. */
   std::string tabLabel() const;
   /** The tab icon's pixels, and their density, once `tabBarImage` is decoded (a loader's image when it has loaded). */
