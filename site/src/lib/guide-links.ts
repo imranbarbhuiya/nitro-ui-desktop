@@ -22,8 +22,8 @@ export function rewriteGuideLink(url: string, fromRepoPath: string, kind: 'link'
 }
 
 /**
- * The same rewrite on a guide's Markdown text, for its Markdown copy. Only the URLs change; the rest of the text is
- * kept byte for byte. `origin` makes site links absolute.
+ * The same rewrite on a page's Markdown text, for its Markdown copy. Only the URLs change; the rest of the text is
+ * kept byte for byte. `origin` makes site links absolute, those a page already has as `/docs/...` too.
  */
 export function rewriteGuideMarkdown(markdown: string, fromRepoPath: string, origin: string): string {
 	const edits: { start: number; end: number; text: string }[] = [];
@@ -33,8 +33,8 @@ export function rewriteGuideMarkdown(markdown: string, fromRepoPath: string, ori
 		const end = node.position?.end.offset;
 		if (start === undefined || end === undefined) return;
 		let url = rewriteGuideLink(node.url, fromRepoPath, node.type === 'image' ? 'image' : 'link');
-		if (url === node.url) return;
 		if (url.startsWith('/')) url = new URL(url, origin).href;
+		if (url === node.url) return;
 		const source = markdown.slice(start, end);
 		const at = source.lastIndexOf(node.url);
 		if (at === -1) return;

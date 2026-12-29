@@ -123,7 +123,7 @@ export const docsLlms = llms(source, {
 	// The processed Markdown of a guide still starts with its `#` heading.
 	renderPage: async (page) => {
 		const text = (await page.data.getText('processed')).replace(/^# .*\n+/, '');
-		const body = page.data.collection === 'guides' ? rewriteGuideMarkdown(text, page.data.sourcePath, site.url) : text;
+		const body = rewriteGuideMarkdown(text, page.data.sourcePath, site.url);
 		return `# ${page.data.title}\n\nSource: ${new URL(page.url, site.url).href}\n\n${body}`;
 	},
 });
