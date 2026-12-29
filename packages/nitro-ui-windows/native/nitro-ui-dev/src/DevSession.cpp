@@ -5,6 +5,7 @@
 
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #include <shellapi.h>
 #include <winrt/Windows.Data.Json.h>
 
@@ -110,12 +111,6 @@ std::optional<std::wstring> argument(const wchar_t* name) {
   return value;
 }
 
-std::wstring executableStem() {
-  wchar_t path[MAX_PATH];
-  const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-  return fs::path(std::wstring(path, length)).stem().wstring();
-}
-
 /**
  `%LOCALAPPDATA%\NitroUI\<exe name>\Dev`: the remembered server and the saved bundles. Without LOCALAPPDATA, under
  %TEMP% instead, beside the scripts' folder (`temporaryDirectory`, named apart from it).
@@ -125,12 +120,12 @@ fs::path dataDirectory() {
   if (base.empty()) {
     base = fs::temp_directory_path().wstring();
   }
-  return fs::path(base) / L"NitroUI" / executableStem() / L"Dev";
+  return fs::path(base) / L"NitroUI" / windows::executablePath().stem() / L"Dev";
 }
 
 /** `%TEMP%\NitroUI\<exe name>\DevScripts`: scripts while a runtime maps them. */
 fs::path temporaryDirectory() {
-  return fs::temp_directory_path() / L"NitroUI" / executableStem() / L"DevScripts";
+  return fs::temp_directory_path() / L"NitroUI" / windows::executablePath().stem() / L"DevScripts";
 }
 
 /** The names `temporaryScript` gives: `<hex>-client.js` and `<hex>-app.js`. */

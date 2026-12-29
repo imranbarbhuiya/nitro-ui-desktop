@@ -1,6 +1,7 @@
 #include "WinUI.hpp"
 #include "ImagePixels.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -970,19 +971,6 @@ SharedPixels fromRaw(const uint8_t* bytes, size_t size, double width, double hei
 // ------------------------------------------------------------------------------------------- Files
 namespace {
 
-std::filesystem::path executableDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      break;
-    }
-    path.resize(path.size() * 2);
-  }
-  return std::filesystem::path(path).parent_path();
-}
-
 struct Handle {
   HANDLE value = INVALID_HANDLE_VALUE;
   explicit Handle(HANDLE handle) : value(handle) {}
@@ -1041,7 +1029,7 @@ bool isInside(const std::wstring& path, std::wstring folder) {
 }
 
 std::vector<std::filesystem::path> allowedFolders() {
-  return {executableDirectory(), temporaryDirectory()};
+  return {appDirectory(), temporaryDirectory()};
 }
 
 /** The user's temporary folder (`GetTempPath2W`) and the three folders of the app's own in it. */
@@ -1058,24 +1046,16 @@ const TemporaryLayout& temporaryLayout() {
     using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
     static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
     const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
-    std::wstring executable(MAX_PATH, L'\0');
-    for (;;) {
-      const DWORD written = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-      if (written < executable.size()) {
-        executable.resize(written);
-        break;
-      }
-      executable.resize(executable.size() * 2);
-    }
+    const auto executable = windows::executablePath();
     // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
     uint32_t hash = 2166136261u;
-    for (const wchar_t character : executable) {
+    for (const wchar_t character : executable.native()) {
       hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
     }
     wchar_t suffix[16];
     std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
-    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
-    return TemporaryLayout{base, {L"NitroUI", std::filesystem::path(executable).stem().native() + suffix, L"images"}};
+    const std::filesystem::path base = length == 0 || length > MAX_PATH ? appDirectory() : std::filesystem::path(std::wstring(buffer, length));
+    return TemporaryLayout{base, {L"NitroUI", executable.stem().native() + suffix, L"images"}};
   }();
   return layout;
 }
@@ -1187,7 +1167,7 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
       throw refused(path, "a name ending in a dot or space names another file.");
     }
   }
-  const auto absolute = (drive ? std::filesystem::path(text) : executableDirectory() / text).lexically_normal();
+  const auto absolute = (drive ? std::filesystem::path(text) : appDirectory() / text).lexically_normal();
   for (const auto& folder : allowedFolders()) {
     if (isInside(absolute.native(), folder.lexically_normal().native())) {
       return {absolute, folder};
@@ -1203,7 +1183,7 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
 bool finalPathAllowed(HANDLE handle, bool temporaryAllowed = true) {
   const std::wstring path = finalPath(handle);
   std::error_code error;
-  if (std::filesystem::is_directory(executableDirectory(), error) && isInside(path, finalFolderPath(executableDirectory()))) {
+  if (std::filesystem::is_directory(appDirectory(), error) && isInside(path, finalFolderPath(appDirectory()))) {
     return true;
   }
   if (!temporaryAllowed) {
@@ -1234,7 +1214,7 @@ void makeTemporaryDirectory(const std::string& path) {
 } // namespace
 
 std::filesystem::path appDirectory() {
-  return executableDirectory();
+  return windows::executablePath().parent_path();
 }
 
 std::filesystem::path temporaryDirectory() {

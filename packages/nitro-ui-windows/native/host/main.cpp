@@ -35,6 +35,7 @@
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #if defined(NITRO_WINDOWS_DESKTOP)
 #include <NitroDesktop/AppHostHooks.hpp>
 #endif
@@ -75,6 +76,7 @@ extern const uint64_t nitroWindowsAppSdkRuntimeVersion;
 namespace mux = winrt::Microsoft::UI::Xaml;
 namespace renderer = margelo::nitro::renderer;
 using margelo::nitro::windows::AppHost;
+using margelo::nitro::windows::executablePath;
 
 namespace {
 
@@ -105,19 +107,6 @@ std::string utf8(const std::wstring& text) {
 std::string utf8(const std::filesystem::path& path) {
   const std::u8string u8 = path.u8string();
   return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-}
-
-std::filesystem::path exeDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      break;
-    }
-    path.resize(path.size() * 2);
-  }
-  return std::filesystem::path(path).parent_path();
 }
 
 void line(const char* format, const std::string& text) {
@@ -553,7 +542,7 @@ struct Host {
     const bool release = margelo::nitro::runtime::JSRuntime::hasStaticFramework();
     std::filesystem::path bundle = env(L"NITRO_BUNDLE");
     if (bundle.empty()) {
-      bundle = exeDirectory() / (release ? L"main.hbc" : L"main.js");
+      bundle = executablePath().parent_path() / (release ? L"main.hbc" : L"main.js");
     }
     line("NITRO_HOST mode=%s\n", release ? "release (main.hbc + compiled framework)" : "debug (main.js)");
     line("NITRO_HOST bundle=%s\n", utf8(bundle));
@@ -967,7 +956,7 @@ int runWidgets(const std::optional<std::filesystem::path>& previews) {
             runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
             // The bundle carries the framework it uses. The unit compiled into the executable has React and the views too.
             runtime->setStaticFramework(nullptr);
-            const auto bundle = exeDirectory() / (margelo::nitro::runtime::JSRuntime::hasStaticFramework() ? L"widgets.hbc" : L"widgets.js");
+            const auto bundle = executablePath().parent_path() / (margelo::nitro::runtime::JSRuntime::hasStaticFramework() ? L"widgets.hbc" : L"widgets.js");
             runtime->runFile(utf8(bundle), utf8(bundle.filename()));
           },
       .unload =
@@ -991,18 +980,6 @@ enum class RuntimeSource {
   /** The installed runtime, found through the bootstrapper: `nitro-ui-windows build` and `run`. */
   Installed,
 };
-
-std::filesystem::path executableDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      return std::filesystem::path(path).parent_path();
-    }
-    path.resize(path.size() * 2);
-  }
-}
 
 constexpr const wchar_t* kRuntimeDll = L"Microsoft.WindowsAppRuntime.dll";
 
@@ -1064,7 +1041,7 @@ int runApp() {
     // Windows version the SDK supports. Self-contained: the copy next to the exe, by its full path. Packaged: by name,
     // from the package graph (the package's own copy, or the framework package's). Neither falls back to the installed
     // runtime: an app that says it carries the runtime and does not is broken, and says so.
-    const auto runtime = executableDirectory() / kRuntimeDll;
+    const auto runtime = executablePath().parent_path() / kRuntimeDll;
     const bool local = source == RuntimeSource::SelfContained;
     if (LoadLibraryExW(local ? runtime.c_str() : kRuntimeDll, nullptr, local ? LOAD_WITH_ALTERED_SEARCH_PATH : 0) == nullptr) {
       const DWORD error = GetLastError();

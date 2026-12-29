@@ -2,6 +2,7 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #include <algorithm>
 #include <appmodel.h>
 #include <cwchar>
@@ -19,19 +20,6 @@
 namespace margelo::nitro::renderer {
 
 namespace {
-
-std::filesystem::path executableDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      break;
-    }
-    path.resize(path.size() * 2);
-  }
-  return std::filesystem::path(path).parent_path();
-}
 
 /**
  The package's LocalState folder, which XAML names `ms-appdata:///local/`, when the process has package identity (an
@@ -61,7 +49,7 @@ std::wstring fileUri(const std::filesystem::path& path) {
       return L"ms-appdata:///local/" + relative.generic_wstring();
     }
   }
-  return L"ms-appx:///" + absolute.lexically_relative(executableDirectory()).generic_wstring();
+  return L"ms-appx:///" + absolute.lexically_relative(windows::executablePath().parent_path()).generic_wstring();
 }
 
 /** Registered fonts by name, and the faces already read, by file. */
@@ -189,7 +177,7 @@ std::wstring digest(const uint8_t* data, size_t size) {
 } // namespace
 
 std::filesystem::path HybridFonts::registeredFontsDirectory() {
-  return (localStateFolder().empty() ? executableDirectory() : localStateFolder()) / L"registered-fonts";
+  return (localStateFolder().empty() ? windows::executablePath().parent_path() : localStateFolder()) / L"registered-fonts";
 }
 
 void HybridFonts::registerFont(const std::string& name, const ArrayBuffer& data) {
@@ -273,7 +261,7 @@ HybridFonts::Face HybridFonts::resolve(const std::string& name) {
   if (name.empty() || name == "." || name == ".." || name.find_first_of(std::string("/\\:,#\0", 6)) != std::string::npos) {
     throw std::invalid_argument("\"" + name + "\" is not a font name: a font name has no path separators, drive, comma or #.");
   }
-  const auto dataset = executableDirectory() / L"assets" / (std::filesystem::u8path(name).native() + L".dataset");
+  const auto dataset = windows::executablePath().parent_path() / L"assets" / (std::filesystem::u8path(name).native() + L".dataset");
   for (const wchar_t* file : {L"font.ttf", L"font.otf"}) {
     // The error_code overload: a name too long for a path is a font that does not exist, not a filesystem_error.
     std::error_code unreadable;
