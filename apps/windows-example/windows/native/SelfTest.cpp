@@ -2805,11 +2805,6 @@ private:
                   });
   }
 
-  /** A touch drag from `from` to `to` (screen pixels) through a synthetic touch device, one move per 16 ms. */
-  void touchDrag(POINT from, POINT to, int steps, std::function<void(Injection)> done) {
-    inject(pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, steps), std::move(done));
-  }
-
   /**
    Injects `script` a frame every 16 ms, then `done` with when each frame went out. Injects nothing where another window
    covers ours; if one comes over it partway, the contacts lift where they are and the outcome is Covered.
@@ -15615,7 +15610,7 @@ private:
     const POINT from = screenPoint(list->native().element, window->native().hwnd, {x, bottom});
     const POINT to = screenPoint(list->native().element, window->native().hwnd, {x, bottom - 160});
     const double eventsBefore = probeNumber("scroll.events");
-    touchDrag(from, to, 12, [this, done, scroller, eventsBefore](Injection injection) {
+    inject(touchDragScript(from, to, 12), [this, done, scroller, eventsBefore](Injection injection) {
       if (!injected("scroll: a touch drag scrolls the list, reporting offsets as it moves", injection)) {
         done();
         return;
