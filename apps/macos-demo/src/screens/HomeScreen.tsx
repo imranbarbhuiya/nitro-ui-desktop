@@ -10,9 +10,9 @@ import {
 } from 'nitro-ui-desktop'
 import { isLiquidGlassSupported } from 'nitro-ui-glass'
 import { useSplitView } from 'nitro-ui-navigation'
-import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, Text, View, type ViewController } from 'nitro-ui-renderer'
 import { Card, MetricTile, SectionHeading } from '../components/DemoPrimitives'
-import { getNativeWindowSize, showNativeAboutPanel } from '../host'
+import { showNativeAboutPanel } from '../host'
 import type { DemoTheme } from '../theme'
 
 const stepSegments: SegmentedSegment[] = [
@@ -24,37 +24,37 @@ const stepSegments: SegmentedSegment[] = [
 export function HomeScreen({
   theme,
   reducedMotion,
+  rootController,
   onNavigate,
 }: {
   theme: DemoTheme
   reducedMotion: boolean
+  /** The window's root controller. `useRootContext` returns the detail column's here. */
+  rootController: ViewController
   onNavigate: (screen: 'controls' | 'glass' | 'list' | 'input' | 'desktop') => void
 }) {
   const splitView = useSplitView()
   const [count, setCount] = useState(0)
   const [stepIndex, setStepIndex] = useState(0)
   const step = stepIndex === 0 ? 1 : stepIndex === 1 ? 5 : 10
-  const [windowSize, setWindowSize] = useState(() => getNativeWindowSize())
+  const [windowSize, setWindowSize] = useState(() => rootController.view.getFrame())
   const [displaysCount, setDisplaysCount] = useState(() => DesktopApp.getScreens().length)
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      const next = getNativeWindowSize()
-      setWindowSize((prev) => {
-        if (Math.abs(prev.width - next.width) < 0.5 && Math.abs(prev.height - next.height) < 0.5) {
-          return prev
-        }
-        return next
-      })
-    }, 100)
+    const readWindowSize = () => {
+      setWindowSize(rootController.view.getFrame())
+    }
+    // The window can have been resized since the first render.
+    readWindowSize()
+    const sizeSub = rootController.addOnSizeChangedListener(readWindowSize)
     const displaySub = DesktopApp.onScreensChanged((displays) => {
       setDisplaysCount(displays.length)
     })
     return () => {
-      clearInterval(interval)
+      sizeSub.remove()
       displaySub.remove()
     }
-  }, [])
+  }, [rootController])
 
   const widthRounded = Math.round(windowSize.width)
   const heightRounded = Math.round(windowSize.height)

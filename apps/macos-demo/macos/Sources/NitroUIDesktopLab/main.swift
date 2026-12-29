@@ -41,14 +41,6 @@ private func cShowAboutPanel() {
   }
 }
 
-private func cProvideWindowSize(_ width: UnsafeMutablePointer<Double>?, _ height: UnsafeMutablePointer<Double>?) {
-  let size: CGSize = MainActor.assumeIsolated {
-    activeDemoDelegate?.window?.contentView?.bounds.size ?? CGSize(width: 1200, height: 800)
-  }
-  width?.pointee = Double(size.width)
-  height?.pointee = Double(size.height)
-}
-
 @MainActor
 final class DemoAppDelegate: NitroUIAppDelegate {
   private var autopilot: DemoAutopilot?
@@ -58,7 +50,7 @@ final class DemoAppDelegate: NitroUIAppDelegate {
 
   override func registerAppModules() {
     activeDemoDelegate = self
-    nitroDemoSetHostCallbacks(cProvideListMetrics, cShowAboutPanel, cProvideWindowSize)
+    nitroDemoSetHostCallbacks(cProvideListMetrics, cShowAboutPanel)
     nitroUIRegisterAppModules()
     nitroDemoRegisterHost()
   }

@@ -17,12 +17,10 @@ typedef struct {
 
 typedef NitroDemoListMetricsC (*NitroDemoListMetricsProvider)(void);
 typedef void (*NitroDemoShowAboutHandler)(void);
-typedef void (*NitroDemoWindowSizeProvider)(double* width, double* height);
 
 void nitroDemoSetHostCallbacks(
   NitroDemoListMetricsProvider listMetricsProvider,
-  NitroDemoShowAboutHandler showAboutHandler,
-  NitroDemoWindowSizeProvider windowSizeProvider
+  NitroDemoShowAboutHandler showAboutHandler
 );
 
 void nitroDemoRegisterHost(void);

@@ -20,6 +20,7 @@ import {
   useSafeAreaInsets,
   View,
   type ColorSchemeOverride,
+  type ViewController,
 } from 'nitro-ui-renderer'
 import { isCaptureRun, showNativeAboutPanel } from './host'
 import { CaptureStageScreen } from './screens/CaptureStageScreen'
@@ -188,6 +189,7 @@ function InspectorPanel({
 function DetailHost({
   screen,
   theme,
+  rootController,
   reducedMotion,
   searchQuery,
   onClearSearch,
@@ -197,6 +199,7 @@ function DetailHost({
 }: {
   screen: ScreenId
   theme: DemoTheme
+  rootController: ViewController
   reducedMotion: boolean
   searchQuery: string
   onClearSearch: () => void
@@ -213,6 +216,7 @@ function DetailHost({
         <HomeScreen
           theme={theme}
           reducedMotion={reducedMotion}
+          rootController={rootController}
           onNavigate={(next) => {
             onSelectScreen(next)
           }}
@@ -510,6 +514,7 @@ export function App() {
               <DetailHost
                 screen={activeScreen}
                 theme={theme}
+                rootController={controller}
                 reducedMotion={reducedMotion}
                 searchQuery={searchQuery}
                 onClearSearch={() => {
