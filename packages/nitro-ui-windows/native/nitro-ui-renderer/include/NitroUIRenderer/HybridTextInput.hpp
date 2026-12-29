@@ -51,9 +51,6 @@ public:
   const char* typeName() const override {
     return "TextInput";
   }
-  std::string ownText() const override {
-    return {};
-  }
   /**
    The text inputs XAML has focused, in any window: the one with the keyboard, and those focused in windows that are not
    active (which get the keyboard back when activated). UI thread.
