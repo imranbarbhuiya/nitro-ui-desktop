@@ -10620,7 +10620,7 @@ private:
     std::vector<std::string> lines;
   };
 
-  void notchPairs(const std::string& name, std::vector<int> gaps, double notch, std::shared_ptr<std::vector<NotchPair>> pairs,
+  void notchPairs(const std::string& name, std::vector<int> gaps, std::shared_ptr<std::vector<NotchPair>> pairs,
                   std::shared_ptr<std::vector<std::string>> lines, std::function<void(Wheeled)> then) {
     auto* list = listOfCount(302);
     if (list == nullptr) {
@@ -10669,7 +10669,7 @@ private:
     }
     const double startOffset = metrics.offset;
     const double startShift = metrics.shift;
-    sendMouse(std::move(mouse), [this, name, gaps, notch, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](Injection injection) {
+    sendMouse(std::move(mouse), [this, name, gaps, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](Injection injection) {
       if (!injected(name, injection)) {
         winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
         then(Wheeled::NotSent);
@@ -10687,7 +10687,7 @@ private:
             *last = metrics.offset;
             return same;
           },
-          [this, name, gaps, notch, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](bool stopped) {
+          [this, name, gaps, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](bool stopped) {
             winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
             auto* list = listOfCount(302);
             NotchPair pair;
@@ -10716,7 +10716,7 @@ private:
               then(Wheeled::NotReached);
               return;
             }
-            notchPairs(name, gaps, notch, pairs, lines, then);
+            notchPairs(name, gaps, pairs, lines, then);
           });
     });
   }
@@ -10753,7 +10753,7 @@ private:
             });
             // One notch alone first: how far a notch moves the rows.
             auto single = std::make_shared<std::vector<NotchPair>>();
-            notchPairs(name, {-1}, 0, single, lines, [this, done, name, shown, error, placed, lines, print, single, slowdown](Wheeled first) {
+            notchPairs(name, {-1}, single, lines, [this, done, name, shown, error, placed, lines, print, single, slowdown](Wheeled first) {
               if (first == Wheeled::NotSent) {
                 // Skipped (covered) or failed already, by `injected`.
                 ListView::setTrace(nullptr);
@@ -10773,7 +10773,7 @@ private:
               }
               const size_t planned = gaps.size();
               auto pairs = std::make_shared<std::vector<NotchPair>>();
-              notchPairs(name, gaps, notch, pairs, lines,
+              notchPairs(name, gaps, pairs, lines,
                          [this, done, name, shown, error, placed, lines, print, pairs, notch, slowdown, length, planned](Wheeled wheeled) {
                            ListView::setTrace(nullptr);
                            slowdown->stop();
