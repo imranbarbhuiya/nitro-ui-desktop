@@ -563,6 +563,8 @@ export function App() {
           </Split.Screen>
           <Split.Screen
             name="Detail"
+            // `DetailHost` switches screens itself, so every screen shares one route. A second route would remount it.
+            getId={() => 'detail'}
             initialParams={{ screen: 'home' }}
             options={{
               title: screenTitles[activeScreen],
