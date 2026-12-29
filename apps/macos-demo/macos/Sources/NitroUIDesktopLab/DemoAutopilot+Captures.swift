@@ -25,7 +25,7 @@ extension DemoAutopilot {
   /// Points of window background kept around a control. Specimens on the stage are at least 44 points apart.
   private static let controlPadding: CGFloat = 14
 
-  private static let captureScreens: [(key: String, keyCode: UInt16, name: String)] = [
+  static let captureScreens: [(key: String, keyCode: UInt16, name: String)] = [
     ("1", 18, "overview"),
     ("2", 19, "inbox"),
     ("3", 20, "controls"),
@@ -141,7 +141,7 @@ extension DemoAutopilot {
     CATransaction.flush()
   }
 
-  private func waitForInboxRows(in contentView: NSView) async throws {
+  func waitForInboxRows(in contentView: NSView) async throws {
     for _ in 0 ..< 80 {
       await sleepMs(30)
       contentView.layoutSubtreeIfNeeded()

@@ -119,15 +119,7 @@ final class DemoAutopilot {
     // SECTION 2: Inbox (100k List) & Toolbar Search (00:07.0 -> 00:17.5)
     logSection("Inbox (100,000 Rows): Toolbar Search Filter & Live Scroll")
     sendKeyDown(in: window, characters: "2", keyCode: 19, modifiers: [.command])
-    for _ in 0 ..< 80 {
-      await sleepMs(30)
-      contentView.layoutSubtreeIfNeeded()
-      if let metrics = NitroListDiagnostics.inspect(in: contentView).first,
-         metrics.totalItemCount == 100_000,
-         metrics.activeCellCount > 0 {
-        break
-      }
-    }
+    try? await waitForInboxRows(in: contentView)
     await sleepMs(450)
 
     // Drive real NSSearchToolbarItem to filter the inbox, then clear it.
@@ -328,16 +320,8 @@ final class DemoAutopilot {
     }
     await sleepMs(Int(350 * scale))
 
-    let darkTabs: [(String, UInt16, String)] = [
-      ("1", 18, "overview"),
-      ("2", 19, "inbox"),
-      ("3", 20, "controls"),
-      ("4", 21, "glass"),
-      ("5", 23, "composer"),
-      ("6", 22, "desktop"),
-    ]
-    for (key, code, _) in darkTabs {
-      sendKeyDown(in: window, characters: key, keyCode: code, modifiers: [.command])
+    for screen in Self.captureScreens {
+      sendKeyDown(in: window, characters: screen.key, keyCode: screen.keyCode, modifiers: [.command])
       await sleepMs(Int(450 * scale))
     }
 
