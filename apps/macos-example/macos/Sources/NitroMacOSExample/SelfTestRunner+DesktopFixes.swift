@@ -18,15 +18,6 @@ extension SelfTestRunner {
     }
   }
 
-  private func decodeDesktopJSON(_ json: String?) -> [String: Any] {
-    guard let json,
-          let data = json.data(using: .utf8),
-          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return [:]
-    }
-    return obj
-  }
-
   /// How a tray's menu opened since the last call, for a check that simulated `menuClicks` clicks on a tray with a
   /// menu. A check calls it before its first click, to start from zero, and after its last, once the time a second
   /// open can come has passed.
@@ -311,7 +302,7 @@ extension SelfTestRunner {
       performItemAt: 0
     )
     await sleepMs(Self.trayLateOpenWaitMs)
-    let dynState = decodeDesktopJSON(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
+    let dynState = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let dynHits = (dynState["menuItemHits"] as? Int) ?? 0
     let dynClicks = (dynState["clicks"] as? Int) ?? 0
     let dynOk = dynRes.triggered && dynRes.menuObserved
@@ -324,7 +315,7 @@ extension SelfTestRunner {
     let detachedOk = !DesktopDiagnostics.trayHasAttachedMenu(title: "NitroSelfTest")
     let menuLessLeft = DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest")
     let menuLessRight = DesktopDiagnostics.simulateTrayRightClick(title: "NitroSelfTest")
-    let menuLessState = decodeDesktopJSON(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
+    let menuLessState = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let menuLessButtons = (menuLessState["buttons"] as? [String]) ?? []
     let menuLessOk = detachedOk && menuLessLeft && menuLessRight
       && menuLessButtons == ["left", "right"] && DesktopDiagnostics.activeTrayCount == 0

@@ -976,12 +976,7 @@ private struct ControlledTextHarness {
   }
 
   func state() -> [String: Any] {
-    guard let raw = runner.evalJS("globalThis.__nitroDesktopApiFixBridge.getControlledText()"),
-          let data = raw.data(using: .utf8),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return [:]
-    }
-    return json
+    runner.decodeJSONDict(runner.evalJS("globalThis.__nitroDesktopApiFixBridge.getControlledText()"))
   }
 
   func fieldEvents() -> [String] {

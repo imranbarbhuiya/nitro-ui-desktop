@@ -36,8 +36,7 @@ extension SelfTestRunner {
   }
 
   private func controlFixReports() -> [String: Any] {
-    guard let raw = controlFixBridge("getControlFixReports()"), let data = raw.data(using: .utf8) else { return [:] }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    return decodeJSONDict(controlFixBridge("getControlFixReports()"))
   }
 
   private func controlFixWait<T>(_ probe: () -> T?) async -> T? {

@@ -143,25 +143,13 @@ extension SelfTestRunner {
 
   // MARK: - Stacks in tabs, sheets, keys
 
-  private func navFixSnapshot() -> (routes: [String: [String]], presses: [String: Int]) {
-    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
-          let data = json.data(using: .utf8),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return ([:], [:])
-    }
+  private func navFixSnapshot() -> (routes: [String: [String]], presses: [String: Int], imageRequests: Int) {
+    let object = decodeJSONDict(evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"))
     return (
       (object["routes"] as? [String: [String]]) ?? [:],
-      (object["keyPresses"] as? [String: Int]) ?? [:]
+      (object["keyPresses"] as? [String: Int]) ?? [:],
+      (object["imageRequests"] as? Int) ?? -1
     )
-  }
-
-  private func navFixImageRequests() -> Int {
-    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
-          let data = json.data(using: .utf8),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return -1
-    }
-    return (object["imageRequests"] as? Int) ?? -1
   }
 
   /// An image on a tab that is hidden keeps its bitmap and does not load again when the tab returns, and one that
@@ -181,12 +169,12 @@ extension SelfTestRunner {
       record("navFix.hiddenScreenImage.found", passed: false, detail: "No image with a bitmap on the second tab")
       return
     }
-    let requestsWhenShown = navFixImageRequests()
+    let requestsWhenShown = navFixSnapshot().imageRequests
 
     await navFixRun("showThirdTab")
     let keptWhileHidden = imageView.window == nil && hasBitmap(imageView)
     await navFixRun("showSecondTab")
-    let requestsAfterReturn = navFixImageRequests()
+    let requestsAfterReturn = navFixSnapshot().imageRequests
     record(
       "navFix.hiddenScreenImageKeepsBitmap",
       passed: keptWhileHidden && requestsWhenShown == 1 && requestsAfterReturn == 1 && hasBitmap(imageView),

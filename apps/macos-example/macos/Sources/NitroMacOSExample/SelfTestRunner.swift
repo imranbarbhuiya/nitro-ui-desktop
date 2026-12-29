@@ -1896,7 +1896,7 @@ final class SelfTestRunner {
     }
   }
 
-  private func decodeJSONDict(_ json: String?) -> [String: Any] {
+  func decodeJSONDict(_ json: String?) -> [String: Any] {
     guard let json, let data = json.data(using: .utf8),
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return [:]
