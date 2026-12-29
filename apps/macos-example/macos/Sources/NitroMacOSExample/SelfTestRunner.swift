@@ -3073,7 +3073,7 @@ final class SelfTestRunner {
 }
 
 @MainActor
-private final class MockDraggingInfo: NSObject, NSDraggingInfo {
+final class MockDraggingInfo: NSObject, NSDraggingInfo {
   let draggingDestinationWindow: NSWindow?
   let draggingSourceOperationMask: NSDragOperation = .copy
   let draggingLocation: NSPoint

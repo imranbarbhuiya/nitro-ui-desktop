@@ -189,24 +189,36 @@ const sourceListBaseItems: SourceListItem[] = [
 ]
 let addSourceListItem: (() => void) | undefined
 let rerenderSourceList: (() => void) | undefined
+let setSourceListState: ((state: SourceListState) => void) | undefined
+
+interface SourceListState {
+  selectedId?: string
+  disabled?: boolean
+}
 
 function SourceListFixture() {
   const [items, setItems] = useState(sourceListBaseItems)
+  const [state, setState] = useState<SourceListState>({})
   const [renders, setRenders] = useState(0)
   useEffect(() => {
     addSourceListItem = () => {
       setItems((current) => [...current, { id: `p${current.length}`, parentId: 'proj', label: 'Added' }])
     }
     rerenderSourceList = () => setRenders((count) => count + 1)
+    setSourceListState = setState
     return () => {
       addSourceListItem = undefined
       rerenderSourceList = undefined
+      setSourceListState = undefined
     }
   }, [])
   return createElement(SourceList, {
     items,
     // A new array on every render, with the same ids.
     expandedIds: ['sec'],
+    selectedId: state.selectedId,
+    disabled: state.disabled,
+    reorderable: true,
     tooltip: `renders ${renders}`,
     layout: { flex: 1 },
     contextMenuItems: [
@@ -296,6 +308,7 @@ export interface DesktopApiFixBridge {
   openSourceListWindow: () => string
   addSourceListItem: () => string
   rerenderSourceList: () => string
+  setSourceListState: (state: SourceListState) => string
   closeSourceListWindow: () => string
   openChromeToolbarWindow: () => string
   unmountChromeToolbar: () => string
@@ -438,6 +451,11 @@ export function installDesktopApiFixBridge(): void {
     rerenderSourceList: () => {
       rerenderSourceList?.()
       return String(rerenderSourceList !== undefined)
+    },
+
+    setSourceListState: (state) => {
+      setSourceListState?.(state)
+      return String(setSourceListState !== undefined)
     },
 
     closeSourceListWindow: () => {

@@ -54,7 +54,7 @@ export function Sidebar({ unread, onNavigate }: { unread: number; onNavigate: (i
 
 `selectedId` is controlled. Clicking a row or moving with the arrow keys calls `onSelect` with the row's `id`; if you don't update `selectedId`, the selection goes back. Disabled rows and sections can't be selected.
 
-The list doesn't allow an empty selection, so give `selectedId` a starting value.
+People can't clear the selection, so give `selectedId` a starting value. While `selectedId` is missing, or its row is inside a collapsed row, no row is highlighted.
 
 ## Expanded rows
 
@@ -79,7 +79,7 @@ const [expandedIds, setExpandedIds] = useState<string[]>(['projects'])
 
 ## Reorder by dragging
 
-With `reorderable`, people can drag rows to a new position or a new parent. Sections can't be dragged. The list doesn't move anything itself: `onReorder` reports the move, and you update `items`.
+With `reorderable`, people can drag rows to a new position or a new parent. Sections can't be dragged. A row can't be dropped into its own children. The list doesn't move anything itself: `onReorder` reports the move, and you update `items`.
 
 ```tsx
 import type { SourceListItem, SourceListReorderEvent } from 'nitro-ui-desktop'

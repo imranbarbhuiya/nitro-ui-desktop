@@ -350,8 +350,73 @@ extension SelfTestRunner {
       passed: states == ["Open=true", "Delete=false"],
       detail: "items=\(states)"
     )
+    runSourceListDropCheck(outline: outline, window: window)
+    await runSourceListSelectionCheck(outline: outline)
+    await runSourceListDisabledCheck(outline: outline)
     _ = apiFixBridge("closeSourceListWindow()")
     await sleepMs(60)
+  }
+
+  /// A row can be dropped between the rows of another group, but not into itself or what is inside it, and rows of
+  /// other lists can't be dropped at all.
+  private func runSourceListDropCheck(outline: NSOutlineView, window: NSWindow) {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    // The rows are Library, Projects, and Projects' children Alpha, Beta and Added.
+    let (library, projects, alpha) = (outline.item(atRow: 0), outline.item(atRow: 1), outline.item(atRow: 2))
+    func accepts(_ id: String, into item: Any?) -> Bool {
+      pasteboard.clearContents()
+      pasteboard.setString(id, forType: NSPasteboard.PasteboardType("dev.nitro.sourcelist.item-id"))
+      let info = MockDraggingInfo(pasteboard: pasteboard, window: window, location: .zero)
+      return outline.dataSource?.outlineView?(outline, validateDrop: info, proposedItem: item, proposedChildIndex: 0) == .move
+    }
+    let allowed = [accepts("p2", into: projects), accepts("p2", into: library), accepts("proj", into: nil)]
+    let refused = [accepts("proj", into: projects), accepts("proj", into: alpha), accepts("elsewhere", into: projects)]
+    record(
+      "desktopApi.sourceList.refusesDropIntoItself",
+      passed: allowed == [true, true, true] && refused == [false, false, false],
+      detail: "allowed=\(allowed) self,child,unknown=\(refused)"
+    )
+  }
+
+  /// `selectedId` inside a closed group clears the highlight, and opening the group shows it.
+  private func runSourceListSelectionCheck(outline: NSOutlineView) async {
+    _ = apiFixBridge("setSourceListState({ selectedId: 'proj' })")
+    let selectedGroup = await waitUntil { outline.selectedRow == 1 }
+    outline.collapseItem(outline.item(atRow: 1))
+    _ = apiFixBridge("setSourceListState({ selectedId: 'p1' })")
+    await sleepMs(120)
+    let rowWhileClosed = outline.selectedRow
+    outline.expandItem(outline.item(atRow: 1))
+    let rowWhenOpened = outline.selectedRow
+    _ = apiFixBridge("setSourceListState({})")
+    let cleared = await waitUntil { outline.selectedRow == -1 }
+    record(
+      "desktopApi.sourceList.selectionInClosedGroup",
+      passed: selectedGroup && rowWhileClosed == -1 && rowWhenOpened == 2 && cleared,
+      detail: "selectedGroup=\(selectedGroup) rowWhileClosed=\(rowWhileClosed) rowWhenOpened=\(rowWhenOpened) cleared=\(cleared)"
+    )
+  }
+
+  /// The visible rows dim when the list is disabled, and come back with the same groups open.
+  private func runSourceListDisabledCheck(outline: NSOutlineView) async {
+    func labelColor() -> NSColor? {
+      (outline.view(atColumn: 0, row: 2, makeIfNecessary: true) as? NSTableCellView)?.textField?.textColor
+    }
+    let enabledColor = labelColor()
+    _ = apiFixBridge("setSourceListState({ disabled: true })")
+    let disabled = await waitUntil { !outline.isEnabled }
+    let disabledColor = labelColor()
+    let rowsWhenDisabled = outline.numberOfRows
+    _ = apiFixBridge("setSourceListState({})")
+    let enabledAgain = await waitUntil { outline.isEnabled }
+    record(
+      "desktopApi.sourceList.disabledDimsRows",
+      passed: disabled && enabledAgain && enabledColor == .labelColor && disabledColor == .disabledControlTextColor
+        && labelColor() == .labelColor && rowsWhenDisabled == 5,
+      detail: "disabled=\(disabled) colors=\(enabledColor?.description ?? "nil"),\(disabledColor?.description ?? "nil"),"
+        + "\(labelColor()?.description ?? "nil") rows=\(rowsWhenDisabled)"
+    )
   }
 
   /// A toolbar keeps the window's title-bar style and restores title and toolbar style when removed.
