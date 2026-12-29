@@ -21,7 +21,7 @@
 
 .s-clip-pasted {
 	color: var(--app-dim);
-	animation: s-clip-in 240ms ease-out;
+	animation: s-rise-in 240ms ease-out;
 }
 
 .s-clip-pasted::before {
@@ -117,7 +117,7 @@
 .s-clip-types div {
 	padding: 6px 2px;
 	border-bottom: 1px solid var(--app-sep);
-	animation: s-clip-in 260ms ease-out backwards;
+	animation: s-rise-in 260ms ease-out backwards;
 }
 
 .s-clip-types div:nth-child(2) {
@@ -146,13 +146,6 @@
 	.s-clip-types,
 	.s-clip-types div {
 		animation: none;
-	}
-}
-
-@keyframes s-clip-in {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
 	}
 }
 
