@@ -13,7 +13,6 @@
 //   <App>.exe -NitroUIWidgetProvider   serves the app's widgets to the Widgets Board, without a window. Windows starts it.
 //   <App>.exe -NitroUIWidgetOpen [url]   opens the app from a widget, in the copy that runs if there is one.
 //   <App>.exe -NitroUIWidgetPreview <directory>   draws the app's widgets into PNG files there and exits.
-//   <App>.exe --probe    runs a built-in script that checks the runtime without a window, prints NITRO_PROBE_RESULT and exits.
 //
 // Environment:
 //   NITRO_BUNDLE         overrides the bundle path.
@@ -79,29 +78,6 @@ namespace renderer = margelo::nitro::renderer;
 using margelo::nitro::windows::AppHost;
 
 namespace {
-
-// Runtime smoke checks (platform, performance, layout), plus one call into a generated stub. No window.
-const char* kProbeScript = R"JS((function() {
-  const proxy = globalThis.NitroModulesProxy;
-  const Platform = proxy.getHybridClass("core.Platform");
-  const Performance = proxy.getHybridClass("core.Performance");
-  const now = new Performance().now();
-  let stub = "none";
-  try {
-    new (proxy.getHybridClass("renderer.TextInput"))();
-  } catch (error) {
-    stub = String(error && error.message ? error.message : error);
-  }
-  return JSON.stringify({
-    os: Platform.OS,
-    perfNowType: typeof now,
-    perfNowNonNegative: now >= 0,
-    layoutKeysCount: Object.keys(globalThis.nitroLayout || {}).length,
-    hasNLSolve: typeof (globalThis.nitroLayout || {}).NLSolve === "function",
-    stub: stub,
-  });
-})();
-)JS";
 
 double millisecondsSinceProcessStart() {
   FILETIME creation, exit, kernel, user, now;
@@ -977,6 +953,7 @@ bool attachParentConsole() {
   return true;
 }
 
+#if defined(NITRO_WINDOWS_WIDGETS)
 /** Makes this thread the UI thread of a process without XAML, on a Windows.System DispatcherQueue. */
 winrt::Windows::System::DispatcherQueueController startWindowlessUIThread() {
   winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -989,26 +966,6 @@ winrt::Windows::System::DispatcherQueueController startWindowlessUIThread() {
   return controller;
 }
 
-/** The runtime without a window. */
-int runProbe() {
-  const auto controller = startWindowlessUIThread();
-  int exitCode = 0;
-  try {
-    margelo::nitro::runtime::JSRuntime runtime([] { nitroWindowsRegisterModules(); });
-    const auto path = std::filesystem::temp_directory_path() / (L"nitro-ui-windows-probe-" + std::to_wstring(GetCurrentProcessId()) + L".js");
-    std::ofstream(path, std::ios::binary) << kProbeScript;
-    const std::string result = runtime.runFile(utf8(path), "nitro-probe.js");
-    std::filesystem::remove(path);
-    line("NITRO_PROBE_RESULT: %s\n", result);
-  } catch (const std::exception& error) {
-    std::fprintf(stderr, "NITRO_JS_ERROR: %s\n", error.what());
-    exitCode = 1;
-  }
-  controller.ShutdownQueueAsync();
-  return exitCode;
-}
-
-#if defined(NITRO_WINDOWS_WIDGETS)
 /** The widget bundle in a runtime of its own: serves the Widgets Board, or draws previews into `previews`. */
 int runWidgets(const std::optional<std::filesystem::path>& previews) {
   const auto controller = startWindowlessUIThread();
@@ -1282,13 +1239,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   SetConsoleOutputCP(CP_UTF8);
   SetThreadDescription(GetCurrentThread(), L"Main Thread");
 
-  bool probe = false;
-  for (int index = 1; index < __argc; ++index) {
-    if (std::wstring(__wargv[index]) == L"--probe") {
-      probe = true;
-    }
-  }
-  const int exitCode = probe ? runProbe() : runApp();
+  const int exitCode = runApp();
   std::printf("NITRO_EXIT code=%d undelivered_ui_tasks=%zu\n", exitCode, undeliveredTasks.load());
   std::fflush(stdout);
   return exitCode;
