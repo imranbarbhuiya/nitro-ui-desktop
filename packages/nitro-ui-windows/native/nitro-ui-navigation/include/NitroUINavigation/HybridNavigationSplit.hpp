@@ -156,7 +156,6 @@ private:
   void moveSidebarFocus(const SidebarFocus& before);
   void reportDisplayMode();
   void inspectorClosedByUser();
-  void notifyPop(size_t count);
   /** How the sidebar shows when it shows: beside the detail, over it, or beside it with the detail moved over (not narrowed). */
   enum class SidebarPlacement { Beside, Over, Displacing };
   SidebarPlacement sidebarPlacement() const;

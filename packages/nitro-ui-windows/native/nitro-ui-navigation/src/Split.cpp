@@ -213,9 +213,6 @@ mux::Media::RectangleGeometry clipTo(double width, double height) {
 SplitNative& splitNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<SplitNative>(native.extension);
 }
-const SplitNative& splitNative(const renderer::NativeElement& native) {
-  return *std::static_pointer_cast<SplitNative>(native.extension);
-}
 
 template <typename Element>
 Element named(const controls::Grid& root, const wchar_t* name) {
@@ -1112,7 +1109,7 @@ bool HybridNavigationSplit::goBack() {
   // under it is shown already, as UIKit's pop leaves it: going back hides no sidebar.
   _popped.push_back(details.back());
   update();
-  notifyPop(1);
+  notify(_popListeners, 1.0);
   return true;
 }
 
@@ -1120,12 +1117,6 @@ void HybridNavigationSplit::inspectorClosedByUser() {
   _inspectorVisible = false;
   updateInspector();
   notify(_inspectorHiddenListeners);
-}
-
-void HybridNavigationSplit::notifyPop(size_t count) {
-  if (count > 0) {
-    notify(_popListeners, static_cast<double>(count));
-  }
 }
 
 } // namespace margelo::nitro::navigation
