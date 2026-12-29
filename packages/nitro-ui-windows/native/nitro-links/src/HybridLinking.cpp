@@ -4,6 +4,22 @@
 
 namespace margelo::nitro::links {
 
+namespace {
+/** Linking rejects with `failure` when nothing opened. DesktopShell reports that case as false. */
+Promise<void> resolveIfOpened(const Promise<bool>& launch, std::string failure) {
+  auto result = Promise<void>::pending();
+  launch.addOnResolvedListener([result, failure = std::move(failure)](bool opened) {
+    if (opened) {
+      result.resolve();
+    } else {
+      result.reject(std::make_exception_ptr(std::runtime_error(failure)));
+    }
+  });
+  launch.addOnRejectedListener([result](const std::exception_ptr& error) { result.reject(std::exception_ptr(error)); });
+  return result;
+}
+} // namespace
+
 std::string HybridLinking::refusalFor(const std::string& url) {
   return windows::shell::refusalFor(url);
 }
@@ -17,18 +33,7 @@ void HybridLinking::setShellSchemeForTesting(const std::string& scheme) {
 }
 
 Promise<void> HybridLinking::openURL(const std::string& url) {
-  const auto launch = windows::shell::openUrl(url, windows::shell::UrlApi::Linking);
-  // Linking rejects when there is no handler. DesktopShell reports that case as false.
-  auto result = Promise<void>::pending();
-  launch.addOnResolvedListener([result, url](bool opened) {
-    if (opened) {
-      result.resolve();
-    } else {
-      result.reject(std::make_exception_ptr(std::runtime_error("No app could open " + url + ".")));
-    }
-  });
-  launch.addOnRejectedListener([result](const std::exception_ptr& error) { result.reject(std::exception_ptr(error)); });
-  return result;
+  return resolveIfOpened(windows::shell::openUrl(url, windows::shell::UrlApi::Linking), "No app could open " + url + ".");
 }
 
 Promise<bool> HybridLinking::canOpenURL(const std::string& url) {
@@ -36,17 +41,7 @@ Promise<bool> HybridLinking::canOpenURL(const std::string& url) {
 }
 
 Promise<void> HybridLinking::openSettings() {
-  auto result = Promise<void>::pending();
-  const auto launch = windows::shell::openAppSettings();
-  launch.addOnResolvedListener([result](bool opened) {
-    if (opened) {
-      result.resolve();
-    } else {
-      result.reject(std::make_exception_ptr(std::runtime_error("Windows Settings could not be opened.")));
-    }
-  });
-  launch.addOnRejectedListener([result](const std::exception_ptr& error) { result.reject(std::exception_ptr(error)); });
-  return result;
+  return resolveIfOpened(windows::shell::openAppSettings(), "Windows Settings could not be opened.");
 }
 
 } // namespace margelo::nitro::links
