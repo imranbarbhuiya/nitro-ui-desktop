@@ -401,11 +401,11 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const img = await sampleImageLoader.loadImage()
       cb.setImage(img)
       const imgRead = cb.getImage()
-      const imgOk = imgRead !== undefined && imgRead.width > 0 && imgRead.height > 0
+      const imgOk = imgRead !== undefined && imgRead.width === img.width && imgRead.height === img.height
 
       cb.setFiles(['/tmp'])
       const filesRead = cb.getFiles()
-      const filesOk = filesRead.length === 1 && filesRead[0]?.includes('tmp') === true
+      const filesOk = filesRead.length === 1 && filesRead[0] === '/tmp'
 
       cb.clear()
       const clearedText = cb.getText()
