@@ -27,6 +27,7 @@ extension SelfTestRunner {
     await runAnimatedFrameChecks(contentView: contentView)
     await runAnimatedCornerRadiusCheck(contentView: contentView)
     await runMoveDuringOtherAnimationCheck(contentView: contentView)
+    await runCornerRadiusStoppedPastFitChecks(contentView: contentView)
     await runRejectedAnimatedShadowsCheck(contentView: contentView)
     await runPresentedControllerTeardownCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
@@ -532,6 +533,75 @@ extension SelfTestRunner {
       passed: !before.contains("") && after == before && !mover.isEmpty && mover != animator(before[0])
         && !resizeBefore.isEmpty && resizeAfter.map(animator) == [mover, mover],
       detail: "shape=\(before)->\(after) mover=\(mover) resize=\(resizeBefore)->\(resizeAfter)"
+    )
+  }
+
+  /// A corner radius animation stopped past half the view's size stays there, whether its spring overshoots or another
+  /// animator shrinks the view. After the spring, the shadow takes the shape of the view instead of keeping the path
+  /// Core Animation drew beyond its end.
+  private func runCornerRadiusStoppedPastFitChecks(contentView: NSView) async {
+    let name = "viewFixes.cornerRadiusStoppedInOvershoot"
+    let views = await buildOnStage("""
+      const shadow = { offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false };
+      const [card, round] = [box(0, 20, 80, 80, 0xffffffff), box(100, 20, 80, 80, 0xffffffff)];
+      card.cornerRadius = 10;
+      round.cornerRadius = 40;
+      for (const view of [card, round]) {
+        view.setBoxShadows([shadow]);
+        stage.appendChild(view);
+      }
+      Object.assign(keep, { card, round });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let fill = views.first?.subviews.first?.layer
+    let shadowLayers = views.compactMap { collectLayers($0.layer).first { $0.shadowPath != nil } }
+    guard let fill, shadowLayers.count == 2 else {
+      record(name, passed: false, detail: "views=\(views.count) shadows=\(shadowLayers.count)")
+      return
+    }
+    _ = evalJS("""
+    (function() {
+      const keep = globalThis.__vfKeep;
+      keep.animator = keep.card.animateSpring(10, 0.2, () => { keep.card.cornerRadius = 40; });
+      keep.animator.startAnimation();
+      return 'ok';
+    })();
+    """)
+    var shown: CGFloat = 0
+    for _ in 0 ..< 150 where shown < 48 {
+      await sleepMs(20)
+      shown = fill.presentation()?.cornerRadius ?? 0
+    }
+    _ = evalJS("globalThis.__vfKeep.animator.stopAnimation(true); 'ok'")
+    let stopped = fill.cornerRadius
+    let shadowFits = shadowLayers[0].shadowPath == shadowLayers[1].shadowPath
+    record(
+      name,
+      passed: shown >= 48 && abs(stopped - shown) < 4 && shadowFits,
+      detail: "shown=\(shown) stopped=\(stopped) shadowFits=\(shadowFits)"
+    )
+
+    _ = evalJS("""
+    (function() {
+      const keep = globalThis.__vfKeep;
+      const { round } = keep;
+      keep.shape = round.animate(30, 0, () => { round.cornerRadius = 20; });
+      keep.shape.startAnimation();
+      keep.resize = round.animate(30, 0, () => { round.setFrame({ x: 100, y: 20, width: 40, height: 40 }); });
+      keep.resize.startAnimation();
+      return 'ok';
+    })();
+    """)
+    await sleepMs(100)
+    let roundFill = views[1].subviews.first?.layer
+    let shownInResize = roundFill?.presentation()?.cornerRadius ?? 0
+    _ = evalJS("globalThis.__vfKeep.shape.stopAnimation(true); 'ok'")
+    let stoppedInResize = roundFill?.cornerRadius ?? 0
+    _ = evalJS("globalThis.__vfKeep.resize.stopAnimation(false); 'ok'")
+    record(
+      "viewFixes.cornerRadiusStoppedDuringResize",
+      passed: shownInResize > 30 && abs(stoppedInResize - shownInResize) < 2,
+      detail: "shown=\(shownInResize) stopped=\(stoppedInResize)"
     )
   }
 
