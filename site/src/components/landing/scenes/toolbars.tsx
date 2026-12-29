@@ -36,22 +36,9 @@ const initialRows: Record<Source, readonly Row[]> = {
 	],
 };
 
-const sections: readonly { title: string; items: readonly { id: Source; label: string }[] }[] = [
-	{
-		title: 'Observations',
-		items: [
-			{ id: 'inbox', label: 'Inbox' },
-			{ id: 'flagged', label: 'Flagged' },
-			{ id: 'archive', label: 'Archive' },
-		],
-	},
-	{
-		title: 'Lists',
-		items: [
-			{ id: 'tonight', label: 'Tonight' },
-			{ id: 'wishlist', label: 'Wishlist' },
-		],
-	},
+const sections: readonly { title: string; items: readonly Source[] }[] = [
+	{ title: 'Observations', items: ['inbox', 'flagged', 'archive'] },
+	{ title: 'Lists', items: ['tonight', 'wishlist'] },
 ];
 
 const titles: Record<Source, string> = {
@@ -199,20 +186,20 @@ export default function ToolbarsScene({ log, runs }: SceneProps) {
 							{sections.map((section) => (
 								<div key={section.title}>
 									<p>{section.title}</p>
-									{section.items.map((item) => (
+									{section.items.map((id) => (
 										<button
-											aria-current={item.id === source}
-											key={item.id}
+											aria-current={id === source}
+											key={id}
 											onClick={() => {
-												setSource(item.id);
+												setSource(id);
 												setSelected(null);
 											}}
 											tabIndex={sidebar ? undefined : -1}
 											type="button"
 										>
-											<Icon id={item.id} />
-											<span>{item.label}</span>
-											{item.id === 'inbox' ? <span className="s-tb-count">{rows.inbox.length}</span> : null}
+											<Icon id={id} />
+											<span>{titles[id]}</span>
+											{id === 'inbox' ? <span className="s-tb-count">{rows.inbox.length}</span> : null}
 										</button>
 									))}
 								</div>
