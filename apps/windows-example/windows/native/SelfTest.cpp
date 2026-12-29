@@ -13989,9 +13989,7 @@ private:
    caching, broken and oversized images, a fallback, and a recycling key.
    */
   void checkImages(Done done) {
-    if (_serverPorts.first == 0) {
-      record("images: the image checks run", false, "the test server did not start");
-      done();
+    if (!serverStarted("images: the image checks run", done)) {
       return;
     }
     // A junction in the images' temporary folder to a folder outside it: reading, writing and making folders through it
@@ -16907,11 +16905,19 @@ private:
         });
   }
 
+  /** Whether the test server started; if not, fails the check `name` and calls `done`. */
+  bool serverStarted(const std::string& name, const Done& done) {
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return false;
+    }
+    return true;
+  }
+
   /** The ported networking suite (src/networkTests), each test a check of its own, recorded as it finishes. */
   void checkNetworking(Done done) {
-    if (_serverPorts.first == 0) {
-      record("networking: the ported suite runs", false, "the test server did not start");
-      done();
+    if (!serverStarted("networking: the ported suite runs", done)) {
       return;
     }
     const auto error = actInJs("networkTests", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -16967,9 +16973,7 @@ private:
   /** What Windows adds to the ported suite (src/networkTests/windowsChecks.ts), and how WinHTTP's handles are set up. */
   void checkNetworkingWindows(Done done) {
     const auto policy = networking::diagnostics::requestPolicyStats();
-    if (_serverPorts.first == 0) {
-      record("networking: the Windows checks run", false, "the test server did not start");
-      done();
+    if (!serverStarted("networking: the Windows checks run", done)) {
       return;
     }
     const auto error = actInJs("networkWindowsChecks", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -17012,9 +17016,7 @@ private:
   /** 100 requests and an endless one that JS dropped: once collected, no request is left alive and the endless one is cancelled. */
   void checkFetchLifetimes(Done done) {
     const std::string name = "networking: 100 requests and a dropped endless response leave no request alive after a garbage collection";
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const auto error = actInJs("networkLifetimes", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -17062,9 +17064,7 @@ private:
   /** A request, a stream and a socket left open in JS, for the `what` (a reload or the exit) to cancel. */
   void checkNetworkInFlight(int tag, const std::string& what, Done done) {
     const std::string name = "networking: a request, a stream and a socket are open before the " + what;
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const auto error = actInJs("networkInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second),
@@ -17105,9 +17105,7 @@ private:
   /** Leaves image decodes running (and waiting for decode memory) for the reload (`tag` 1) or the exit (2). */
   void checkImagesInFlight(int tag, const std::string& what, Done done) {
     const std::string name = "images: decodes are running and waiting for memory before the " + what;
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     _imageStatsBefore = HybridImageLoader::stats();
@@ -17131,9 +17129,7 @@ private:
    */
   void checkAheadOfQueue(Done done) {
     const std::string name = "images: a synchronous decode on the UI thread and a small decode go ahead of large decodes queued for memory";
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const size_t asked = HybridImageLoader::stats().decodesAsked;
@@ -17186,9 +17182,7 @@ private:
    */
   void checkFactoryInFlight(Done done) {
     const std::string name = "images: ImageFactory decodes are decoding and waiting for memory before the reload";
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const auto before = HybridImageLoader::stats();
