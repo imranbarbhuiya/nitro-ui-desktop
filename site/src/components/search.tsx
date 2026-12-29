@@ -34,7 +34,9 @@ export function useSearchIndex(wanted: boolean) {
 		const load = async () => {
 			try {
 				const loaded = await loadSearchIndex();
-				if (current) setIndex(loaded);
+				if (!current) return;
+				setIndex(loaded);
+				setError(undefined);
 			} catch (error_) {
 				if (current) setError(error_ instanceof Error ? error_ : new Error(String(error_)));
 			}
