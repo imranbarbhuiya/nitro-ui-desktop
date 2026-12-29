@@ -59,13 +59,8 @@ final class ErrorSheet: NSObject {
     ReloadAnimation.shared.hide()
     let report = ErrorReport(message: message, title: title)
     buildError = report
-    refreshUI()
-    symbolicate(report.id, message) { [weak self] in
-      self?.present()
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-      self?.present()
-    }
+    present()
+    symbolicate(report.id, message)
   }
 
   func hideBuildError() {
@@ -165,17 +160,13 @@ final class ErrorSheet: NSObject {
     }
   }
 
-  private func symbolicate(_ id: UUID, _ message: String, then done: @escaping () -> Void = {}) {
-    guard let serverURL else { return done() }
-    guard requests[id] == nil else { return }
+  private func symbolicate(_ id: UUID, _ message: String) {
+    guard let serverURL, requests[id] == nil else { return }
     if let index = reports.firstIndex(where: { $0.id == id }) {
       reports[index].isSymbolicationRequested = true
     }
     requests[id] = Task { [weak self] in
-      defer {
-        self?.requests[id] = nil
-        done()
-      }
+      defer { self?.requests[id] = nil }
       do {
         var request = URLRequest(url: serverURL.appendingPathComponent("symbolicate"))
         request.httpMethod = "POST"
