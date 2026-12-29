@@ -39,19 +39,6 @@ extension SelfTestRunner {
     return decodeJSONDict(controlFixBridge("getControlFixReports()"))
   }
 
-  private func controlFixMouseEvent(
-    _ type: NSEvent.EventType,
-    at point: NSPoint,
-    in window: NSWindow,
-    modifiers: NSEvent.ModifierFlags = []
-  ) -> NSEvent? {
-    return NSEvent.mouseEvent(
-      with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-      pressure: type == .leftMouseUp ? 0 : 1
-    )
-  }
-
   /// A Control-click on a view with `onSecondaryClick` is a secondary click, and doesn't also focus the view;
   /// a plain click there still does.
   private func runControlClickCheck(window: NSWindow, contentView: NSView) async {
@@ -70,7 +57,7 @@ extension SelfTestRunner {
 
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       // Posted to the queue, as real clicks are, so `NSApp.currentEvent` is the click while it is handled.
-      if let event = controlFixMouseEvent(type, at: point, in: window, modifiers: .control) {
+      if let event = makeMouseEvent(type, at: point, window: window, modifiers: .control) {
         NSApp.postEvent(event, atStart: false)
       }
     }
@@ -79,7 +66,7 @@ extension SelfTestRunner {
     let focusedByControlClick = window.firstResponder === overlay
 
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      if let event = controlFixMouseEvent(type, at: point, in: window) {
+      if let event = makeMouseEvent(type, at: point, window: window) {
         NSApp.postEvent(event, atStart: false)
       }
     }
@@ -101,7 +88,7 @@ extension SelfTestRunner {
   /// Posts a click at `point`, as real clicks arrive, and waits for it to be handled.
   private func postControlFixClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      if let event = controlFixMouseEvent(type, at: point, in: window, modifiers: modifiers) {
+      if let event = makeMouseEvent(type, at: point, window: window, modifiers: modifiers) {
         NSApp.postEvent(event, atStart: false)
       }
     }
@@ -176,8 +163,8 @@ extension SelfTestRunner {
     for segment in [1, 0, 2, 0] {
       let x = inset + widths[..<segment].reduce(0, +) + widths[segment] / 2
       let point = control.convert(NSPoint(x: x, y: control.bounds.midY), to: nil)
-      if let up = controlFixMouseEvent(.leftMouseUp, at: point, in: window),
-         let down = controlFixMouseEvent(.leftMouseDown, at: point, in: window) {
+      if let up = makeMouseEvent(.leftMouseUp, at: point, window: window),
+         let down = makeMouseEvent(.leftMouseDown, at: point, window: window) {
         // The control tracks the click until mouse up, which it reads from the queue.
         NSApp.postEvent(up, atStart: false)
         window.sendEvent(down)
@@ -204,7 +191,7 @@ extension SelfTestRunner {
     }
     let rowRect = outline.rect(ofRow: 1)
     let point = outline.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
-    guard let event = controlFixMouseEvent(.rightMouseDown, at: point, in: window) else {
+    guard let event = makeMouseEvent(.rightMouseDown, at: point, window: window) else {
       record(name, passed: false, detail: "couldn't make the right-click event")
       return
     }

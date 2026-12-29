@@ -244,20 +244,9 @@ extension SelfTestRunner {
     if let outlineView {
       let rowRect = outlineView.rect(ofRow: 2)
       let rowWinPt = outlineView.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
-      let ts = ProcessInfo.processInfo.systemUptime
-      if let rightEv = NSEvent.mouseEvent(
-        with: .rightMouseDown,
-        location: rowWinPt,
-        modifierFlags: [],
-        timestamp: ts,
-        windowNumber: window.windowNumber,
-        context: nil,
-        eventNumber: 901,
-        clickCount: 1,
-        pressure: 1
-      ),
-      let menu = outlineView.menu(for: rightEv),
-      !menu.items.isEmpty {
+      if let rightEv = makeMouseEvent(.rightMouseDown, at: rowWinPt, window: window),
+         let menu = outlineView.menu(for: rightEv),
+         !menu.items.isEmpty {
         menu.performActionForItem(at: 0)
         await sleepMs(80)
         let afterCtx = evalJSON("globalThis.__nitroControlsBridge.getSnapshot()")

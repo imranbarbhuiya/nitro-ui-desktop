@@ -454,11 +454,7 @@ extension SelfTestRunner {
 
     let rowRect = outline.rect(ofRow: 1)
     let location = outline.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
-    let event = NSEvent.mouseEvent(
-      with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-    )
-    let menu = event.flatMap { outline.menu(for: $0) }
+    let menu = makeMouseEvent(.rightMouseDown, at: location, window: window).flatMap { outline.menu(for: $0) }
     menu?.update()
     let states = menu?.items.map { "\($0.title)=\($0.isEnabled)" } ?? []
     record(

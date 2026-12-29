@@ -1845,15 +1845,11 @@ final class SelfTestRunner {
     var lpBegan = false
     if let lpView = findViewContainingText(in: contentView, prefix: "LongPress:") {
       let center = lpView.convert(NSPoint(x: lpView.bounds.midX, y: lpView.bounds.midY), to: nil)
-      if let down = makeMouseEvent(
-        .leftMouseDown, at: center, timestamp: ProcessInfo.processInfo.systemUptime, window: window
-      ) {
+      if let down = makeMouseEvent(.leftMouseDown, at: center, window: window) {
         window.sendEvent(down)
       }
       lpBegan = await waitUntil { self.findText(in: contentView, prefix: "LongPress:") == "LongPress: 1 (began)" }
-      if let up = makeMouseEvent(
-        .leftMouseUp, at: center, timestamp: ProcessInfo.processInfo.systemUptime, window: window
-      ) {
+      if let up = makeMouseEvent(.leftMouseUp, at: center, window: window) {
         window.sendEvent(up)
       }
       _ = await waitUntil { self.findText(in: contentView, prefix: "LongPress:") == "LongPress: 1 (ended)" }
@@ -2626,18 +2622,19 @@ final class SelfTestRunner {
     return true
   }
 
-  private func makeMouseEvent(
+  func makeMouseEvent(
     _ type: NSEvent.EventType,
     at point: NSPoint,
-    timestamp: TimeInterval,
+    timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime,
     window: NSWindow,
-    clickCount: Int = 1
+    clickCount: Int = 1,
+    modifiers: NSEvent.ModifierFlags = []
   ) -> NSEvent? {
     eventCounter += 1
     return NSEvent.mouseEvent(
       with: type,
       location: point,
-      modifierFlags: [],
+      modifierFlags: modifiers,
       timestamp: timestamp,
       windowNumber: window.windowNumber,
       context: nil,
