@@ -9,7 +9,6 @@ interface TestCase {
   name: string
   run: TestFunction
   timeout: number
-  suite: Suite
 }
 
 interface Suite {
@@ -51,7 +50,7 @@ function currentSuite(): Suite {
 
 export function it(name: string, run: TestFunction, timeout?: number): void {
   const suite = currentSuite()
-  suite.tests.push({ name: name, run: run, timeout: Math.max(timeout ?? 0, MINIMUM_TIMEOUT), suite: suite })
+  suite.tests.push({ name: name, run: run, timeout: Math.max(timeout ?? 0, MINIMUM_TIMEOUT) })
 }
 
 export function beforeAll(hook: Hook): void {
