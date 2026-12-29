@@ -4,20 +4,6 @@ import NitroDesktop
 @preconcurrency import UserNotifications
 
 extension SelfTestRunner {
-  private func saveDesktopCapture(of view: NSView, to path: String) {
-    view.layoutSubtreeIfNeeded()
-    view.window?.displayIfNeeded()
-    let bounds = view.bounds
-    guard bounds.width > 0, bounds.height > 0,
-          let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
-      return
-    }
-    view.cacheDisplay(in: bounds, to: rep)
-    if let data = rep.representation(using: .png, properties: [:]) {
-      try? data.write(to: URL(fileURLWithPath: path))
-    }
-  }
-
   /// How a tray's menu opened since the last call, for a check that simulated `menuClicks` clicks on a tray with a
   /// menu. A check calls it before its first click, to start from zero, and after its last, once the time a second
   /// open can come has passed.
@@ -163,7 +149,7 @@ extension SelfTestRunner {
     }
 
     // Capture toggled-on state of Tab:Menus before restoring.
-    saveDesktopCapture(of: contentView, to: "\(captureDir)/menus-toggled-on.png")
+    captureScreenshot(of: contentView, to: "\(captureDir)/menus-toggled-on.png")
 
     if let restoreBtn = findViewContainingText(in: contentView, exact: "Restore Default App Menu") {
       sendClick(in: window, view: restoreBtn)
@@ -279,7 +265,7 @@ extension SelfTestRunner {
       }
     }
 
-    saveDesktopCapture(of: contentView, to: "\(captureDir)/menus-restored.png")
+    captureScreenshot(of: contentView, to: "\(captureDir)/menus-restored.png")
 
     // Left, right and the button action. Removing the tray ended the time a second open can come.
     let menusScreenOpens = takeTrayMenuOpenReport(menuClicks: 3)
@@ -367,7 +353,7 @@ extension SelfTestRunner {
       setNativeBadgeOk = NSApp.dockTile.badgeLabel == "3"
       setJsBadgeOk = evalJS("globalThis.__nitroDesktopBridge.getDockBadge()") == "3"
       setStatusOk = await rendersText("Status: Set Dock badge to '3'")
-      saveDesktopCapture(of: contentView, to: "\(captureDir)/system-badge-set.png")
+      captureScreenshot(of: contentView, to: "\(captureDir)/system-badge-set.png")
 
       // Immediate second click clears without leaving the tab, then third click sets again.
       if let clearImmediateBtn = findViewContainingText(in: contentView, exact: "Clear Dock Badge") {
@@ -398,7 +384,7 @@ extension SelfTestRunner {
     }
     let statusAfter = findText(in: contentView, prefix: "Status:") ?? "<missing>"
     let nativeAfter = NSApp.dockTile.badgeLabel ?? "<nil>"
-    saveDesktopCapture(of: contentView, to: "\(captureDir)/system-badge-cleared.png")
+    captureScreenshot(of: contentView, to: "\(captureDir)/system-badge-cleared.png")
     NSApp.dockTile.badgeLabel = previousBadge
 
     record(
