@@ -1,4 +1,4 @@
-import { createFileRoute, isNotFound, Link, notFound } from '@tanstack/react-router';
+import { createFileRoute, isNotFound, notFound } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { staticFunctionMiddleware } from '@tanstack/start-static-server-functions';
 import { useFumadocsLoader } from 'fumadocs-core/source/client';
@@ -137,7 +137,6 @@ function Page() {
 
 	return (
 		<DocsShell tree={data.pageTree}>
-			<Link hidden to={markdownUrl(data.slugs)} />
 			<Suspense>
 				<Content data={data} />
 			</Suspense>
