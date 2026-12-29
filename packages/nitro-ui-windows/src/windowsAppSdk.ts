@@ -156,10 +156,15 @@ export async function restorePackages(pins: readonly PinnedPackage[], options: R
       await writeFile(archive, data)
       await runQuiet([tarExecutable(), '-xf', archive, '-C', partial], { cwd: partial })
       await writeFile(join(partial, MARKER), `${pin.sha512}\n`)
-      // Another command may have restored the package meanwhile, and be using it.
-      if ((await isRestored(pin, directory)) === false) {
-        await rm(directory, { recursive: true, force: true })
+      try {
         await rename(partial, directory)
+      } catch {
+        // The folder is already there. Only one that isn't the package may go: another command may have restored it
+        // meanwhile, and be using it.
+        if ((await isRestored(pin, directory)) === false) {
+          await rm(directory, { recursive: true, force: true })
+          await rename(partial, directory)
+        }
       }
     } catch (error) {
       if ((await isRestored(pin, directory)) === false) throw error
