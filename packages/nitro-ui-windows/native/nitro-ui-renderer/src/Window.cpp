@@ -5,6 +5,7 @@
 #include "OverlayLayers.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridScreenStub.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
@@ -82,10 +83,6 @@ void applyTheme(NativeWindow& native) {
   native.host.RequestedTheme(dark ? mux::ElementTheme::Dark : mux::ElementTheme::Light);
   // A window that opens in the system's theme raises no ActualThemeChanged.
   paintTheme(native, dark);
-}
-
-bool onUIThread() {
-  return GetCurrentThreadId() == nitro::windows::uiThreadId();
 }
 
 /**
@@ -601,7 +598,7 @@ HybridWindow::~HybridWindow() {
       GestureTracker::forgetPresses();
     }
   };
-  if (onUIThread()) {
+  if (ThreadUtils::isUIThread()) {
     release();
   } else {
     releaseOnUIThread(std::move(release));

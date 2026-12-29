@@ -2,6 +2,7 @@
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
@@ -44,10 +45,6 @@ namespace {
   std::atomic<size_t> hoppedCount{0};
   std::atomic<size_t> wrongThreadCount{0};
   std::atomic<size_t> leakedCount{0};
-
-  bool onUIThread() {
-    return GetCurrentThreadId() == nitro::windows::uiThreadId();
-  }
 
   /** Windows 11's solid window background (SolidBackgroundFillColorBase) for the light and dark themes. */
   double systemBackgroundColor(bool dark) {
@@ -240,9 +237,9 @@ WinView::~WinView() {
   // Hermes destroys HybridObjects on its finalizer thread. XAML objects, and Starlight (not thread-safe), may only be
   // touched on the UI thread, so hand both over. A finalized view is already detached from its parent, so nothing lays
   // it out in the meantime.
-  const bool hopped = !onUIThread();
+  const bool hopped = !ThreadUtils::isUIThread();
   auto release = [native = std::shared_ptr<NativeElement>(std::move(_native)), node = _node, hopped]() mutable {
-    WinContext::noteRelease(hopped, onUIThread());
+    WinContext::noteRelease(hopped, ThreadUtils::isUIThread());
     NLSetFrameCallback(node, nullptr, nullptr);
     NLSetMeasureCallback(node, nullptr, nullptr);
     // Removes the pointer handlers and stops the long-press timer.

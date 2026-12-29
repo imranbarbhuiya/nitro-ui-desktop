@@ -1,5 +1,6 @@
 #include "WinHttp.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINetworking/HybridWebSocket.hpp>
 #include <chrono>
@@ -36,10 +37,6 @@ namespace detail {
   constexpr int kHandshakeTimeoutMilliseconds = 60'000;
   /** How long a local close waits for the server's close frame before dropping the connection. */
   constexpr auto kCloseHandshakeWait = std::chrono::seconds(2);
-
-  bool onUIThread() {
-    return GetCurrentThreadId() == nitro::windows::uiThreadId();
-  }
 
   /** A message on its way to the server, copied off the JS heap. */
   struct Outgoing {
@@ -338,7 +335,7 @@ namespace detail {
   void Transport::abortForTeardown() {
     // The host runs teardown hooks on the JS thread while the runtime still exists: settle the socket there,
     // without calling into a runtime that is going away.
-    if (auto socket = state.lock(); socket != nullptr && onUIThread()) {
+    if (auto socket = state.lock(); socket != nullptr && ThreadUtils::isUIThread()) {
       socket->finish(nullptr, false, kTeardownMessage);
     }
     abort(kTeardownMessage);
@@ -701,7 +698,7 @@ HybridWebSocket::~HybridWebSocket() {
   if (state == nullptr) {
     return;
   }
-  if (detail::onUIThread()) {
+  if (ThreadUtils::isUIThread()) {
     state->shutdown(false);
     return;
   }

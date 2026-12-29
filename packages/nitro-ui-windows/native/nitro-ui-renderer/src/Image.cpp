@@ -3,6 +3,7 @@
 #include "NativeElement.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/ThreadPool.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridImage.hpp>
 #include <NitroUIRenderer/HybridImageLoader.hpp>
@@ -34,10 +35,6 @@ std::atomic<size_t> abandonedCount{0};
 std::atomic<size_t> failPutsForTesting{0};
 
 using SharedBitmap = std::shared_ptr<const images::Bitmap>;
-
-bool onUIThread() {
-  return GetCurrentThreadId() == windows::uiThreadId();
-}
 
 double displayScale() {
   return WinContext::scale() > 0 ? WinContext::scale() : 1.0;
@@ -81,7 +78,7 @@ LoadedSource loaded(const HybridImageLoader::Source& source) {
 SharedBitmap decodeSource(const std::shared_ptr<const std::vector<uint8_t>>& bytes, const std::string& resourceName,
                           const std::optional<images::DecodeTarget>& target, double scale, uint64_t generation) {
   decodeCount++;
-  if (onUIThread()) {
+  if (ThreadUtils::isUIThread()) {
     decodeOnUIThreadCount++;
   }
   if (bytes != nullptr) {
