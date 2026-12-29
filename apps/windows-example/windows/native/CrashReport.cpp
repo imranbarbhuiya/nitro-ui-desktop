@@ -424,12 +424,7 @@ int32_t __stdcall exceptionEscaping(void* returnAddress) noexcept {
   {
     const Report report;
     if (report.first && escapesPrinted.fetch_add(1) < 20) {
-      std::string what;
-      try {
-        throw;
-      } catch (...) {
-        what = describeCurrent();
-      }
+      const std::string what = describeCurrent();
       const std::string caller = callerOfAppFrames(thrown);
       std::printf("NITRO_ESCAPED %s, reaching a WinRT caller at %s%s (thread %lu)\n", what.c_str(), moduleAndOffset(returnAddress).c_str(),
                   caller.starts_with("CoreMessagingXP.dll") ? ", from a DispatcherQueue handler (unless a frame in between catches it, the queue ends the process)" : "",
@@ -441,10 +436,6 @@ int32_t __stdcall exceptionEscaping(void* returnAddress) noexcept {
     return previousToHresult(returnAddress);
   }
   try {
-    throw;
-  } catch (const winrt::hresult_error&) {
-    return defaultHresult();
-  } catch (const std::exception&) {
     return defaultHresult();
   } catch (...) {
     // As C++/WinRT does without a handler: the exception leaves a noexcept function.
