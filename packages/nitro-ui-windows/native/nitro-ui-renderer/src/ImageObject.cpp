@@ -69,11 +69,6 @@ std::string uniqueName() {
   return text;
 }
 
-/** The display scale for an SVG resource rendered without a view: read on the UI thread, where it is kept. */
-double displayScale() {
-  return WinContext::scale() > 0 ? WinContext::scale() : 1.0;
-}
-
 std::shared_ptr<HybridImageSpec> resourceImage(const std::string& name, double scale, uint64_t generation) {
   auto resource = HybridImageLoader::readResource(name, scale);
   // A bundled SVG renders at its own size at the display's density; a bitmap variant keeps the density of its file.
@@ -254,19 +249,19 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::createBlankImageAs
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromFile(const std::string& filePath) {
-  return decoded(images::readFile(filePath), displayScale(), images::generation());
+  return decoded(images::readFile(filePath), WinContext::scale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromFileAsync(const std::string& filePath) {
-  const double scale = displayScale();
+  const double scale = WinContext::scale();
   const uint64_t generation = images::generation();
   return Promise<std::shared_ptr<HybridImageSpec>>::async([filePath, scale, generation] { return decoded(images::readFile(filePath), scale, generation); });
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromResources(const std::string& name) {
-  return resourceImage(name, displayScale(), images::generation());
+  return resourceImage(name, WinContext::scale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromResourcesAsync(const std::string& name) {
-  const double scale = displayScale();
+  const double scale = WinContext::scale();
   const uint64_t generation = images::generation();
   return Promise<std::shared_ptr<HybridImageSpec>>::async([name, scale, generation] { return resourceImage(name, scale, generation); });
 }
@@ -294,11 +289,11 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromRawPixelDa
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromEncodedImageData(const ArrayBuffer& data) {
-  return decoded(copyBytes(data), displayScale(), images::generation());
+  return decoded(copyBytes(data), WinContext::scale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromEncodedImageDataAsync(const ArrayBuffer& data) {
   auto bytes = std::make_shared<std::vector<uint8_t>>(copyBytes(data));
-  const double scale = displayScale();
+  const double scale = WinContext::scale();
   const uint64_t generation = images::generation();
   return Promise<std::shared_ptr<HybridImageSpec>>::async([bytes, scale, generation] { return decoded(*bytes, scale, generation); });
 }

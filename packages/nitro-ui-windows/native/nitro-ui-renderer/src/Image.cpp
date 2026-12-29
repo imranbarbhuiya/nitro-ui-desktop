@@ -36,10 +36,6 @@ std::atomic<size_t> failPutsForTesting{0};
 
 using SharedBitmap = std::shared_ptr<const images::Bitmap>;
 
-double displayScale() {
-  return WinContext::scale() > 0 ? WinContext::scale() : 1.0;
-}
-
 void report(const std::exception_ptr& error) {
   nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, error);
 }
@@ -415,7 +411,7 @@ HybridImageLoader::Resource HybridImageLoader::readResource(const std::string& n
 
 bool HybridImageLoader::hasResource(const std::string& name) {
   try {
-    return resourceFile(name, displayScale()).has_value();
+    return resourceFile(name, WinContext::scale()).has_value();
   } catch (const std::invalid_argument&) {
     return false;
   }
@@ -423,7 +419,7 @@ bool HybridImageLoader::hasResource(const std::string& name) {
 
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageLoader::loadImage() {
   auto promise = Promise<std::shared_ptr<HybridImageSpec>>::pending();
-  auto result = _state->image(std::nullopt, displayScale());
+  auto result = _state->image(std::nullopt, WinContext::scale());
   result.addOnResolvedListener([promise](const SharedBitmap& bitmap) {
     promise.resolve(std::static_pointer_cast<HybridImageSpec>(std::make_shared<HybridImage>(bitmap->pixels, bitmap->scale)));
   });
