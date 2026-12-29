@@ -556,38 +556,6 @@ final class LabelView: FlippedView {
     return lines
   }
 
-  /// Reports whether the most recent drawing layout truncated any glyphs.
-  var isTruncatedInCurrentLayout: Bool {
-    guard !renderedText.isEmpty else { return false }
-    let contentRect = currentContentRect()
-    guard contentRect.width > 0, contentRect.height > 0 else { return false }
-    if isSingleLineFastPath {
-      guard ensureSingleLineCTLine() != nil else { return false }
-      return cachedLineWidth > contentRect.width + 0.01
-    }
-    guard let attributed = ensureMultilineAttributedText() else { return false }
-    let textKit = SharedMultilineTextKit.shared
-    textKit.load(
-      attributedText: attributed,
-      alignment: resolvedParagraphAlignment,
-      numberOfLines: numberOfLines,
-      lineBreakMode: lineBreakMode
-    )
-    textKit.container.size = contentRect.size
-    textKit.layoutManager.ensureLayout(for: textKit.container)
-    let glyphRange = textKit.layoutManager.glyphRange(for: textKit.container)
-    if glyphRange.length < textKit.layoutManager.numberOfGlyphs {
-      return true
-    }
-    if glyphRange.length > 0 {
-      let truncated = textKit.layoutManager.truncatedGlyphRange(inLineFragmentForGlyphAt: glyphRange.upperBound - 1)
-      if truncated.location != NSNotFound && truncated.length > 0 {
-        return true
-      }
-    }
-    return false
-  }
-
   private func currentContentRect() -> NSRect {
     return NSRect(
       x: bounds.minX + contentInsets.left,
