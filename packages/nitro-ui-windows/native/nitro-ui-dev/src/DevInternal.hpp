@@ -12,6 +12,22 @@
 
 namespace margelo::nitro::dev {
 
+using renderer::report;
+
+/** Runs `function` from a XAML or timer callback, which no exception may leave. */
+template <typename Function>
+void guarded(Function&& function) {
+  try {
+    function();
+  } catch (...) {
+    report();
+  }
+}
+
+inline std::wstring wide(const std::string& text) {
+  return std::wstring(winrt::to_hstring(text));
+}
+
 /** The server the current runtime loaded from. */
 struct Session {
   std::string serverURL;

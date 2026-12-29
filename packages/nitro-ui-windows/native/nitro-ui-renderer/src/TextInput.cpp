@@ -1,5 +1,4 @@
 #include "NativeElement.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridKeyboard.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
@@ -108,10 +107,6 @@ std::string fromBox(const winrt::hstring& text) {
 
 int32_t utf16Length(const std::string& text) {
   return static_cast<int32_t>(toHString(text).size());
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /** The TextBox's event registrations, released with the rest of the XAML on the UI thread. */

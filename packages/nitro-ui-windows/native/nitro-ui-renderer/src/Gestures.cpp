@@ -1,5 +1,4 @@
 #include "Gestures.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridPanGestureRecognizer.hpp>
@@ -48,10 +47,6 @@ double nowMs() {
 
 double distance(wf::Point a, wf::Point b) {
   return std::hypot(static_cast<double>(a.X) - b.X, static_cast<double>(a.Y) - b.Y);
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /**

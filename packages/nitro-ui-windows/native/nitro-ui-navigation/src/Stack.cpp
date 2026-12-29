@@ -1,7 +1,6 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
 #include "SheetHost.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
@@ -16,6 +15,7 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::report;
 using renderer::within;
 
 namespace {
@@ -35,10 +35,6 @@ size_t animatedTransitions = 0;
 size_t sharedTransitions = 0;
 size_t detachedTransitions = 0;
 HybridNavigationStack::SharedTransition lastShared;
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
 
 constexpr wchar_t kBarMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="48" Padding="4,0,16,0">

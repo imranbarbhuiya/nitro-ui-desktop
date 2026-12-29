@@ -2,7 +2,6 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -50,10 +49,6 @@ constexpr double kProjectionSeconds = 0.15;
 
 double nowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 void ensureTeardownHook() {

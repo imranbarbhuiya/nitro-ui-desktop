@@ -4,7 +4,6 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
@@ -112,19 +111,6 @@ ErrorState& state() {
   return *shared;
 }
 
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
-template <typename Function>
-void guarded(Function&& function) {
-  try {
-    function();
-  } catch (...) {
-    report();
-  }
-}
-
 Report* shownReport() {
   auto& s = state();
   if (s.buildError.has_value()) {
@@ -147,10 +133,6 @@ Report* findReport(uint64_t id) {
 }
 
 using ui::removeElement;
-
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
-}
 
 // The dev server's answer is read leniently: a missing field or one of another type (a color that came out as null)
 // gives the default, rather than losing the whole answer.

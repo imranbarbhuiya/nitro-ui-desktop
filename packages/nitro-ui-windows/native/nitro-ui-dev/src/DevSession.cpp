@@ -3,7 +3,6 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroWindows/ExecutablePath.hpp>
 #include <shellapi.h>
@@ -311,14 +310,6 @@ void saveBundle(const Downloaded& loaded, const std::string& url) {
   }
 }
 
-void reportError() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
-}
-
 /** The sourceURL the dev server gave the bundle (`//# sourceURL=nitro:///<hash>.js`), which /symbolicate maps. */
 std::string sourceURLOf(const fs::path& script, const std::string& fallback) {
   std::ifstream in(script, std::ios::binary | std::ios::ate);
@@ -412,11 +403,11 @@ std::string exceptionMessage() {
 /** A load threw on the UI thread (running the scripts, the host's window and launch hooks): reported, and the launcher shows it. */
 void failLoadAfterException(const std::string& url) {
   const std::string message = exceptionMessage();
-  reportError();
+  report();
   try {
     failLoad(url, L"Loading from " + wide(redactedServerURL(url)) + L" failed: " + wide(message));
   } catch (...) {
-    reportError();
+    report();
   }
 }
 

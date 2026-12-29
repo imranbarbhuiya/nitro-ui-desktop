@@ -34,6 +34,8 @@
 
 #include <microsoft.ui.xaml.window.h> // IWindowNative
 
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
+
 #include <cstdint>
 #include <string>
 
@@ -65,6 +67,11 @@ inline HWND windowHandle(const mux::Window& window) {
   HWND hwnd = nullptr;
   winrt::check_hresult(window.as<IWindowNative>()->get_WindowHandle(&hwnd));
   return hwnd;
+}
+
+/** Gives the error being handled to the app's error handler. */
+inline void report() {
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /** Whether `ancestor` is `node` or one of its visual parents. */

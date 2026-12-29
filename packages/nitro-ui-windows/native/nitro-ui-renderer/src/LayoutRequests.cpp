@@ -1,6 +1,5 @@
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/NitroDefines.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -74,10 +73,6 @@ State& state() {
   return instance;
 }
 
-void reportCurrent() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
 void installTeardownHook() {
   static std::once_flag once;
   std::call_once(once, [] {
@@ -146,7 +141,7 @@ bool judgeRunaway() {
                                "its own size or another view's every time it receives a frame in frameChanged causes this: call invalidateLayout() "
                                "only when the content's size changed.");
     } catch (...) {
-      reportCurrent();
+      report();
     }
   }
 #endif
@@ -167,7 +162,7 @@ void runPending() {
       try {
         NLLayoutIfNeeded(view->node());
       } catch (...) {
-        reportCurrent();
+        report();
       }
     }
   }
@@ -180,7 +175,7 @@ void runPending() {
       try {
         item();
       } catch (...) {
-        reportCurrent();
+        report();
       }
     }
   }
@@ -200,7 +195,7 @@ void flushFromQueue() {
   try {
     runPending();
   } catch (...) {
-    reportCurrent();
+    report();
   }
   flushing.fromQueue = false;
 }

@@ -3,7 +3,6 @@
 #include "EscapeScope.hpp"
 #include "SidebarToggles.hpp"
 #include "SheetHost.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
@@ -16,6 +15,7 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::report;
 using renderer::within;
 
 namespace {
@@ -27,10 +27,6 @@ constexpr double kMinimumSidebarWidth = 180;
 constexpr double kMaximumSidebarWidth = 360;
 constexpr double kMinimumDetailWidth = 320;
 constexpr double kDefaultInspectorWidth = 300;
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
 
 constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">

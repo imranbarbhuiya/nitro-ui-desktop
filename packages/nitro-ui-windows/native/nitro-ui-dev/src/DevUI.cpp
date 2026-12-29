@@ -4,7 +4,6 @@
 #include "DevInternal.hpp"
 
 #include "OverlayLayers.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 
@@ -98,19 +97,6 @@ UIState& state() {
   // Never destroyed: it holds XAML, which must not be released after the UI thread's queue is gone. shutdown() drops it.
   static auto* shared = new UIState();
   return *shared;
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
-template <typename Function>
-void guarded(Function&& function) {
-  try {
-    function();
-  } catch (...) {
-    report();
-  }
 }
 
 bool keyDown(int key) {
@@ -292,10 +278,6 @@ mux::Style accentStyle() {
   } catch (...) {
     return nullptr;
   }
-}
-
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
 }
 
 /**

@@ -1,5 +1,4 @@
 #include "NativeElement.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Microsoft.UI.Composition.h>
@@ -45,10 +44,6 @@ constexpr double kBatchGraceMs = 1000;
 
 double nowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 AnimatedValue lerp(const AnimatedValue& from, const AnimatedValue& to, double progress) {
