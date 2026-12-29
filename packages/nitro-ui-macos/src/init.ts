@@ -66,16 +66,16 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
 
   const rawName = options.name ?? appConfig.name ?? fallbackName
   const product = deriveProductName(rawName)
-  const rawBundleId = options.bundleId ?? deriveBundleId(rawName)
-  const validated = macOSConfigSchema.safeParse({
+  const config = {
     name: rawName,
     product: product,
-    bundleId: rawBundleId,
+    bundleId: options.bundleId ?? deriveBundleId(rawName),
     version: '1.0.0',
     buildNumber: '1',
     minimumMacOS: '13.0',
     icon: 'macos/AppIcon.icns',
-  })
+  }
+  const validated = macOSConfigSchema.safeParse(config)
   if (validated.success === false) {
     const source = options.name !== undefined
       ? '--name'
@@ -89,30 +89,13 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
       'Pass --name <Name> to choose the app name, and --bundle-id <id> for the bundle ID.',
     )
   }
-  const appName = validated.data.name
-  const bundleId = validated.data.bundleId
-  const minimumMacOS = validated.data.minimumMacOS
-  const swiftAppName = escapeSwiftString(appName)
-  const xmlAppName = escapeXml(appName)
+  const swiftAppName = escapeSwiftString(config.name)
+  const xmlAppName = escapeXml(config.name)
   const xmlProduct = escapeXml(product)
-  const xmlBundleId = escapeXml(bundleId)
-  const xmlMinMacOS = escapeXml(minimumMacOS)
+  const xmlBundleId = escapeXml(config.bundleId)
+  const xmlMinMacOS = escapeXml(config.minimumMacOS)
 
   const result: InitResult = { created: [], skipped: [] }
-
-  const configContents = `${JSON.stringify(
-    {
-      name: appName,
-      product: product,
-      bundleId: bundleId,
-      version: '1.0.0',
-      buildNumber: '1',
-      minimumMacOS: minimumMacOS,
-      icon: 'macos/AppIcon.icns',
-    },
-    undefined,
-    2,
-  )}\n`
 
   const packageSwift = `// swift-tools-version: 6.4
 
@@ -120,7 +103,7 @@ import PackageDescription
 
 let package = Package(
   name: "${product}",
-  platforms: [${macOSPlatformClause(minimumMacOS)}],
+  platforms: [${macOSPlatformClause(config.minimumMacOS)}],
   dependencies: [
     .package(path: "../.nitro/macos/NitroUIApp"),
   ],
@@ -223,7 +206,7 @@ struct ${product}Main {
 </plist>
 `
 
-  await writeIfMissing(root, 'macos/config.json', configContents, result)
+  await writeIfMissing(root, 'macos/config.json', `${JSON.stringify(config, undefined, 2)}\n`, result)
   await writeIfMissing(root, 'macos/Package.swift', packageSwift, result)
   await writeIfMissing(root, `macos/Sources/${product}/main.swift`, mainSwift, result)
   await writeIfMissing(root, 'macos/Info.plist', infoPlist, result)
