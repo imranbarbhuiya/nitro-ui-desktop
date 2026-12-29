@@ -3106,12 +3106,12 @@ private:
   static std::vector<MouseFrame> mouseClick(POINT point) {
     return {{point, 0, {}}, {point, MOUSEEVENTF_LEFTDOWN, {}}, {point, 0, {}}, {point, MOUSEEVENTF_LEFTUP, {}}};
   }
-  /** A press at `from`, `steps` moves to `to` and a release there. */
   /** A touch from `from` to `to` over `steps` frames, lifted there at once. */
   static PointerScript touchDragScript(POINT from, POINT to, int steps) {
     return pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, steps);
   }
 
+  /** A press at `from`, `steps` moves to `to` and a release there. */
   static std::vector<MouseFrame> mouseDrag(POINT from, POINT to, int steps) {
     std::vector<MouseFrame> frames{{from, 0, {}}, {from, MOUSEEVENTF_LEFTDOWN, {}}};
     for (int step = 1; step <= steps; ++step) {
@@ -10157,7 +10157,6 @@ private:
     AppHost::after(interval, [this, count, left, interval, then, moving] { inputStream(count, left - 1, interval, then, false, moving); });
   }
 
-  /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
   /** `then` on the UI thread once `count` frames have begun (CompositionTarget.Rendering), after this one. */
   static void afterFrames(int count, std::function<void()> then) {
     namespace media = winrt::Microsoft::UI::Xaml::Media;
@@ -10172,6 +10171,7 @@ private:
     });
   }
 
+  /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
   struct ListTakenOut {
     winrt::Microsoft::UI::Xaml::Controls::Panel parent{nullptr};
     winrt::Microsoft::UI::Xaml::UIElement element{nullptr};
@@ -14703,11 +14703,6 @@ private:
   }
 
   /**
-   A junction where the app's temporary image folder is (`level` 0) or the folder above it (1), to a folder outside with
-   a file in it, as another process of the user could plant: reading and saving through the temporary folder are
-   refused, and nothing is written outside. The real folder is moved aside meanwhile and put back on every path.
-   */
-  /**
    Undoes what a run stopped between moving a folder aside and putting it back left behind (the junction, and the real
    folder beside it), so one crash does not fail every later run.
    */
@@ -14748,6 +14743,11 @@ private:
         });
   }
 
+  /**
+   A junction where the app's temporary image folder is (`level` 0) or the folder above it (1), to a folder outside with
+   a file in it, as another process of the user could plant: reading and saving through the temporary folder are
+   refused, and nothing is written outside. The real folder is moved aside meanwhile and put back on every path.
+   */
   void checkTemporaryLink(int level, Done done) {
     const std::string name = level == 0 ? "images: a junction in place of the temporary image folder is not followed: reading and saving through it are refused"
                                         : "images: a junction in place of the folder above the temporary image folder is not followed either";
