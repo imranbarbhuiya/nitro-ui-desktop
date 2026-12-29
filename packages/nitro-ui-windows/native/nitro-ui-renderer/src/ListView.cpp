@@ -1025,11 +1025,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   const int generation = ++_applyGeneration;
   cancelOutgoing();
   if (update.clear) {
-    _snapshot.reset();
-    _renderer.reset();
-    _onApplied.reset();
     _anchorId.reset();
-    _lastRange.reset();
     _measured.clear();
     *_extents = list::Extents();
     _shift = 0;
