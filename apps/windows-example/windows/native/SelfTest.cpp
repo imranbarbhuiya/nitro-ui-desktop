@@ -12852,6 +12852,31 @@ private:
         });
   }
 
+  /**
+   The lightest gray in the band of sh:turn's black spread, along its straight sides and across its images' joins, `inset`
+   points and more from the box's corners (the spread's have a radius of 16), and where it is.
+   */
+  static std::pair<int, std::string> lightestOfTurnedShadow(const ClientPixels& shot, double inset) {
+    int lightest = 0;
+    std::string where;
+    const auto sample = [&](double x, double y) {
+      const auto pixel = transformedPixel(shot, "sh:turn", x, y);
+      if (grayOf(pixel) > lightest) {
+        lightest = grayOf(pixel);
+        where = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
+      }
+    };
+    for (double x = inset; x <= 60 - inset + 0.01; x += 0.5) {
+      sample(x, -3);
+      sample(x, 43);
+    }
+    for (double y = inset; y <= 40 - inset + 0.01; y += 0.5) {
+      sample(-3, y);
+      sample(63, y);
+    }
+    return {lightest, where};
+  }
+
   void checkShadowPixels(Done done, HWND hwnd) {
     const auto shot = printClient(hwnd);
     {
@@ -13010,27 +13035,10 @@ private:
     {
       // A view turned 5 degrees and scaled to 0.97, with a sharp black spread: the images showing its shadow are drawn
       // transformed, and must meet without a lighter seam where one stops and the next starts.
-      std::string worst;
-      int darkestMiss = 0;
-      const auto sample = [&](double x, double y) {
-        const auto pixel = transformedPixel(shot, "sh:turn", x, y);
-        if (grayOf(pixel) > darkestMiss) {
-          darkestMiss = grayOf(pixel);
-          worst = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
-        }
-      };
-      // Along the straight sides of the spread (its corners have a radius of 16), across the images' joins.
-      for (double x = 10; x <= 50.01; x += 0.5) {
-        sample(x, -3);
-        sample(x, 43);
-      }
-      for (double y = 10; y <= 30.01; y += 0.5) {
-        sample(-3, y);
-        sample(63, y);
-      }
+      const auto [lightest, worst] = lightestOfTurnedShadow(shot, 10);
       const bool joined = shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined();
-      record("box shadows: a turned and scaled view's shadow shows as one image, with no seam where its pieces meet", joined && darkestMiss < 40,
-             format("one image %s, lightest in the shadow's band %d", joined ? "yes" : "no", darkestMiss) + worst);
+      record("box shadows: a turned and scaled view's shadow shows as one image, with no seam where its pieces meet", joined && lightest < 40,
+             format("one image %s, lightest in the shadow's band %d", joined ? "yes" : "no", lightest) + worst);
     }
     // Drawn once per change, not per frame: nothing changes while the screen stays as it is.
     const size_t drawsBefore = shadowDraws("sh:blur");
@@ -13492,23 +13500,7 @@ private:
     waitUntil([] { return shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined(); }, [this, done, hwnd, error](bool met) {
       AppHost::after(200, [this, done, hwnd, error, met] {
         const auto shot = printClient(hwnd);
-        int lightest = 0;
-        std::string worst;
-        const auto sample = [&](double x, double y) {
-          const auto pixel = transformedPixel(shot, "sh:turn", x, y);
-          if (grayOf(pixel) > lightest) {
-            lightest = grayOf(pixel);
-            worst = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
-          }
-        };
-        for (double y = 8; y <= 32.01; y += 0.5) {
-          sample(-3, y);
-          sample(63, y);
-        }
-        for (double x = 8; x <= 52.01; x += 0.5) {
-          sample(x, -3);
-          sample(x, 43);
-        }
+        const auto [lightest, worst] = lightestOfTurnedShadow(shot, 8);
         actInJs("shadowsNudge", {0});
         waitUntil([] { return shadowFixture("sh:turn") != nullptr && !shadowFixture("sh:turn")->shadowShownJoined(); },
                   [this, done, hwnd, error, met, lightest, worst](bool back) {
