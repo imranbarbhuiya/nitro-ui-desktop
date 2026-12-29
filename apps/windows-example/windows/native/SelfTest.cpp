@@ -15617,7 +15617,6 @@ private:
   void checkScrollTouch(Done done) {
     // A finger dragging the list up by 160 points scrolls it down, through DirectManipulation as on a touch screen.
     auto* list = scrollList();
-    auto window = AppHost::rootWindow();
     auto scroller = list->native().scroller;
     scroller.ChangeView(nullptr, 0.0, nullptr, true);
     // In front, as pointer input goes only where nothing covers the window.
