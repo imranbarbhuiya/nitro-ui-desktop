@@ -335,16 +335,6 @@ mux::Style themeStyle(const wchar_t* targetType, std::initializer_list<std::pair
   return mux::Markup::XamlReader::Load(xaml + L"</Style>").as<mux::Style>();
 }
 
-mux::DependencyObject templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto element = child.try_as<mux::FrameworkElement>(); element && element.Name() == name) return child;
-    if (const auto found = templatePart(child, name)) return found;
-  }
-  return nullptr;
-}
-
 std::optional<size_t> indexFrom(double value, size_t count) {
   if (!(value >= 0) || value >= static_cast<double>(count)) return std::nullopt;
   return static_cast<size_t>(value);

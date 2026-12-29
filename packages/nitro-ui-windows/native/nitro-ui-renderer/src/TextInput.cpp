@@ -12,6 +12,20 @@ namespace margelo::nitro::renderer {
 
 namespace controls = mux::Controls;
 
+mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
+  for (int32_t index = 0; index < count; ++index) {
+    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
+    if (const auto element = child.try_as<mux::FrameworkElement>(); element != nullptr && element.Name() == name) {
+      return element;
+    }
+    if (auto found = templatePart(child, name)) {
+      return found;
+    }
+  }
+  return nullptr;
+}
+
 namespace {
 
 /** HybridTextInput::setLaysOutOnSetText. UI thread only. */
@@ -38,34 +52,12 @@ std::string normalized(std::string text) {
  Centers a single-line TextBox's text and placeholder in a field taller than one line, as UITextField does. The TextBox
  template ignores VerticalContentAlignment, so this sets the template parts themselves once they exist.
  */
-void centerTextParts(const mux::DependencyObject& parent) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto element = child.try_as<mux::FrameworkElement>()) {
-      const auto name = element.Name();
-      if (name == L"ContentElement" || name == L"PlaceholderTextContentPresenter") {
-        element.VerticalAlignment(mux::VerticalAlignment::Center);
-        continue;
-      }
-    }
-    centerTextParts(child);
-  }
-}
-
-/** The template part of a TextBox with this name, once its template is applied; null before. */
-mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto element = child.try_as<mux::FrameworkElement>(); element != nullptr && element.Name() == name) {
-      return element;
-    }
-    if (auto found = templatePart(child, name)) {
-      return found;
+void centerTextParts(const mux::DependencyObject& box) {
+  for (const wchar_t* name : {L"ContentElement", L"PlaceholderTextContentPresenter"}) {
+    if (const auto part = templatePart(box, name)) {
+      part.VerticalAlignment(mux::VerticalAlignment::Center);
     }
   }
-  return nullptr;
 }
 
 /**
@@ -81,21 +73,6 @@ void placeholderOnOneLine(const controls::TextBox& box) {
   } else if (const auto presenter = part.try_as<controls::ContentPresenter>()) {
     presenter.TextWrapping(mux::TextWrapping::NoWrap);
   }
-}
-
-/** The TextBox's scroll area (template part ContentElement), once its template is applied; null before. */
-controls::ScrollViewer contentElement(const mux::DependencyObject& parent) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto scroller = child.try_as<controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
-      return scroller;
-    }
-    if (auto found = contentElement(child)) {
-      return found;
-    }
-  }
-  return nullptr;
 }
 
 /** The TextBox's text as JS sees it: the TextBox stores each line break as `\r`. */
@@ -498,7 +475,7 @@ void HybridTextInput::attachHandlers() {
       if (watched == nullptr || watched->content != nullptr) {
         return;
       }
-      watched->content = contentElement(box);
+      watched->content = templatePart(box, L"ContentElement").try_as<controls::ScrollViewer>();
       if (auto input = self(); input != nullptr && watched->content != nullptr) {
         input->holdHeightToFrame();
       }
