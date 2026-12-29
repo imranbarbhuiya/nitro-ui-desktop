@@ -339,9 +339,14 @@ private:
     return card.changesAt;
   }
 
+  /** Not while a load runs: another would drop its answer. */
+  static bool reloadDue(const Live& live) {
+    return !live.loading && live.reloadAt && *live.reloadAt <= nowMilliseconds();
+  }
+
   /** The board shows the widget again: catches up with the timers that waited while it was hidden. */
   void refresh(Live& live) {
-    if (live.reloadAt && *live.reloadAt <= nowMilliseconds()) {
+    if (reloadDue(live)) {
       const auto id = std::wstring(live.widget.id);
       if (!live.entries.empty()) show(live);
       if (auto* shown = find(id)) load(*shown);
@@ -360,11 +365,11 @@ private:
     for (const auto& entry : live.entries) {
       if (entry.date > now) consider(entry.date);
     }
-    if (live.reloadAt) consider(live.widget.active ? *live.reloadAt : std::max(*live.reloadAt, now + kLeastBetweenHiddenLoads));
+    if (live.reloadAt && !live.loading) consider(live.widget.active ? *live.reloadAt : std::max(*live.reloadAt, now + kLeastBetweenHiddenLoads));
     if (!next) return;
     // A little late rather than early, so what changes then has changed.
     live.wake = after(live, *next - now + 50, [this](Live& due) {
-      if (due.reloadAt && *due.reloadAt <= nowMilliseconds()) {
+      if (reloadDue(due)) {
         load(due);
       } else if (!due.entries.empty()) {
         show(due);
