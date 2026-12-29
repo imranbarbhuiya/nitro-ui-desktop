@@ -343,9 +343,9 @@ void SheetHost::setOptions(const SheetOptions& options) {
   applyOptions();
 }
 
-bool SheetHost::stepDetent(int direction, bool wrap) {
+void SheetHost::stepDetent(int direction, bool wrap) {
   if (!draggable() || !_open || _closing || _timer != nullptr || _drag.has_value() || topmost(_host).get() != this) {
-    return false;
+    return;
   }
   const auto& detents = _options.detents;
   // Where it is: the detent nearest its own.
@@ -359,14 +359,13 @@ bool SheetHost::stepDetent(int direction, bool wrap) {
   ptrdiff_t next = static_cast<ptrdiff_t>(index) + direction;
   next = wrap && next > last ? 0 : std::clamp<ptrdiff_t>(next, 0, last);
   if (static_cast<size_t>(next) == index && _detent == detents[index]) {
-    return false;
+    return;
   }
   finishSettling();
   const double from = _sheet.Height();
   _detent = detents[static_cast<size_t>(next)];
   settle(from, *_detent);
   updateResizeStatus();
-  return true;
 }
 
 void SheetHost::updateResizeStatus() {

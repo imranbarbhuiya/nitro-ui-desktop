@@ -131,10 +131,10 @@ private:
   bool draggable() const;
   void listenForDrags(const mux::UIElement& element, DragEvents& events);
   /**
-   Moves the sheet a detent up (`direction` 1) or down (-1), animated; from the highest up to the lowest if `wrap`.
-   Returns whether it moved. For the keyboard and UI Automation.
+   Moves the sheet a detent up (`direction` 1) or down (-1), animated; from the highest up to the lowest if `wrap`. For
+   the keyboard and UI Automation.
    */
-  bool stepDetent(int direction, bool wrap);
+  void stepDetent(int direction, bool wrap);
   /** The Resize button's UI Automation status: which of the detents the sheet is at. */
   void updateResizeStatus();
   void dragStarted(const mux::UIElement& source, const mux::Input::PointerRoutedEventArgs& args);
