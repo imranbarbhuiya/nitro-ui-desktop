@@ -24,6 +24,7 @@ extension SelfTestRunner {
     await runToolbarChromeCheck()
     runWindowGeometryCheck()
     runCloseListenerOrderCheck()
+    runOpenWindowCountCheck()
     await runSheetsEndOnCloseCheck()
     runNamedPasteboardCheck()
     runAcceleratorCheck()
@@ -403,6 +404,17 @@ extension SelfTestRunner {
   private func runCloseListenerOrderCheck() {
     let calls = apiFixJSON("checkCloseListenerOrder()") as? [String] ?? []
     record("desktopApi.window.closeListenersOrderedOnce", passed: calls == ["a", "b", "c", "d", "e"], detail: "calls=\(calls)")
+  }
+
+  /// `getOpenWindowCount()` no longer counts a window from its close listeners on.
+  private func runOpenWindowCountCheck() {
+    // The windows the fixture added: after creating its own, in the listener, and right after the call.
+    let counts = apiFixJSON("checkOpenWindowCountOnClose()") as? [String: [Int]] ?? [:]
+    record(
+      "desktopApi.window.openCountExcludesClosingWindow",
+      passed: counts == ["close": [1, 0, 0], "destroy": [1, 0, 0]],
+      detail: "counts=\(counts)"
+    )
   }
 
   /// Named pasteboards are released only on request, and system pasteboards never.

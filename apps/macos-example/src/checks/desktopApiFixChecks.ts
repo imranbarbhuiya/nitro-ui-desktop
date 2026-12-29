@@ -291,6 +291,7 @@ export interface DesktopApiFixBridge {
   closeSheetWindows: () => string
   getSheetResults: () => string
   checkCloseListenerOrder: () => string
+  checkOpenWindowCountOnClose: () => string
   checkNamedPasteboard: () => string
   installAcceleratorMenu: () => string
   resetAcceleratorMenu: () => string
@@ -526,6 +527,24 @@ export function installDesktopApiFixBridge(): void {
       }
       win.close()
       return JSON.stringify(calls)
+    },
+
+    checkOpenWindowCountOnClose: () => {
+      const results: Record<string, number[]> = {}
+      for (const how of ['close', 'destroy'] as const) {
+        const before = DesktopWindowManager.getOpenWindowCount()
+        const win = createDesktopWindow({ title: 'Close Count', width: 200, height: 120 }, () =>
+          createElement(View, { layout: { flex: 1 } }),
+        )
+        const counts = [DesktopWindowManager.getOpenWindowCount() - before]
+        win.onClose(() => {
+          counts.push(DesktopWindowManager.getOpenWindowCount() - before)
+        })
+        win[how]()
+        counts.push(DesktopWindowManager.getOpenWindowCount() - before)
+        results[how] = counts
+      }
+      return JSON.stringify(results)
     },
 
     checkNamedPasteboard: () => {
