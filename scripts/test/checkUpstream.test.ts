@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { readdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { MAC_CORE_OVERRIDES } from '../../packages/nitro-ui-macos/src/prepare'
 import { BUNDLER_FILES, buildMacCounterpartIndex, isLinkedSharedNativeFile, isUpstreamIOSFile, UPSTREAM_PACKAGES } from '../macos/check-upstream'
 
 /** The report's section for a changed file of an upstream package. */
@@ -35,4 +38,9 @@ test('reports the Yoga layout engine and the bundler function the CLIs call', ()
   expect(section('nitro-ui-layout-yoga', 'Sources/Layout.cpp')).toBe('linked')
   expect(section('nitro-ui-layout-yoga', 'README.md')).toBeUndefined()
   expect(BUNDLER_FILES).toContain('src/bundle.ts')
+})
+
+test('knows every nitro-ui-core file the Mac overlay replaces', async () => {
+  const overlay = await readdir(resolve(import.meta.dir, '../../packages/nitro-ui-macos/native/nitro-ui-core/Sources/NitroUICoreMac'))
+  expect([...MAC_CORE_OVERRIDES].sort()).toEqual(overlay.filter((file) => file.endsWith('.swift')).sort())
 })
