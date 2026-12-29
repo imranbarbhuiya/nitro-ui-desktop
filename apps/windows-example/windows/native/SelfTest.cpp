@@ -18062,7 +18062,7 @@ private:
           record("desktop controls: the toolbar's sidebar button hides and shows a split view's sidebar", hidden && back, std::string(hidden ? "" : "not hidden") + (back ? "" : ", not back"));
           controlPicture(window(), "desktop-controls-split.png", [this, window, done] {
             const auto usable = [window] { return selftest::controls::named<Controls::Button>(window(), L"Compose").IsEnabled(); };
-            const auto presenting = actInJs("desktopControlsSheet", {2});
+            const auto presenting = actInJs("desktopControlsSheet", {});
             waitUntil([usable] { return !usable(); }, [this, window, usable, presenting, done](bool blocked) {
               const auto before = probeString("desktopControls.log").size();
               AppHost::after(300, [window] { postKey(inputSite(window()), VK_RETURN); });
