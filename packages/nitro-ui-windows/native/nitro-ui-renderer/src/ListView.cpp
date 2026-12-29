@@ -1521,9 +1521,7 @@ void HybridListView::moveRowsInLayoutRequest() {
   // rows that came into view and recycles the ones that left it.
   trace("rows moved in a layout pass");
   for (auto& [index, cell] : _active) {
-    if (index < _snapshot->count()) {
-      placeCell(*cell, rowStart(index));
-    }
+    placeCell(*cell, rowStart(index));
   }
   ++listStats.rowsMovedInLayoutRequests;
 }
@@ -2668,12 +2666,10 @@ std::optional<HybridListView::Range> HybridListView::desiredRange() const {
   const double end = start + viewport;
   // A big jump in one frame (a scroll bar drag, a far anchor) binds only the viewport, without the rows around it.
   const double overscan = std::abs(start - _lastSyncOffset) > viewport * 0.6 ? 0.0 : std::min(120.0, std::max(64.0, viewport * 0.18));
-  const auto first = _extents->indexAt(std::max(0.0, start - overscan));
-  const auto last = _extents->indexAt(std::max(0.0, end + overscan));
-  if (!first.has_value() || !last.has_value()) {
-    return std::nullopt;
-  }
-  return Range{*first, std::min(_extents->count() - 1, std::max(*first, *last))};
+  // There are rows here, so indexAt finds one.
+  const size_t first = *_extents->indexAt(std::max(0.0, start - overscan));
+  const size_t last = *_extents->indexAt(std::max(0.0, end + overscan));
+  return Range{first, std::min(_extents->count() - 1, std::max(first, last))};
 }
 
 std::optional<HybridListView::Range> HybridListView::visibleRange(double offset) const {
@@ -2685,12 +2681,9 @@ std::optional<HybridListView::Range> HybridListView::visibleRange(double offset)
   if (end <= 0 || start >= _extents->total()) {
     return std::nullopt;
   }
-  const auto first = _extents->indexAt(std::max(0.0, start));
-  const auto last = _extents->indexAt(std::max(0.0, std::min(_extents->total() - 0.001, end)));
-  if (!first.has_value() || !last.has_value()) {
-    return std::nullopt;
-  }
-  return Range{*first, std::max(*first, *last)};
+  const size_t first = *_extents->indexAt(std::max(0.0, start));
+  const size_t last = *_extents->indexAt(std::max(0.0, std::min(_extents->total() - 0.001, end)));
+  return Range{first, std::max(first, last)};
 }
 
 // ------------------------------------------------------------------------------------------- Tests
