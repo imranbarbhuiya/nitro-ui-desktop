@@ -133,6 +133,8 @@ namespace detail {
     void receiveLoop();
     void sendLoop();
     void sendUntilClosed();
+    /** Ends the socket with `error`, unless it was closed or torn down locally: its state is settled already then. */
+    void fail(const std::exception_ptr& error);
     /** An unexpected exception on a worker: JS hears about it (unless closed locally) and the connection drops. */
     void failUnexpectedly(const std::exception_ptr& error);
     void endConnection();
@@ -350,15 +352,18 @@ namespace detail {
     });
   }
 
-  void Transport::failUnexpectedly(const std::exception_ptr& error) {
-    bool local = false;
+  void Transport::fail(const std::exception_ptr& error) {
     {
       std::scoped_lock lock(_mutex);
-      local = _aborted || _closing;
+      if (_aborted || _closing) {
+        return;
+      }
     }
-    if (!local) {
-      post([error](SocketState& socket) { socket.finish(error); });
-    }
+    post([error](SocketState& socket) { socket.finish(error); });
+  }
+
+  void Transport::failUnexpectedly(const std::exception_ptr& error) {
+    fail(error);
     abort(kClosedMessage);
   }
 
@@ -381,16 +386,6 @@ namespace detail {
       }
     } connect;
 
-    const auto fail = [this](const std::exception_ptr& error) {
-      {
-        std::scoped_lock lock(_mutex);
-        if (_aborted || _closing) {
-          return;  // closed or torn down locally: the state is settled already
-        }
-      }
-      post([error](SocketState& socket) { socket.finish(error); });
-    };
-
     connect.handle = WinHttpConnect(session(), _host.c_str(), _port, 0);
     if (connect.handle == nullptr) {
       fail(networkError(GetLastError()));
@@ -399,7 +394,7 @@ namespace detail {
     }
     _request.reset(openRequest(connect.handle, L"GET", _path.c_str(), _secure ? WINHTTP_FLAG_SECURE : 0));
     if (_request.get() == nullptr) {
-      fail(_request.aborted() ? failure(kClosedMessage) : networkError(GetLastError()));
+      fail(networkError(GetLastError()));
       endConnection();
       return;
     }
@@ -425,7 +420,7 @@ namespace detail {
     });
     const bool answered = sent && _request.run([](HINTERNET request) { return WinHttpReceiveResponse(request, nullptr); });
     if (!answered) {
-      fail(networkError(_request.aborted() ? ERROR_WINHTTP_OPERATION_CANCELLED : GetLastError()));
+      fail(networkError(GetLastError()));
       _request.close();
       endConnection();
       return;
@@ -484,15 +479,8 @@ namespace detail {
         return;
       }
       discarding = true;
-      bool local = false;
-      {
-        std::scoped_lock lock(_mutex);
-        local = _aborted || _closing;
-      }
-      if (!local) {
-        post([](SocketState& socket) { socket.finish(failure(kMessageTooBig)); });
-        close(WINHTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS);
-      }
+      fail(failure(kMessageTooBig));
+      close(WINHTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS);
     };
     for (;;) {
       const size_t offset = message.size();
@@ -508,15 +496,8 @@ namespace detail {
         continue;
       }
       if (error != ERROR_SUCCESS) {
-        bool local = false;
-        {
-          std::scoped_lock lock(_mutex);
-          local = _aborted || _closing;
-        }
-        if (!local) {
-          // The connection dropped without a close frame, or a receive failed: a terminal error, then closed.
-          post([failed = networkError(error)](SocketState& socket) { socket.finish(failed); });
-        }
+        // The connection dropped without a close frame, or a receive failed: a terminal error, then closed.
+        fail(networkError(error));
         return;
       }
       switch (type) {
