@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -14,6 +14,7 @@ import {
   pfxInspectScript,
   plannedImport,
   planLeftovers,
+  removeLeftoverImports,
   scriptEnvironment,
   signCommand,
   storeCertificateScript,
@@ -270,6 +271,19 @@ describe('import record', () => {
       { entry: live, running: true },
       {
         entry: dead,
+  // Windows has no permission bits to make a file unreadable with.
+  test.skipIf(process.platform === 'win32')('is not taken for empty when it cannot be read', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'nitro-signing-'))
+    try {
+      const record = join(folder, 'imported-certificates.json')
+      expect(await removeLeftoverImports(folder, record)).toEqual({ removed: [], running: [] })
+      writeFileSync(record, JSON.stringify({ imports: [] }), { mode: 0o200 })
+      await expect(removeLeftoverImports(folder, record)).rejects.toThrow('EACCES')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
         running: false,
         remove: { thumbprints: [c], intermediates: [SIGNER], publicParts: [partC] },
         keep: { pid: 2, started: 20, thumbprints: [a], intermediates: [INTERMEDIATE], publicParts: [partA] },

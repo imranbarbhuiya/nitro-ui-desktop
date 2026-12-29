@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { displayPath } from '#tooling/files'
+import { displayPath, isMissingFile } from '#tooling/files'
 import { processStartTime } from './windowsProcess'
 
 /** How to sign: a .pfx file (its password in NITRO_WINDOWS_CERT_PASSWORD), a certificate in the user's store, or a test certificate. */
@@ -461,7 +461,10 @@ export function parseImportRecord(text: string | undefined): RecordedImport[] {
 }
 
 async function readImportRecord(path: string): Promise<RecordedImport[]> {
-  return parseImportRecord(await readFile(path, 'utf8').catch(() => undefined))
+  return parseImportRecord(await readFile(path, 'utf8').catch((error: unknown) => {
+    if (isMissingFile(error)) return undefined
+    throw error
+  }))
 }
 
 async function writeImportRecord(path: string, imports: readonly RecordedImport[]): Promise<void> {
