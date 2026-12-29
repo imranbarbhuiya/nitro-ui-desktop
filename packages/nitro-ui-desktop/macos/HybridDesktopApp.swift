@@ -435,19 +435,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func getAccentColor() throws -> Double {
-    guard let srgb = NSColor.controlAccentColor.usingColorSpace(.sRGB) else {
-      return Double(0x007affff)
-    }
-    var r: CGFloat = 0
-    var g: CGFloat = 0
-    var b: CGFloat = 0
-    var a: CGFloat = 0
-    srgb.getRed(&r, green: &g, blue: &b, alpha: &a)
-    func byte(_ c: CGFloat) -> UInt32 {
-      UInt32((min(1, max(0, c)) * 255).rounded())
-    }
-    let rgba = (byte(r) << 24) | (byte(g) << 16) | (byte(b) << 8) | byte(a)
-    return Double(rgba)
+    return Double(NSColor.controlAccentColor.rgba ?? 0x007affff)
   }
 
   static func getScreens() throws -> [DisplayInfo] {
