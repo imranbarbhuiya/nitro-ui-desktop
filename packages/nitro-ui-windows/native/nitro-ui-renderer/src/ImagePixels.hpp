@@ -125,9 +125,6 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
 /** A JPEG's or TIFF's EXIF orientation (1 to 8), read from its bytes with every offset checked, or 1. */
 uint16_t exifOrientation(const uint8_t* bytes, size_t size);
 
-/** A copy of `bitmap` scaled down to `target`, or `bitmap` itself when it is not larger. */
-Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target);
-
 /** Encodes as PNG, JPEG (quality 0 to 100, on black where transparent) or HEIF (where Windows has an encoder). */
 std::vector<uint8_t> encode(const Pixels& pixels, ImageFormat format, double quality);
 

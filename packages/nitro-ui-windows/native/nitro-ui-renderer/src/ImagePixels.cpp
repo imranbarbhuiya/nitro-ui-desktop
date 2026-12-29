@@ -723,14 +723,6 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
   return {orientation == 1 ? decoded : oriented(*decoded, orientation), 1};
 }
 
-Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target) {
-  const double factor = limitedFactor(bitmap.pixels->width, bitmap.pixels->height, fitFactor(bitmap.pixels->width, bitmap.pixels->height, target));
-  if (factor >= 1) {
-    return bitmap;
-  }
-  return {scaled(*bitmap.pixels, ceilSide(bitmap.pixels->width * factor), ceilSide(bitmap.pixels->height * factor)), bitmap.scale * factor};
-}
-
 // ------------------------------------------------------------------------------------------- Encoding
 double checkedQuality(const std::optional<double>& quality) {
   const double value = quality.value_or(100);
