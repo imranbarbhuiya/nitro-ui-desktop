@@ -312,7 +312,7 @@ private:
     Size size = fixedSize(node, insideFlexible(node, proposal));
     const auto* frame = frameOf(node);
     if (frame == nullptr) return size;
-    // Fills what it is offered up to the maximum, and is never smaller than what is inside.
+    // Fills what it is offered and is at least as large as what is inside, but never larger than the maximum.
     const auto fill = [](float inner, const std::optional<float>& maximum, const std::optional<float>& offered) {
       return maximum ? std::min(std::max(inner, offered.value_or(0)), *maximum) : inner;
     };
