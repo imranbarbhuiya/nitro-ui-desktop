@@ -1,21 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { Image, Text, View } from 'nitro-ui-renderer'
 import { Widgets } from 'nitro-ui-widgets'
 import { accents, dayColor, initialFocus, isFocusData, weeks, type Accent, type FocusData } from '../focusData'
+import { useTap } from '../useTap'
 
 const sessionMinutes = 25
 const accentNames: Accent[] = ['green', 'orange', 'violet', 'blue']
 
-function useTap(onTap: () => void) {
-  return useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = onTap
-    return [gesture]
-  }, [onTap])
-}
-
 function Swatch({ accent, selected, onSelect }: { accent: Accent; selected: boolean; onSelect: (accent: Accent) => void }) {
-  const tap = useTap(useMemo(() => () => onSelect(accent), [accent, onSelect]))
+  const tap = useTap(() => onSelect(accent))
   return (
     <View
       style={{ cornerRadius: 15, borderColor: selected ? '#FFFFFF' : '#00000000' }}
@@ -52,7 +45,7 @@ export function FocusScreen() {
     return () => clearInterval(timer)
   }, [running])
 
-  const toggle = useTap(useMemo(() => () => {
+  const toggle = useTap(() => {
     setNow(Date.now())
     setData((current) => {
       if (current.endsAt === null) return { ...current, endsAt: Date.now() + sessionMinutes * 60_000 }
@@ -65,7 +58,7 @@ export function FocusScreen() {
         days: `${current.days.slice(0, -1)}${Math.min(4, today + 3)}`,
       }
     })
-  }, []))
+  })
   const selectAccent = useMemo(() => (accent: Accent) => setData((current) => ({ ...current, accent: accent })), [])
   const bright = accents[data.accent][3]
 

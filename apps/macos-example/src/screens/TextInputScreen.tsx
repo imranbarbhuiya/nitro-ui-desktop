@@ -3,7 +3,6 @@ import {
   AnimationCurve,
   List,
   ListDataSource,
-  TapGestureRecognizer,
   Text,
   TextInput,
   useColorScheme,
@@ -15,6 +14,7 @@ import {
   type TextInputRef,
   type ViewRef,
 } from 'nitro-ui-renderer'
+import { useTap } from '../useTap'
 
 type SelfSizingRowTypes = {
   /** A row that is as tall as the text of the input in it. */
@@ -153,13 +153,9 @@ export function TextInputScreen() {
     [fieldBg, fieldBorder, labelColor],
   )
 
-  const controlledSetTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      firstRef.current?.setText('CONTROLLED')
-    }
-    return [gesture]
-  }, [])
+  const controlledSetTap = useTap(() => {
+    firstRef.current?.setText('CONTROLLED')
+  })
 
   return (
     <View layout={{ flex: 1, padding: 20, gap: 12 }}>

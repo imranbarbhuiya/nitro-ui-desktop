@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
-import { Appearance, TapGestureRecognizer, Text, useColorScheme, View } from 'nitro-ui-renderer'
+import { useState } from 'react'
+import { Appearance, Text, useColorScheme, View } from 'nitro-ui-renderer'
+import { useTap } from '../useTap'
 
 export function TransformsTextScreen() {
   const colorScheme = useColorScheme()
@@ -7,38 +8,22 @@ export function TransformsTextScreen() {
   const [textTaps, setTextTaps] = useState(0)
   const [passthroughTaps, setPassthroughTaps] = useState(0)
 
-  const shiftedTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      setShiftedTaps((value) => value + 1)
-    }
-    return [gesture]
-  }, [])
+  const shiftedTap = useTap(() => {
+    setShiftedTaps((value) => value + 1)
+  })
 
-  const textTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      setTextTaps((value) => value + 1)
-    }
-    return [gesture]
-  }, [])
+  const textTap = useTap(() => {
+    setTextTaps((value) => value + 1)
+  })
 
-  const passthroughTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      setPassthroughTaps((value) => value + 1)
-    }
-    return [gesture]
-  }, [])
+  const passthroughTap = useTap(() => {
+    setPassthroughTaps((value) => value + 1)
+  })
 
-  const toggleSchemeTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      const next = Appearance.getColorScheme() === 'dark' ? 'light' : 'dark'
-      Appearance.setColorScheme(next)
-    }
-    return [gesture]
-  }, [])
+  const toggleSchemeTap = useTap(() => {
+    const next = Appearance.getColorScheme() === 'dark' ? 'light' : 'dark'
+    Appearance.setColorScheme(next)
+  })
 
   const isDark = colorScheme === 'dark'
   const cardBg = isDark ? '#1e293b' : '#ffffff'
