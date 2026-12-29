@@ -1731,55 +1731,45 @@ private:
         });
   }
 
-  static WinView* findType(const char* type) {
-    return findView([type](WinView& view) { return std::string_view(view.typeName()) == type; });
-  }
-
   void checkGallery(Done done) {
-    // The tab bar item, selected through UI Automation's SelectionItem pattern (SelectorBarItem's peer).
-    auto window = AppHost::rootWindow();
-    actThroughUia(window->native().hwnd, L"Gallery", false, UiaAction::Select, [this, done](UiaResult result) {
-      record("tabs: UI Automation selects the Gallery tab", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
-             result.found ? format("%s, Select returned 0x%08lx", result.className.c_str(), static_cast<unsigned long>(result.invoked))
-                          : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
-      waitUntil(
-          [] {
-            auto* image = findType("ImageView");
-            auto* glass = findType("LiquidGlassView");
-            auto* title = findLabel("NitroUI for Windows");
-            return image != nullptr && glass != nullptr && title != nullptr && !hiddenInTree(*image) && hiddenInTree(*title) &&
-                   image->native().image.Source() != nullptr && image->native().image.ActualWidth() > 0 && glass->native().element.ActualWidth() > 0;
-          },
-          [this, done](bool met) {
-            auto* image = findType("ImageView");
-            auto* glass = findType("LiquidGlassView");
-            auto* title = findLabel("NitroUI for Windows");
-            record("tabs: the Gallery screen shows and the Counter screen hides",
-                   image != nullptr && !hiddenInTree(*image) && title != nullptr && hiddenInTree(*title), waited(met));
-            // The SVG renders off the UI thread at the view's size in pixels (cover: at least that large on both axes) and
-            // shows as a bitmap; one that failed to decode never gets there.
-            auto* imageView = dynamic_cast<HybridImageView*>(image);
-            const auto [shownWidth, shownHeight] = imageView == nullptr ? std::pair<uint32_t, uint32_t>{0, 0} : imageView->shownPixelSize();
-            const double scale = WinContext::scale();
-            const bool imageRendered = imageView != nullptr && imageView->hasLoadedImage() &&
-                                       image->native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap>() != nullptr &&
-                                       image->native().image.ActualWidth() > 0 && shownWidth >= std::ceil(image->frame().width * scale - 0.001) &&
-                                       shownHeight >= std::ceil(image->frame().height * scale - 0.001);
-            record("image: the SVG image loads and renders at the view's pixel size", imageRendered,
-                   image == nullptr ? "no ImageView"
-                                    : format("frame %.1fx%.1f at scale %.2f, bitmap %ux%u, rendered %.1f wide", image->frame().width, image->frame().height,
-                                             scale, shownWidth, shownHeight, image->native().image.ActualWidth()));
-            const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
-            // 22, capped at half the card's shorter side as every view's radius is.
-            const double expectedRadius = glass == nullptr ? 22.0 : std::min(22.0, std::min(glass->frame().width, glass->frame().height) / 2);
-            record("glass: the Liquid Glass card lays out with its corner radius",
-                   glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - expectedRadius) < 0.01 &&
-                       findLabel("Glass card") != nullptr,
-                   glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
-            recordLayout("layout: the Gallery screen matches Starlight");
-            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkLineHeight(); checkMasks(done); }); });
-          });
-    });
+    selectTab(
+        L"Gallery",
+        [] {
+          auto* image = findVisible("ImageView");
+          auto* glass = findVisible("LiquidGlassView");
+          auto* title = findLabel("NitroUI for Windows");
+          return image != nullptr && glass != nullptr && title != nullptr && !hiddenInTree(*image) && hiddenInTree(*title) &&
+                 image->native().image.Source() != nullptr && image->native().image.ActualWidth() > 0 && glass->native().element.ActualWidth() > 0;
+        },
+        [this, done](bool met) {
+          auto* image = findVisible("ImageView");
+          auto* glass = findVisible("LiquidGlassView");
+          auto* title = findLabel("NitroUI for Windows");
+          record("tabs: the Gallery screen shows and the Counter screen hides",
+                 image != nullptr && !hiddenInTree(*image) && title != nullptr && hiddenInTree(*title), waited(met));
+          // The SVG renders off the UI thread at the view's size in pixels (cover: at least that large on both axes) and
+          // shows as a bitmap; one that failed to decode never gets there.
+          auto* imageView = dynamic_cast<HybridImageView*>(image);
+          const auto [shownWidth, shownHeight] = imageView == nullptr ? std::pair<uint32_t, uint32_t>{0, 0} : imageView->shownPixelSize();
+          const double scale = WinContext::scale();
+          const bool imageRendered = imageView != nullptr && imageView->hasLoadedImage() &&
+                                     image->native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap>() != nullptr &&
+                                     image->native().image.ActualWidth() > 0 && shownWidth >= std::ceil(image->frame().width * scale - 0.001) &&
+                                     shownHeight >= std::ceil(image->frame().height * scale - 0.001);
+          record("image: the SVG image loads and renders at the view's pixel size", imageRendered,
+                 image == nullptr ? "no ImageView"
+                                  : format("frame %.1fx%.1f at scale %.2f, bitmap %ux%u, rendered %.1f wide", image->frame().width, image->frame().height,
+                                           scale, shownWidth, shownHeight, image->native().image.ActualWidth()));
+          const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
+          // 22, capped at half the card's shorter side as every view's radius is.
+          const double expectedRadius = glass == nullptr ? 22.0 : std::min(22.0, std::min(glass->frame().width, glass->frame().height) / 2);
+          record("glass: the Liquid Glass card lays out with its corner radius",
+                 glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - expectedRadius) < 0.01 &&
+                     findLabel("Glass card") != nullptr,
+                 glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
+          recordLayout("layout: the Gallery screen matches Starlight");
+          screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkLineHeight(); checkMasks(done); }); });
+        });
   }
 
   // ------------------------------------------------------------------------------------------- Glass
