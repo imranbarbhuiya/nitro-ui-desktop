@@ -418,7 +418,6 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       }
       hold.fillMode = .both
       hold.isRemovedOnCompletion = false
-      hold.delegate = nil
       layer.add(hold, forKey: entry.animationKey)
       surviving.append(entry)
     }
@@ -499,11 +498,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         continue
       }
       let layerNow = layer.convertTime(now, from: nil)
-      resumed.speed = 1
-      resumed.timeOffset = 0
       resumed.beginTime = layerNow - elapsedBeforeCurrentRun
       resumed.fillMode = .backwards
-      resumed.isRemovedOnCompletion = true
       resumed.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(resumed, forKey: entry.animationKey)
       stillActive.append(entry)
@@ -564,7 +560,6 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       )
       NitroAnimationRegistry.register(entry)
       let animation = makeAnimation(for: entry)
-      animation.isRemovedOnCompletion = true
       animation.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(animation, forKey: animationKey)
       activeEntries.append(entry)
