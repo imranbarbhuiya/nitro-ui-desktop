@@ -93,7 +93,6 @@ final class DevSurfaceView: NSView {
     self.cornerRadius = cornerRadius
     super.init(frame: frame)
     wantsLayer = true
-    refreshAppearanceColors()
   }
 
   @available(*, unavailable)
@@ -125,25 +124,9 @@ final class DevSurfaceView: NSView {
     }
   }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    refreshAppearanceColors()
-  }
-
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    refreshAppearanceColors()
     needsDisplay = true
-  }
-
-  private func refreshAppearanceColors() {
-    effectiveAppearance.performAsCurrentDrawingAppearance {
-      layer?.backgroundColor = fillColor.cgColor
-      layer?.cornerRadius = cornerRadius
-      layer?.masksToBounds = cornerRadius > 0
-      layer?.borderWidth = borderWidth
-      layer?.borderColor = strokeColor?.cgColor
-    }
   }
 }
 
