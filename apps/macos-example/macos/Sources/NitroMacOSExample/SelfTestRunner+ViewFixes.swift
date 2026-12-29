@@ -741,11 +741,7 @@ extension SelfTestRunner {
       record("viewFixes.animationFrameOverrun", passed: false, detail: "requestAnimationFrame is missing")
       return
     }
-    var waits = 0
-    while evalJS("String(globalThis.__vfRaf.done)") != "true", waits < 60 {
-      waits += 1
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 120) { self.evalJS("String(globalThis.__vfRaf.done)") == "true" }
     let summary = evalJS("""
     (function() {
       const s = globalThis.__vfRaf;
@@ -769,11 +765,7 @@ extension SelfTestRunner {
   /// Animation frames stop while the app is hidden and resume when it is shown again.
   private func runAnimationFramesPauseWhileHiddenCheck(window: NSWindow) async {
     NSApp.hide(nil)
-    var waits = 0
-    while !NSApp.isHidden, waits < 40 {
-      waits += 1
-      await sleepMs(50)
-    }
+    _ = await waitUntil { NSApp.isHidden }
     _ = evalJS("""
     (function() {
       globalThis.__vfFrames = 0;
@@ -790,11 +782,7 @@ extension SelfTestRunner {
     await sleepMs(300)
     let whileHidden = evalJS("String(globalThis.__vfFrames)") ?? "<nil>"
     NSApp.unhide(nil)
-    waits = 0
-    while NSApp.isHidden, waits < 40 {
-      waits += 1
-      await sleepMs(50)
-    }
+    _ = await waitUntil { !NSApp.isHidden }
     window.makeKeyAndOrderFront(nil)
     await sleepMs(300)
     let afterShown = Int(evalJS("String(globalThis.__vfFrames)") ?? "") ?? 0

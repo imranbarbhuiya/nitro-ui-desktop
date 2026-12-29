@@ -116,6 +116,11 @@ final class SelfTestRunner {
     await waitFor(attempts: attempts) { condition() ? true : nil } ?? false
   }
 
+  /// Polls like `waitFor` until the JavaScript `expression` gives a string that is not empty.
+  func waitForResult(of expression: String, attempts: Int) async -> String? {
+    await waitFor(attempts: attempts) { self.evalJS(expression).flatMap { $0.isEmpty ? nil : $0 } }
+  }
+
   func record(_ name: String, passed: Bool, detail: String) {
     details[name] = detail
     if !passed {
@@ -163,12 +168,7 @@ final class SelfTestRunner {
     }
 
     // Wait for async programmatic checks (ImageLoader, modal transitions, mid-animation sampling) to finish.
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
@@ -256,12 +256,7 @@ final class SelfTestRunner {
     }
 
     // Wait until NITRO_CHECKS finishes so JS host context is ready.
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     // Mounts 100 shadowed cards, so the resize below runs the app's own container and shadow code.
     guard evalJS("globalThis.__nitroMountShadowBench(100); 'ok'") == "ok" else {
@@ -312,12 +307,7 @@ final class SelfTestRunner {
       fputs("QUIT_TEST_ERROR: missing main window\n", stderr)
       exit(1)
     }
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     let openSecondary = evalJS("globalThis.__nitroDesktopBridge.openQuitTestWindows(3)") ?? "0"
     await sleepMs(120)
@@ -428,12 +418,7 @@ final class SelfTestRunner {
       return
     }
 
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     window.setContentSize(NSSize(width: 900, height: 640))
     await sleepMs(100)
@@ -1927,16 +1912,9 @@ final class SelfTestRunner {
   private func runDesktopPartBChecks(window: NSWindow, contentView: NSView) async {
     // 1. Core JS desktop checks (window lifecycle/props/autosave/close intercept, private clipboard, notifications, app info/paths/badge/lock, shortcut validation).
     _ = evalJS("globalThis.__nitroDesktopBridge.runCoreChecks()")
-    var coreJson = ""
     // Long enough for every wait in the JS checks to run out, so a failure there is reported by name.
-    for _ in 0 ..< 600 {
-      if let res = evalJS("globalThis.__nitroDesktopBridge.getCoreChecksJson()"), !res.isEmpty {
-        coreJson = res
-        break
-      }
-      await sleepMs(50)
-    }
-    if !coreJson.isEmpty, let data = coreJson.data(using: .utf8),
+    let coreJson = await waitForResult(of: "globalThis.__nitroDesktopBridge.getCoreChecksJson()", attempts: 1200)
+    if let data = coreJson?.data(using: .utf8),
        let decoded = try? JSONDecoder().decode([JSCheckOutcome].self, from: data) {
       for item in decoded {
         record(item.name, passed: item.passed, detail: item.detail)
@@ -2035,71 +2013,38 @@ final class SelfTestRunner {
     await sleepMs(60)
     let hostDialogWin = NSApp.windows.first { $0.title == "Dialog Sheet Host" }
 
+    func dialogResult(_ key: String) async -> [String: Any] {
+      await decodeJSONDict(waitForResult(of: "globalThis.__nitroDesktopBridge.getDialogResult('\(key)')", attempts: 48))
+    }
     var openSheetOk = false
     var saveSheetOk = false
     var alertSheetOk = false
     if let hostDialogWin {
       // Open sheet
       _ = evalJS("globalThis.__nitroDesktopBridge.startSheetOpenDialog()")
-      for _ in 0 ..< 40 {
-        if let sheet = hostDialogWin.attachedSheet as? NSOpenPanel {
-          if sheet.allowsMultipleSelection {
-            sheet.cancel(nil)
-            break
-          }
-        }
-        await sleepMs(30)
+      let openPanel = await waitFor(attempts: 48) {
+        (hostDialogWin.attachedSheet as? NSOpenPanel).flatMap { $0.allowsMultipleSelection ? $0 : nil }
       }
-      for _ in 0 ..< 40 {
-        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('open')"), !res.isEmpty {
-          let dict = decodeJSONDict(res)
-          openSheetOk = (dict["canceled"] as? Bool) == true
-          break
-        }
-        await sleepMs(30)
-      }
+      openPanel?.cancel(nil)
+      openSheetOk = await dialogResult("open")["canceled"] as? Bool == true
 
       // Save sheet
       _ = evalJS("globalThis.__nitroDesktopBridge.startSheetSaveDialog()")
-      for _ in 0 ..< 40 {
-        if let sheet = hostDialogWin.attachedSheet as? NSSavePanel {
-          if sheet.nameFieldStringValue == "report.txt" {
-            sheet.cancel(nil)
-            break
-          }
-        }
-        await sleepMs(30)
+      let savePanel = await waitFor(attempts: 48) {
+        (hostDialogWin.attachedSheet as? NSSavePanel).flatMap { $0.nameFieldStringValue == "report.txt" ? $0 : nil }
       }
-      for _ in 0 ..< 40 {
-        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('save')"), !res.isEmpty {
-          let dict = decodeJSONDict(res)
-          saveSheetOk = (dict["canceled"] as? Bool) == true
-          break
-        }
-        await sleepMs(30)
-      }
+      savePanel?.cancel(nil)
+      saveSheetOk = await dialogResult("save")["canceled"] as? Bool == true
 
       // Message box alert sheet
       _ = evalJS("globalThis.__nitroDesktopBridge.startSheetMessageBox()")
-      for _ in 0 ..< 40 {
-        if let sheet = hostDialogWin.attachedSheet, let sheetContent = sheet.contentView {
-          if let confirmBtn = allSubviews(in: sheetContent)
-            .compactMap({ $0 as? NSButton })
-            .first(where: { $0.title == "Confirm" }) {
-            confirmBtn.performClick(nil)
-            break
-          }
+      let confirmButton = await waitFor(attempts: 48) {
+        hostDialogWin.attachedSheet?.contentView.flatMap { content in
+          self.allSubviews(in: content).compactMap { $0 as? NSButton }.first { $0.title == "Confirm" }
         }
-        await sleepMs(30)
       }
-      for _ in 0 ..< 40 {
-        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('message')"), !res.isEmpty {
-          let dict = decodeJSONDict(res)
-          alertSheetOk = (dict["buttonIndex"] as? Int) == 0
-          break
-        }
-        await sleepMs(30)
-      }
+      confirmButton?.performClick(nil)
+      alertSheetOk = await dialogResult("message")["buttonIndex"] as? Int == 0
     }
     _ = evalJS("globalThis.__nitroDesktopBridge.closeDialogHostWindow()")
     await sleepMs(40)
@@ -2158,14 +2103,7 @@ final class SelfTestRunner {
       contents: Data("trash-test".utf8)
     )
     _ = evalJS("globalThis.__nitroDesktopBridge.startShellTrashAndRecent('\(trashTarget)')")
-    var shellJson = ""
-    for _ in 0 ..< 60 {
-      if let res = evalJS("globalThis.__nitroDesktopBridge.getShellTrashResult()"), !res.isEmpty {
-        shellJson = res
-        break
-      }
-      await sleepMs(30)
-    }
+    let shellJson = await waitForResult(of: "globalThis.__nitroDesktopBridge.getShellTrashResult()", attempts: 72)
     let shellDict = decodeJSONDict(shellJson)
     let trashedPath = (shellDict["trashedPath"] as? String) ?? ""
     let trashError = (shellDict["trashError"] as? String) ?? ""
@@ -2311,10 +2249,9 @@ final class SelfTestRunner {
   /// Waits for all 20 windows to mount, which takes longer on slow machines.
   private func mountedWindowCounts() async -> [String: Any] {
     var counts: [String: Any] = [:]
-    for _ in 0 ..< 50 {
-      await sleepMs(100)
-      counts = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
-      if (counts["mountCount"] as? Int) == 20 { break }
+    _ = await waitUntil(attempts: 200) {
+      counts = self.decodeJSONDict(self.evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+      return (counts["mountCount"] as? Int) == 20
     }
     return counts
   }

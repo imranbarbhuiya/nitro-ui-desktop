@@ -891,10 +891,9 @@ extension SelfTestRunner {
   private func runShellRejectionCheck() async {
     _ = apiFixBridge("startShellRejectionChecks()")
     var results: [String: String] = [:]
-    for _ in 0 ..< 40 {
-      await sleepMs(25)
-      results = apiFixJSON("getShellRejectionResults()") as? [String: String] ?? [:]
-      if results.count == 4 { break }
+    _ = await waitUntil(attempts: 40) {
+      results = self.apiFixJSON("getShellRejectionResults()") as? [String: String] ?? [:]
+      return results.count == 4
     }
     let fileUrl = results["fileUrl"] ?? ""
     let noScheme = results["noScheme"] ?? ""

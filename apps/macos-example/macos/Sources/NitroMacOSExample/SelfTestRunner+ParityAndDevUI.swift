@@ -58,28 +58,15 @@ extension SelfTestRunner {
     await sleepMs(40)
     let initiallyFocused = window.firstResponder === editor1
 
+    let dismissResult = "globalThis.__nitroParityBridge.getKeyboardDismissResult()"
     // keepFocus: true resolves while keeping editor1 focused
     _ = evalJS("globalThis.__nitroParityBridge.dismissKeyboard(true); 'ok'")
-    var keepFocusResult = ""
-    for _ in 0 ..< 40 {
-      if let res = evalJS("globalThis.__nitroParityBridge.getKeyboardDismissResult()"), !res.isEmpty {
-        keepFocusResult = res
-        break
-      }
-      await sleepMs(20)
-    }
+    let keepFocusResult = await waitForResult(of: dismissResult, attempts: 32) ?? ""
     let stillFocused = window.firstResponder === editor1
 
     // keepFocus: false resolves and resigns editor1 as first responder
     _ = evalJS("globalThis.__nitroParityBridge.dismissKeyboard(false); 'ok'")
-    var blurResult = ""
-    for _ in 0 ..< 40 {
-      if let res = evalJS("globalThis.__nitroParityBridge.getKeyboardDismissResult()"), !res.isEmpty {
-        blurResult = res
-        break
-      }
-      await sleepMs(20)
-    }
+    let blurResult = await waitForResult(of: dismissResult, attempts: 32) ?? ""
     let resignedFocus = window.firstResponder !== editor1
 
     record(
@@ -162,20 +149,15 @@ extension SelfTestRunner {
     )
 
     // 4b. NavigationSharedElement push/pop zoom transition + headerTintColor + headerShown + sheet options
+    let showsOverlay = {
+      let overlay = self.allSubviews(in: contentView).first { $0.identifier?.rawValue == "NitroSharedElementOverlay" }
+      return (overlay as? NSImageView)?.image != nil
+    }
     let homeSharedPresent = allSubviews(in: contentView).contains {
       $0.identifier?.rawValue == "NitroSharedElement:hero-badge"
     }
     _ = evalJS("globalThis.__nitroParityBridge.pushDetail(); 'ok'")
-    var pushOverlayActive = false
-    for _ in 0 ..< 12 {
-      await sleepMs(15)
-      if let overlay = allSubviews(in: contentView).first(where: {
-        $0.identifier?.rawValue == "NitroSharedElementOverlay"
-      }) as? NSImageView, overlay.image != nil {
-        pushOverlayActive = true
-        break
-      }
-    }
+    let pushOverlayActive = await waitUntil(attempts: 8, showsOverlay)
 
     await sleepMs(380)
     contentView.layoutSubtreeIfNeeded()
@@ -201,16 +183,7 @@ extension SelfTestRunner {
 
     // Pop back -> verify shared-element reverse transition overlay runs and cleans up
     _ = evalJS("globalThis.__nitroParityBridge.goBack(); 'ok'")
-    var popOverlayActive = false
-    for _ in 0 ..< 12 {
-      await sleepMs(15)
-      if let overlay = allSubviews(in: contentView).first(where: {
-        $0.identifier?.rawValue == "NitroSharedElementOverlay"
-      }) as? NSImageView, overlay.image != nil {
-        popOverlayActive = true
-        break
-      }
-    }
+    let popOverlayActive = await waitUntil(attempts: 8, showsOverlay)
     await sleepMs(380)
     let returnedHome = findText(in: contentView, prefix: "Parity Home Screen") != nil
     let popOverlayCleaned = allSubviews(in: contentView).contains {

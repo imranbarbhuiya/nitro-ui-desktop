@@ -53,10 +53,9 @@ extension SelfTestRunner {
       """
     _ = evalJS(script)
     var result: [String: String] = [:]
-    for _ in 0 ..< 50 {
-      await sleepMs(10)
-      result = evalJSONStrings("JSON.stringify(globalThis.__nitroLinkingResults ?? {})") ?? [:]
-      if result.count == 4 { break }
+    _ = await waitUntil(attempts: 20) {
+      result = self.evalJSONStrings("JSON.stringify(globalThis.__nitroLinkingResults ?? {})") ?? [:]
+      return result.count == 4
     }
     _ = evalJS("globalThis.__nitroLinkingResults = undefined; 'ok'")
     let file = result["file"] ?? ""
@@ -160,16 +159,14 @@ extension SelfTestRunner {
       })()
       """
     )
-    var outcome = "none"
-    for _ in 0 ..< 100 where started == "ok" {
-      if let value = evalJSONStrings("JSON.stringify(globalThis.__nitroMissingResource)")?["outcome"] {
-        outcome = value
-        break
+    var outcome: String?
+    if started == "ok" {
+      outcome = await waitFor(attempts: 40) {
+        self.evalJSONStrings("JSON.stringify(globalThis.__nitroMissingResource)")?["outcome"]
       }
-      await sleepMs(10)
     }
     _ = evalJS("globalThis.__nitroMissingResource = undefined; 'ok'")
-    record("imageFixes.missingResourceRejects", passed: outcome == "rejected", detail: "outcome=\(outcome)")
+    record("imageFixes.missingResourceRejects", passed: outcome == "rejected", detail: "outcome=\(outcome ?? "none")")
   }
 
   // MARK: - EXIF orientation
@@ -203,10 +200,9 @@ extension SelfTestRunner {
       """
     )
     var result: [String: String] = [:]
-    for _ in 0 ..< 100 {
-      result = evalJSONStrings("JSON.stringify(globalThis.__nitroExifResult)") ?? [:]
-      if result["loader"] != nil { break }
-      await sleepMs(20)
+    _ = await waitUntil {
+      result = self.evalJSONStrings("JSON.stringify(globalThis.__nitroExifResult)") ?? [:]
+      return result["loader"] != nil
     }
     _ = evalJS("globalThis.__nitroExifResult = undefined; 'ok'")
     try? FileManager.default.removeItem(atPath: path)
@@ -664,7 +660,7 @@ extension SelfTestRunner {
 
   // MARK: - Helpers
 
-  private func evalJSONStrings(_ script: String) -> [String: String]? {
+  func evalJSONStrings(_ script: String) -> [String: String]? {
     guard let raw = evalJS(script), let data = raw.data(using: .utf8) else { return nil }
     return try? JSONSerialization.jsonObject(with: data) as? [String: String]
   }
