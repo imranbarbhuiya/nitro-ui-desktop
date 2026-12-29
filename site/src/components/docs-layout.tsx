@@ -7,8 +7,8 @@ import { Sidebar, SidebarProvider, SidebarTrigger, useSidebar } from 'fumadocs-u
 import { useEffect } from 'react';
 import lastModified from 'virtual:last-modified';
 
+import { Wordmark } from '@/components/logo';
 import { repositoryUrl } from '@/lib/guides';
-import { baseOptions } from '@/lib/layout.shared';
 import { site } from '@/lib/site';
 
 import type { Framework } from 'fumadocs-core/framework';
@@ -66,7 +66,8 @@ export function DocsShell({ tree, children }: { readonly tree: PageTree.Root; re
 	return (
 		<TanstackProvider Link={ExactLink}>
 			<DocsLayout
-				{...baseOptions()}
+				githubUrl={repositoryUrl}
+				nav={{ title: <Wordmark />, url: '/' }}
 				slots={{ sidebar: { provider: SidebarProvider, root: NavSidebar, trigger: SidebarTrigger, useSidebar } }}
 				tree={tree}
 			>
