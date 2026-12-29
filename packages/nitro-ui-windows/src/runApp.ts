@@ -3,7 +3,7 @@ import { closeSync, openSync, rmSync } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isDesktopDevServer } from '#tooling/devServerMarker'
+import { isDesktopDevServer, isRunning } from '#tooling/devServerMarker'
 import { DEFAULT_DEV_SERVER_PORT } from '#tooling/devServerPort'
 import { displayPath, fileExists } from '#tooling/files'
 import { launchArguments } from '#tooling/launchArguments'
@@ -255,15 +255,6 @@ async function runningInstances(executable: string): Promise<number[]> {
   )
   if (result.exitCode !== 0) throw new Error(`Listing processes failed: ${result.stderr.trim()}`)
   return instancesOf(executable, parseProcessList(result.stdout))
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
 }
 
 async function waitForExit(pids: readonly number[], milliseconds: number): Promise<number[]> {
