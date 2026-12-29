@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { Linking } from 'nitro-links'
 import { isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
@@ -228,20 +228,13 @@ function ChecklistRow({
   theme: AppTheme
   onToggle: (id: number) => void
 }) {
-  const onToggleRef = useRef(onToggle)
-  const itemIdRef = useRef(item.id)
-  useEffect(() => {
-    onToggleRef.current = onToggle
-    itemIdRef.current = item.id
-  }, [onToggle, item.id])
-
   const tapGestures = useMemo(() => {
     const tap = new TapGestureRecognizer()
     tap.onTap = () => {
-      onToggleRef.current(itemIdRef.current)
+      onToggle(item.id)
     }
     return [tap]
-  }, [])
+  }, [onToggle, item.id])
 
   return (
     <View
