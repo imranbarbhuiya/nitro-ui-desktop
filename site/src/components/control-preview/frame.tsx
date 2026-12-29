@@ -181,10 +181,16 @@ export function PreviewFrame<P extends Props<P>>({
 function attributeValue(value: Value): ReactNode {
 	if (value === true) return null;
 	if (typeof value === 'string') {
-		return (
+		const string = <span className="cp-t-string">{JSON.stringify(value)}</span>;
+		// A quoted JSX attribute has no backslash escapes and decodes HTML entities, so such text goes in braces.
+		return /["\\&]/.test(value) ? (
 			<>
-				=<span className="cp-t-string">{JSON.stringify(value)}</span>
+				={'{'}
+				{string}
+				{'}'}
 			</>
+		) : (
+			<>={string}</>
 		);
 	}
 	const literal = Array.isArray(value)

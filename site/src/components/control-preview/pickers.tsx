@@ -249,7 +249,7 @@ export function SearchFieldPreview() {
 	const { props, set, emit } = state;
 	// With `sendsWholeSearchString` the field holds the typed text until Return.
 	const [typed, setTyped] = useState<string>();
-	const text = typed ?? props.value;
+	const text = props.sendsWholeSearchString ? (typed ?? props.value) : props.value;
 
 	const propose = (next: string) => {
 		if (next === props.value) return;
@@ -284,7 +284,10 @@ export function SearchFieldPreview() {
 					onChange={(event) => {
 						// With `sendsWholeSearchString`, text is reported on Return or by the clear button and Escape.
 						if (props.sendsWholeSearchString) setTyped(event.target.value);
-						else propose(event.target.value);
+						else {
+							setTyped(undefined);
+							propose(event.target.value);
+						}
 					}}
 					onKeyDown={(event) => {
 						if (event.key === 'Enter') {
@@ -333,11 +336,19 @@ const day = 86_400_000;
 
 type DateUnit = 'month' | 'day' | 'year' | 'hour' | 'minute';
 
+const monthLength = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+
 function shift(timestamp: number, unit: DateUnit, by: number) {
 	const date = new Date(timestamp);
-	if (unit === 'month') date.setUTCMonth(date.getUTCMonth() + by);
+	if (unit === 'month' || unit === 'year') {
+		// From the 1st, so a day the new month doesn't have becomes its last day instead of running into the next month.
+		const dayOfMonth = date.getUTCDate();
+		date.setUTCDate(1);
+		if (unit === 'month') date.setUTCMonth(date.getUTCMonth() + by);
+		else date.setUTCFullYear(date.getUTCFullYear() + by);
+		date.setUTCDate(Math.min(dayOfMonth, monthLength(date)));
+	}
 	if (unit === 'day') date.setUTCDate(date.getUTCDate() + by);
-	if (unit === 'year') date.setUTCFullYear(date.getUTCFullYear() + by);
 	if (unit === 'hour') date.setUTCHours(date.getUTCHours() + by);
 	if (unit === 'minute') date.setUTCMinutes(date.getUTCMinutes() + by);
 	return date.getTime();
@@ -400,7 +411,6 @@ export function DatePickerPreview() {
 
 	const monthStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
 	const firstWeekday = new Date(monthStart).getUTCDay();
-	const daysInMonth = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
 	const timeOfDay = props.timestampMs - Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 
 	return (
@@ -490,7 +500,7 @@ export function DatePickerPreview() {
 								{Array.from({ length: firstWeekday }, (_, index) => (
 									<span key={`blank-${index}`} />
 								))}
-								{Array.from({ length: daysInMonth }, (_, index) => (
+								{Array.from({ length: monthLength(date) }, (_, index) => (
 									<button
 										aria-pressed={index + 1 === date.getUTCDate()}
 										disabled={props.disabled}
