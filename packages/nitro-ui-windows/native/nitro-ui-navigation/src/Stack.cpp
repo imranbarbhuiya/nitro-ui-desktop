@@ -473,10 +473,6 @@ void HybridNavigationStack::scheduleUpdate() {
       self->_updateScheduled = false;
       try {
         self->update(true);
-      } catch (const winrt::hresult_error& e) {
-        report();
-      } catch (const std::exception& e) {
-        report();
       } catch (...) {
         report();
       }
