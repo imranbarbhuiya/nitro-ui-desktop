@@ -394,7 +394,7 @@ public extension View {
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.transform = transform
     }
-    if !CATransform3DIsIdentity(transform) && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if !CATransform3DIsIdentity(transform) {
       NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }
@@ -441,7 +441,7 @@ public extension View {
       layer.setValue(next.y, forKeyPath: "transform.scale.y")
       layer.setValue(next.z, forKeyPath: "transform.scale.z")
     }
-    if (next.x != 1 || next.y != 1 || next.z != 1) && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if next.x != 1 || next.y != 1 || next.z != 1 {
       NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }
@@ -481,7 +481,7 @@ public extension View {
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.setValue(normalized, forKeyPath: "transform.rotation.z")
     }
-    if normalized != 0 && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if normalized != 0 {
       NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }

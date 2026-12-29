@@ -69,7 +69,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
     let changed = frame.origin != newOrigin
     super.setFrameOrigin(newOrigin)
     applyNitroTransform()
-    if changed && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if changed {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
   }
@@ -79,7 +79,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
     super.setFrameSize(newSize)
     applyNitroTransform()
     onFrameSizeChanged?(newSize)
-    if changed && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if changed {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
   }
@@ -97,9 +97,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
   open override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
-    if NitroScrollView.hasUnscheduledDeferredScrollViews {
-      NitroScrollView.scheduleCoalescedFlushForAll()
-    }
+    NitroScrollView.scheduleCoalescedFlushForAll()
   }
 
   open override func viewDidMoveToWindow() {
@@ -123,7 +121,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
     let layer = ensureLayer()
     let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
-    if !nitroTransform.isIdentity && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if !nitroTransform.isIdentity {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
