@@ -96,6 +96,12 @@ T part(const controls::Grid& root, const wchar_t* name) {
   return root.FindName(name).as<T>();
 }
 
+/** Which of `detents` is nearest `detent` (the first of two as near), or 0 without any. */
+size_t nearestDetent(const std::vector<double>& detents, double detent) {
+  const auto nearest = std::min_element(detents.begin(), detents.end(), [detent](double a, double b) { return std::abs(a - detent) < std::abs(b - detent); });
+  return static_cast<size_t>(nearest - detents.begin());
+}
+
 /** The content grid of the window `element` is shown in, or null. */
 controls::Grid hostOf(const mux::UIElement& element) {
   if (element == nullptr) {
@@ -348,13 +354,7 @@ void SheetHost::stepDetent(int direction, bool wrap) {
     return;
   }
   const auto& detents = _options.detents;
-  // Where it is: the detent nearest its own.
-  size_t index = 0;
-  for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
-    if (std::abs(detents[candidate] - _detent.value_or(1.0)) < std::abs(detents[index] - _detent.value_or(1.0))) {
-      index = candidate;
-    }
-  }
+  const size_t index = nearestDetent(detents, _detent.value_or(1.0));
   const auto last = static_cast<ptrdiff_t>(detents.size()) - 1;
   ptrdiff_t next = static_cast<ptrdiff_t>(index) + direction;
   next = wrap && next > last ? 0 : std::clamp<ptrdiff_t>(next, 0, last);
@@ -370,12 +370,7 @@ void SheetHost::stepDetent(int direction, bool wrap) {
 
 void SheetHost::updateResizeStatus() {
   const auto& detents = _options.detents;
-  size_t index = 0;
-  for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
-    if (std::abs(detents[candidate] - _detent.value_or(1.0)) < std::abs(detents[index] - _detent.value_or(1.0))) {
-      index = candidate;
-    }
-  }
+  const size_t index = nearestDetent(detents, _detent.value_or(1.0));
   const winrt::hstring status{detents.size() < 2 ? std::wstring() : L"Height " + std::to_wstring(index + 1) + L" of " + std::to_wstring(detents.size())};
   const auto previous = mux::Automation::AutomationProperties::GetItemStatus(_resize);
   if (previous == status) {
