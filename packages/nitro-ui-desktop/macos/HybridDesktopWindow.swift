@@ -622,35 +622,12 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   private func applyTitleBarStyle(_ style: TitleBarStyle) {
     currentTitleBarStyle = style
     guard let window = nsWindow else { return }
-    switch style {
-    case .default:
-      window.styleMask.remove(.fullSizeContentView)
-      window.titlebarAppearsTransparent = false
-      window.titleVisibility = .visible
-      window.standardWindowButton(.closeButton)?.isHidden = false
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-      window.standardWindowButton(.zoomButton)?.isHidden = false
-    case .transparent:
-      window.styleMask.insert(.fullSizeContentView)
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .visible
-      window.standardWindowButton(.closeButton)?.isHidden = false
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-      window.standardWindowButton(.zoomButton)?.isHidden = false
-    case .hiddeninset:
-      window.styleMask.insert(.fullSizeContentView)
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      window.standardWindowButton(.closeButton)?.isHidden = false
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-      window.standardWindowButton(.zoomButton)?.isHidden = false
-    case .hidden:
-      window.styleMask.insert(.fullSizeContentView)
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      window.standardWindowButton(.closeButton)?.isHidden = true
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-      window.standardWindowButton(.zoomButton)?.isHidden = true
+    let extendsContent = style != .default
+    setStyleMaskFlag(.fullSizeContentView, enabled: extendsContent)
+    window.titlebarAppearsTransparent = extendsContent
+    window.titleVisibility = style == .hidden || style == .hiddeninset ? .hidden : .visible
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      window.standardWindowButton(button)?.isHidden = style == .hidden
     }
   }
 
