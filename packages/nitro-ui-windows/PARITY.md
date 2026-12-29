@@ -318,7 +318,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `Label` | `fontSize` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontWeight` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `font` | `works` | An imported `.ttf` or `.otf` (packaged as `assets/<name>.dataset/font.<ext>` next to the executable, in Debug and Release) or a registered font, as the `TextBlock`'s `FontFamily` (`ms-appx:///…#<family>`) with the face's own weight and style, so `fontWeight` does not apply; an unknown name throws and leaves the label as it was, a name with a path separator, a drive, `..`, `,` or `#` throws before any file is looked up, and so does a font whose family name has a `,`, `#`, `"` or control character; removing it selects the system font again |
-| `Label` | `lineHeight` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `lineHeight` | `works` | WinUI `TextBlock`, measured for Starlight. Each line is exactly this high (`BlockLineHeight`), below the font's own height too; above it, the glyphs sit lower in the line than with WinUI's default stacking, closer to iOS |
 | `Label` | `textAlign` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `numberOfLines` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `ellipsizeMode` | `works` | WinUI `TextBlock`, measured for Starlight |
