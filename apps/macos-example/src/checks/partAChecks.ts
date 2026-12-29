@@ -211,6 +211,22 @@ export async function runProgrammaticChecks(
     })
   }
 
+  // The `partA.9` label checks lay labels out with these.
+  const nl = nitroLayout
+  const layOut = (label: Label, width: number) => {
+    const node = getViewLayoutNode(label)
+    nl.NLSolve(node, width, Number.NaN)
+    nl.NLApplyLayout(node)
+  }
+  const makeLabel = (text: string, lines: number, renderer?: 'label' | 'core-text') => {
+    const label = renderer === undefined ? new Label() : new Label(renderer)
+    label.text = text
+    label.fontSize = 15
+    label.numberOfLines = lines
+    label.afterUpdate()
+    return label
+  }
+
   // Part A #9: LabelView multiline wrapping, lineHeight, and fractional width stability
   {
     const single = new Label()
@@ -233,40 +249,21 @@ export async function runProgrammaticChecks(
     tallLineHeight.lineHeight = 32
     tallLineHeight.afterUpdate()
 
-    const nl = nitroLayout
-    const n1 = getViewLayoutNode(single)
-    const n2 = getViewLayoutNode(doubleLine)
-    const n3 = getViewLayoutNode(tallLineHeight)
-    nl.NLSolve(n1, 100.4, Number.NaN)
-    nl.NLApplyLayout(n1)
-    nl.NLSolve(n2, 100.4, Number.NaN)
-    nl.NLApplyLayout(n2)
-    nl.NLSolve(n3, 200, Number.NaN)
-    nl.NLApplyLayout(n3)
+    layOut(single, 100.4)
+    layOut(doubleLine, 100.4)
+    layOut(tallLineHeight, 200)
     const f1 = single.getFrame()
     const f2 = doubleLine.getFrame()
     const f3 = tallLineHeight.getFrame()
 
     // Measure an unconstrained label and solve an identical label at that exact width -> must not wrap/grow.
     const selfFitText = 'Exact width measurement stability check'
-    const selfFit = new Label()
-    selfFit.text = selfFitText
-    selfFit.fontSize = 15
-    selfFit.numberOfLines = 0
-    selfFit.afterUpdate()
-    const nFit = getViewLayoutNode(selfFit)
-    nl.NLSolve(nFit, Number.NaN, Number.NaN)
-    nl.NLApplyLayout(nFit)
+    const selfFit = makeLabel(selfFitText, 0)
+    layOut(selfFit, Number.NaN)
     const natural = selfFit.getFrame()
 
-    const selfFitConstrained = new Label()
-    selfFitConstrained.text = selfFitText
-    selfFitConstrained.fontSize = 15
-    selfFitConstrained.numberOfLines = 0
-    selfFitConstrained.afterUpdate()
-    const nFitConstrained = getViewLayoutNode(selfFitConstrained)
-    nl.NLSolve(nFitConstrained, natural.width, Number.NaN)
-    nl.NLApplyLayout(nFitConstrained)
+    const selfFitConstrained = makeLabel(selfFitText, 0)
+    layOut(selfFitConstrained, natural.width)
     const atOwnWidth = selfFitConstrained.getFrame()
     const fitsWithoutWrapping = approxEqual(atOwnWidth.height, natural.height, 0.5)
 
@@ -277,22 +274,14 @@ export async function runProgrammaticChecks(
     })
 
     // Single-line NLMarkDirty skip must not leave stale cached widths in Starlight across multi-constraint solves.
-    const multiConstraint = new Label()
-    multiConstraint.text = 'Short'
-    multiConstraint.fontSize = 15
-    multiConstraint.numberOfLines = 1
-    multiConstraint.afterUpdate()
-    const nMulti = getViewLayoutNode(multiConstraint)
-    nl.NLSolve(nMulti, Number.NaN, Number.NaN)
-    nl.NLApplyLayout(nMulti)
+    const multiConstraint = makeLabel('Short', 1)
+    layOut(multiConstraint, Number.NaN)
     const shortNaturalW = multiConstraint.getFrame().width
-    nl.NLSolve(nMulti, 30, Number.NaN)
-    nl.NLApplyLayout(nMulti)
+    layOut(multiConstraint, 30)
     const clampedW = multiConstraint.getFrame().width
     multiConstraint.text = 'Much longer single-line string that must invalidate cached unconstrained width'
     multiConstraint.afterUpdate()
-    nl.NLSolve(nMulti, Number.NaN, Number.NaN)
-    nl.NLApplyLayout(nMulti)
+    layOut(multiConstraint, Number.NaN)
     const expandedNaturalW = multiConstraint.getFrame().width
     outcomes.push({
       name: 'partA.9.labelSingleLineMultiConstraintDirty',
@@ -303,20 +292,6 @@ export async function runProgrammaticChecks(
 
   // Part A #9: Label.lineCount follows the label's width and line limit; iosRenderer keeps its constructor value
   {
-    const nl = nitroLayout
-    const layOut = (label: Label, width: number) => {
-      const node = getViewLayoutNode(label)
-      nl.NLSolve(node, width, Number.NaN)
-      nl.NLApplyLayout(node)
-    }
-    const makeLabel = (text: string, lines: number, renderer?: 'label' | 'core-text') => {
-      const label = renderer === undefined ? new Label() : new Label(renderer)
-      label.text = text
-      label.fontSize = 15
-      label.numberOfLines = lines
-      label.afterUpdate()
-      return label
-    }
     const longText = 'A sentence long enough to wrap onto several lines when the label is narrow enough'
 
     const short = makeLabel('Short', 0)
