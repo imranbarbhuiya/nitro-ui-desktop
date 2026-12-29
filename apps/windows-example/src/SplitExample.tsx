@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createSplitNavigator, useNavigation, useRoute, useSplitView, type SplitBehavior, type SplitDisplayMode, type SplitNavigationProp } from 'nitro-ui-navigation'
-import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, Text, TextInput, View } from 'nitro-ui-renderer'
 import { probeActions, probeState } from './probeState'
+import { Button } from './StackExample'
 import { useExampleTheme } from './theme'
 
 type SplitParams = {
@@ -69,23 +70,6 @@ export function SplitExample() {
 }
 
 type Navigation = SplitNavigationProp<SplitParams>
-
-function Button({ label, onTap }: { label: string; onTap: () => void }) {
-  const theme = useExampleTheme()
-  const gestures = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = onTap
-    return [gesture]
-    // The buttons' handlers use only values that stay the same while a screen is mounted.
-  }, [])
-  return (
-    <View style={{ background: theme.chip, cornerRadius: 10, borderColor: theme.border }} layout={{ paddingVertical: 8, paddingHorizontal: 16, borderWidth: 1 }} gestureRecognizers={gestures}>
-      <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
-        {label}
-      </Text>
-    </View>
-  )
-}
 
 /** Records what the split tells its screens, for the self-test. */
 function useRecordSplit() {

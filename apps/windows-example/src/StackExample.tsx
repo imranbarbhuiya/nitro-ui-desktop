@@ -68,7 +68,8 @@ function useTap(onTap: () => void) {
   }, [])
 }
 
-function Button({ label, onTap }: { label: string; onTap: () => void }) {
+/** A tappable chip whose `onTap` stays the first one it was given. */
+export function Button({ label, onTap }: { label: string; onTap: () => void }) {
   const theme = useExampleTheme()
   const gestures = useTap(onTap)
   return (
