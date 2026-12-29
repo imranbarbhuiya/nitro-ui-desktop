@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -14,6 +14,7 @@ import type {
 import { NativeDesktopCheckbox } from '../specs/NativeDesktopCheckbox.nitro'
 import { NativeDesktopRadioGroup } from '../specs/NativeDesktopRadioGroup.nitro'
 import { NativeDesktopSwitch } from '../specs/NativeDesktopSwitch.nitro'
+import { useLatest } from './useLatest'
 
 // MARK: - Switch
 
@@ -86,10 +87,7 @@ export function Switch(props: SwitchProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSwitch | null) => {
     if (nativeView === null) {
@@ -101,7 +99,7 @@ export function Switch(props: SwitchProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSwitchHost
@@ -157,10 +155,7 @@ export function Checkbox(props: CheckboxProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopCheckbox | null) => {
     if (nativeView === null) {
@@ -172,7 +167,7 @@ export function Checkbox(props: CheckboxProps) {
     return () => {
       nativeView.setOnChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopCheckboxHost
@@ -234,10 +229,7 @@ export function RadioGroup(props: RadioGroupProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopRadioGroup | null) => {
     if (nativeView === null) {
@@ -249,7 +241,7 @@ export function RadioGroup(props: RadioGroupProps) {
     return () => {
       nativeView.setOnSelect(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopRadioGroupHost

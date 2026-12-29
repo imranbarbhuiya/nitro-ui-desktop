@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -12,6 +12,7 @@ import type {
   SegmentedTrackingMode,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopSegmentedControl } from '../specs/NativeDesktopSegmentedControl.nitro'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopSegmentedControlHostProps extends Omit<SharedViewProps, 'children'> {
   segments: SegmentedSegment[]
@@ -84,10 +85,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSegmentedControl | null) => {
     if (nativeView === null) {
@@ -103,7 +101,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
       nativeView.setOnSelect(undefined)
       nativeView.setOnSelectedIndicesChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSegmentedControlHost

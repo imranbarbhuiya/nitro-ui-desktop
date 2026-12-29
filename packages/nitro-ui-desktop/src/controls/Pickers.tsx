@@ -1,4 +1,4 @@
-import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type RefAttributes } from 'react'
+import { useCallback, useImperativeHandle, useRef, type RefAttributes } from 'react'
 import {
   processColor,
   registerView,
@@ -18,6 +18,7 @@ import { NativeDesktopComboBox } from '../specs/NativeDesktopComboBox.nitro'
 import { NativeDesktopDatePicker } from '../specs/NativeDesktopDatePicker.nitro'
 import { NativeDesktopPopUpButton } from '../specs/NativeDesktopPopUpButton.nitro'
 import { NativeDesktopSearchField } from '../specs/NativeDesktopSearchField.nitro'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopPopUpButtonHostProps extends Omit<SharedViewProps, 'children'> {
   options: SelectOption[]
@@ -134,10 +135,7 @@ export function PopUpButton(props: PopUpButtonProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopPopUpButton | null) => {
     if (nativeView === null) {
@@ -149,7 +147,7 @@ export function PopUpButton(props: PopUpButtonProps) {
     return () => {
       nativeView.setOnSelect(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopPopUpButtonHost
@@ -214,10 +212,7 @@ export function ComboBox(props: ComboBoxProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopComboBox | null) => {
     if (nativeView === null) {
@@ -233,7 +228,7 @@ export function ComboBox(props: ComboBoxProps) {
       nativeView.setOnValueChange(undefined)
       nativeView.setOnSubmit(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopComboBoxHost
@@ -305,10 +300,7 @@ export function SearchField(props: SearchFieldProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const nativeRef = useRef<NativeDesktopSearchField | null>(null)
   useImperativeHandle(ref, () => ({
@@ -335,7 +327,7 @@ export function SearchField(props: SearchFieldProps) {
       nativeView.setOnSubmit(undefined)
       nativeView.setOnCancel(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSearchFieldHost
@@ -404,10 +396,7 @@ export function DatePicker(props: DatePickerProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopDatePicker | null) => {
     if (nativeView === null) {
@@ -419,7 +408,7 @@ export function DatePicker(props: DatePickerProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopDatePickerHost
@@ -488,10 +477,7 @@ export function ColorWell(props: ColorWellProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopColorWell | null) => {
     if (nativeView === null) {
@@ -503,7 +489,7 @@ export function ColorWell(props: ColorWellProps) {
     return () => {
       nativeView.setOnColorChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopColorWellHost

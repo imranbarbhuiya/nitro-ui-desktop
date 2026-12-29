@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -14,6 +14,7 @@ import type {
 } from '../specs/DesktopControlTypes'
 import type { FlatMenuItem } from '../specs/DesktopTypes'
 import { NativeDesktopSourceList } from '../specs/NativeDesktopSourceList.nitro'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopSourceListHostProps extends Omit<SharedViewProps, 'children'> {
   items: SourceListItem[]
@@ -92,10 +93,7 @@ export function SourceList(props: SourceListProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSourceList | null) => {
     if (nativeView === null) {
@@ -119,7 +117,7 @@ export function SourceList(props: SourceListProps) {
       nativeView.setOnReorder(undefined)
       nativeView.setOnContextMenuAction(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSourceListHost

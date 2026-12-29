@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -12,6 +12,7 @@ import type {
   DesktopButtonVariant,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopButton } from '../specs/NativeDesktopButton.nitro'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopButtonHostProps extends Omit<SharedViewProps, 'children'> {
   title: string
@@ -83,10 +84,7 @@ export function Button(props: ButtonProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopButton | null) => {
     if (nativeView === null) {
@@ -102,7 +100,7 @@ export function Button(props: ButtonProps) {
       nativeView.setOnPress(undefined)
       nativeView.setOnPressedChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopButtonHost

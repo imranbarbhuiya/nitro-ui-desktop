@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -10,6 +10,7 @@ import type { ControlSize, ProgressVariant } from '../specs/DesktopControlTypes'
 import { NativeDesktopProgressIndicator } from '../specs/NativeDesktopProgressIndicator.nitro'
 import { NativeDesktopSlider } from '../specs/NativeDesktopSlider.nitro'
 import { NativeDesktopStepper } from '../specs/NativeDesktopStepper.nitro'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopSliderHostProps extends Omit<SharedViewProps, 'children'> {
   value: number
@@ -110,10 +111,7 @@ export function Slider(props: SliderProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSlider | null) => {
     if (nativeView === null) {
@@ -125,7 +123,7 @@ export function Slider(props: SliderProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSliderHost
@@ -193,10 +191,7 @@ export function Stepper(props: StepperProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopStepper | null) => {
     if (nativeView === null) {
@@ -208,7 +203,7 @@ export function Stepper(props: StepperProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopStepperHost

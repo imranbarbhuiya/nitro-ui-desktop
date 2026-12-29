@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   registerView,
   viewPropsSetters,
@@ -10,6 +10,7 @@ import type {
   ToolbarStyle,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopToolbar } from '../specs/NativeDesktopToolbar.nitro'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopToolbarHostProps extends Omit<SharedViewProps, 'children'> {
   title: string | undefined
@@ -80,10 +81,7 @@ export function WindowToolbar(props: WindowToolbarProps) {
     items,
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopToolbar | null) => {
     if (nativeView === null) {
@@ -115,7 +113,7 @@ export function WindowToolbar(props: WindowToolbarProps) {
       nativeView.setOnMenuSelect(undefined)
       nativeView.setOnSidebarToggle(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopToolbarHost
