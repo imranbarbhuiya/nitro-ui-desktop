@@ -1179,6 +1179,7 @@ public:
         {"gestures", [this](Done done) { checkGestures(std::move(done)); }},
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
         {"motion", [this](Done done) { checkMotion(std::move(done)); }},
+        {"timers", [this](Done done) { checkTimers(std::move(done)); }},
         {"js", [this](Done done) { checkJs(std::move(done)); }},
         {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
         {"desktopInstance", [this](Done done) { checkDesktopInstance(std::move(done)); }},
@@ -1204,6 +1205,7 @@ public:
         {"stackKeys", [this](Done done) { checkStackKeys(std::move(done)); }},
         {"stackMouseBack", [this](Done done) { checkStackMouseBack(std::move(done)); }},
         {"stackReplace", [this](Done done) { checkStackReplace(std::move(done)); }},
+        {"stackChangeDuringReplace", [this](Done done) { checkStackChangeDuringReplace(std::move(done)); }},
         {"stackPopToTop", [this](Done done) { checkStackPopToTop(std::move(done)); }},
         {"stackAnimationsOff", [this](Done done) { checkStackAnimationsOff(std::move(done)); }},
         {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
@@ -1212,6 +1214,7 @@ public:
         {"stackSheetDetents", [this](Done done) { checkStackSheetDetents(std::move(done)); }},
         {"sheetRadiusCap", [this](Done done) { checkSheetRadiusCap(std::move(done)); }},
         {"sheetOptionsWhileOpen", [this](Done done) { checkSheetOptionsWhileOpen(std::move(done)); }},
+        {"stackSheetToCard", [this](Done done) { checkStackSheetToCard(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
@@ -1230,6 +1233,7 @@ public:
         {"presentShownView", [this](Done done) { checkPresentShownView(std::move(done)); }},
         {"presentRemovedAnchor", [this](Done done) { checkRemovedAnchor(std::move(done)); }},
         {"presentHeldReferences", [this](Done done) { checkHeldUnderSheet(std::move(done)); }},
+        {"presentDismissedKeys", [this](Done done) { checkDismissedKeys(std::move(done)); }},
         {"presentAgainWhileClosing", [this](Done done) { checkPresentAgainWhileClosing(std::move(done)); }},
         {"presentReentrant", [this](Done done) { checkPresentReentrant(std::move(done)); }},
         {"presentCoverageEvents", [this](Done done) { checkCoverageEvents(std::move(done)); }},
@@ -1241,6 +1245,8 @@ public:
         {"splitPreferences", [this](Done done) { checkSplitPreferences(std::move(done)); }},
         {"splitOverlay", [this](Done done) { checkSplitOverlay(std::move(done)); }},
         {"splitInspectorFits", [this](Done done) { checkSplitInspectorFits(std::move(done)); }},
+        {"splitInspectorWidths", [this](Done done) { checkSplitInspectorWidths(std::move(done)); }},
+        {"splitInSheet", [this](Done done) { checkSplitInSheet(std::move(done)); }},
         {"splitToggleUnderSheet", [this](Done done) { checkSplitToggleUnderSheet(std::move(done)); }},
         {"splitHeldAltLeft", [this](Done done) { checkSplitHeldAltLeft(std::move(done)); }},
         {"splitHeaderlessBack", [this](Done done) { checkSplitHeaderlessBack(std::move(done)); }},
@@ -1823,7 +1829,7 @@ private:
                        findLabel("Glass card") != nullptr,
                    glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
             recordLayout("layout: the Gallery screen matches Starlight");
-            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkMasks(done); }); });
+            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkLineHeight(); checkMasks(done); }); });
           });
     });
   }
@@ -2358,6 +2364,24 @@ private:
     }
     sample.gradientShare = static_cast<double>(inGradient) / (static_cast<double>(width) * height);
     return sample;
+  }
+
+  /** Every line is as high as `lineHeight` says, below the font's own height too, as on iOS. */
+  void checkLineHeight() {
+    auto label = std::make_shared<margelo::nitro::renderer::HybridLabel>(std::nullopt);
+    label->setFontSize(17);
+    label->setText("One\nTwo\nThree");
+    const auto height = [&label](double lineHeight) {
+      label->setLineHeight(lineHeight);
+      const auto text = label->native().text;
+      text.Measure({INFINITY, INFINITY});
+      return static_cast<double>(text.DesiredSize().Height);
+    };
+    const double tight = height(14);
+    const double loose = height(40);
+    record("label: three lines are three line heights high, also with a line height below the font's own", std::abs(tight - 42) <= 1.5 && std::abs(loose - 120) <= 1.5,
+           format("17 pt text with a line height of 14: %.1f (42 wanted), of 40: %.1f (120 wanted)", tight, loose));
+    label->dispose();
   }
 
   /** A radius larger than the view (`rounded-full`) is capped at half its shorter side, as Core Animation does, so a
@@ -3383,9 +3407,27 @@ private:
                     // Long enough for a tap to have fired, and the next check starts a new run of taps.
                     afterTapRun([this, next, name, taps] {
                       record(name, probeNumber("gestures.cardTaps") == taps, format("taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps")));
-                      next();
+                      checkTapAfterMoved(next);
                     });
                   });
+    });
+  }
+
+  void checkTapAfterMoved(Done done) {
+    // Such a touch, then at once a tap where it lifted.
+    const double taps = probeNumber("gestures.cardTaps");
+    const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
+    const POINT from = pointIn(*gestureCard(), 0.1, 0.5);
+    auto script = pointerScript(PT_TOUCH, {from}, {pixels(60), 0}, 0, 6);
+    auto tap = pointerScript(PT_TOUCH, {{from.x + pixels(60), from.y}}, {0, 0}, 2, 0);
+    script.frames.insert(script.frames.end(), tap.frames.begin(), tap.frames.end());
+    const std::string name = "gestures: a touch that moved too far to be a tap is not the first tap of a double tap";
+    gestureStep(name, std::move(script), done, [this, name, taps, doubleTaps](Done next) {
+      afterTapRun([this, name, taps, doubleTaps, next] {
+        record(name, probeNumber("gestures.cardTaps") == taps + 1 && probeNumber("gestures.cardDoubleTaps") == doubleTaps,
+               format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps, probeNumber("gestures.cardDoubleTaps")));
+        next();
+      });
     });
   }
 
@@ -4688,10 +4730,28 @@ private:
           waitUntil(atHome, [this, done, ready, focused](bool met) {
             record("stack: the keyboard's Back key with focus in the stack pops the top screen", ready && focused && met,
                    format("focus moved in %s; ", focused ? "yes" : "no") + stackState() + failureDetail(met, {}) + waited(met));
-            done();
+            checkStackAltGr(done);
           });
         });
       });
+    });
+  }
+
+  void checkStackAltGr(Done done) {
+    // On a layout with AltGr (emulated), AltGr+Left is no Alt+Left.
+    stackWithDetail([this, done](bool ready) {
+      bringToFront();
+      const bool focused = focusInStack();
+      const auto before = routes();
+      HybridWindow::setTestLayoutHasAltGr(true);
+      const double start = clockMs();
+      pressHolding(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}, [start] { return clockMs() - start > 400; },
+                   [this, done, ready, focused, before](bool) {
+                     HybridWindow::setTestLayoutHasAltGr(std::nullopt);
+                     record("stack: AltGr+Left with focus in the stack pops nothing", ready && focused && routes() == before && stackSettled(),
+                            format("focus moved in %s; ", focused ? "yes" : "no") + stackState());
+                     done();
+                   });
     });
   }
 
@@ -4739,6 +4799,42 @@ private:
                           format("Detail %d -> %d; transitions animated %zu -> %zu; ", before, after, stats.animated, now.animated) + stackState() + error);
                    done();
                  });
+    });
+  }
+
+  /** Another update of the stack while a replace slides in, as a title set in the new screen's effect asks for. */
+  void checkStackChangeDuringReplace(Done done, int attempt = 1) {
+    stackWithDetail([this, done, attempt](bool ready) {
+      const int before = topDetail();
+      const auto error = actInJs("stackReplace", {});
+      waitUntil(
+          [before] {
+            auto* stack = stackView();
+            return topDetail() > before && stack != nullptr && (stack->transitioning() || cardsProblem().empty());
+          },
+          [this, done, ready, before, error, attempt](bool) {
+            auto* stack = stackView();
+            if (stack != nullptr) {
+              stack->screenMetadataChanged();
+            }
+            // Behind the update that asked for.
+            margelo::nitro::windows::enqueueOnUIThread([this, done, ready, before, error, attempt] {
+              auto* stack = stackView();
+              const bool sliding = stack != nullptr && stack->transitioning();
+              if (!sliding && attempt < 3) {
+                // A stall on a slow runner let the slide finish first.
+                checkStackChangeDuringReplace(done, attempt + 1);
+                return;
+              }
+              auto children = stack == nullptr ? nullptr : stack->native().panel.Children();
+              const bool onTop = sliding && children.Size() == stack->cards().size() + 1 && children.GetAt(children.Size() - 1) == stack->cards().back()->native().element;
+              waitUntil([before] { return topDetail() > before && stackSettled() && cardsProblem().empty(); }, [this, done, ready, error, attempt, sliding, onTop](bool met) {
+                record("stack: a change while a replace slides in leaves the new screen above the one it replaces", ready && sliding && onTop && met,
+                       format("attempt %d, sliding %s, the new screen on top %s; ", attempt, sliding ? "yes" : "no", onTop ? "yes" : "no") + stackState() + error + waited(met));
+                done();
+              });
+            });
+          });
     });
   }
 
@@ -5392,6 +5488,31 @@ private:
     });
   }
 
+  void checkStackSheetToCard(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSheet", {}, [] { return SheetHost::openCount() == 1 && stackSettled(); }, [this, done, home](bool open, std::string error) {
+        const auto placed = [] {
+          auto* stack = stackView();
+          if (SheetHost::openCount() != 0 || !stackSettled() || !cardsProblem().empty() || stack->cards().size() != 2) {
+            return false;
+          }
+          const auto content = stack->native().panel;
+          const auto element = stack->cards().back()->native().element;
+          return std::abs(element.ActualWidth() - content.ActualWidth()) <= 1 && std::abs(element.ActualHeight() - content.ActualHeight()) <= 1;
+        };
+        actAndWait("stackSheetAsCard", {}, placed, [this, done, home, open, error](bool met, std::string cardError) {
+          auto* stack = stackView();
+          const auto element = stack == nullptr || stack->cards().empty() ? nullptr : stack->cards().back()->native().element;
+          record("stack: a modal screen whose presentation becomes card fills the content area", home && open && met,
+                 format("the screen %.0fx%.0f, the content area %.0fx%.0f; ", element == nullptr ? 0.0 : element.ActualWidth(), element == nullptr ? 0.0 : element.ActualHeight(),
+                        stack == nullptr ? 0.0 : stack->native().panel.ActualWidth(), stack == nullptr ? 0.0 : stack->native().panel.ActualHeight()) +
+                     stackState() + error + cardError);
+          stackHome([done](bool) { done(); });
+        });
+      });
+    });
+  }
+
   void checkStackSheetsStacked(Done done) {
     stackHome([this, done](bool home) {
       actAndWait("stackSheet", {}, [] { return SheetHost::openCount() == 1 && stackSettled(); }, [this, done, home](bool first, std::string firstError) {
@@ -5941,6 +6062,41 @@ private:
               });
             });
           });
+    });
+  }
+
+  void checkDismissedKeys(Done done) {
+    // A dismissed controller that the app still holds, with its key listeners.
+    using Controller = margelo::nitro::renderer::HybridViewController;
+    using Completion = margelo::nitro::Callback<void()>;
+    stackHome([this, done](bool home) {
+      auto controller = std::make_shared<Controller>();
+      auto presses = std::make_shared<int>(0);
+      controller->addOnKeyPressedListener("y", {}, Completion::make([presses] { ++*presses; }));
+      const auto root = AppHost::rootWindow()->controller();
+      const size_t sheets = SheetHost::openCount();
+      root->present(controller, false, Completion::make([] {}));
+      waitUntil([sheets] { return SheetHost::openCount() == sheets + 1 && SheetHost::transitionCount() == 0; }, [this, done, home, controller, presses, root, sheets](bool shown) {
+        bringToFront();
+        const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+        postKey(site, 'Y');
+        waitUntil([presses] { return *presses == 1; }, [this, done, home, controller, presses, root, sheets, shown, site](bool heard) {
+          root->dismiss(false, Completion::make([] {}));
+          waitUntil([sheets] { return SheetHost::openCount() == sheets && SheetHost::transitionCount() == 0; }, [this, done, home, controller, presses, shown, site, heard](bool gone) {
+            bringToFront();
+            const std::string unready = clearTextFocus();
+            const double k = probeNumber("keys.k");
+            // K second: once it arrived, Y was handled too.
+            postKey(site, 'Y');
+            postKey(site, 'K');
+            waitUntil([k] { return probeNumber("keys.k") == k + 1; }, [this, done, home, controller, presses, shown, heard, gone, unready](bool met) {
+              record("present: a dismissed controller that is still held hears no keys", home && shown && heard && gone && met && *presses == 1,
+                     format("Y heard while presented %s, %d times in all", heard ? "yes" : "no", *presses) + failureDetail(met, unready) + waited(met));
+              done();
+            });
+          });
+        });
+      });
     });
   }
 
@@ -7199,6 +7355,72 @@ private:
                                             });
                                 });
                    });
+      });
+    });
+  }
+
+  void checkSplitInspectorWidths(Done done) {
+    // The inspector in its column; then a minimum for the detail's width that leaves no room for it, and none again.
+    splitStart([this, done](bool ready) {
+      actAndWait("splitShowInspector", {}, [] { return splitView() != nullptr && splitView()->inspectorInColumn() && probeBool("split.inspector"); }, [this, done, ready](bool shown, std::string error) {
+        const double width = splitView() == nullptr ? 0 : splitView()->detailWidth() + 40;
+        actAndWait("splitMinimumDetailWidth", {width}, [] {
+          auto* split = splitView();
+          return split != nullptr && !split->getIsCollapsed() && split->inspectorInSheet() && !split->inspectorInColumn() && SheetHost::transitionCount() == 0;
+        },
+                   [this, done, ready, shown, error, width](bool sheet, std::string sheetError) {
+          const auto narrow = splitState();
+          actAndWait("splitMinimumDetailWidth", {0}, [] {
+            auto* split = splitView();
+            return split != nullptr && split->inspectorInColumn() && !split->inspectorInSheet() && SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0;
+          },
+                     [this, done, ready, shown, error, width, sheet, sheetError, narrow](bool column, std::string columnError) {
+            record("split: a minimum detail width that leaves no room for the inspector's column moves it to a sheet, and back without it", ready && shown && sheet && column,
+                   format("a minimum of %.0f: ", width) + narrow + "; then " + splitState() + error + sheetError + columnError);
+            splitStart([done](bool) { done(); });
+          });
+        });
+      });
+    });
+  }
+
+  /** The element `view` is in, which another sheet would not share. */
+  static winrt::Microsoft::UI::Xaml::DependencyObject holderOf(const std::shared_ptr<WinView>& view) {
+    return view == nullptr ? nullptr : winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(view->native().element);
+  }
+
+  /** The split of src/SheetSplit.tsx: in a sheet, and collapsed, so that its inspector is in another one over it. */
+  void checkSplitInSheet(Done done) {
+    splitStart([this, done](bool) {
+      const size_t sheets = SheetHost::openCount();
+      const auto routes = [] { return probeString("split.sheetRoutes"); };
+      const auto open = [sheets](size_t count) { return SheetHost::openCount() == sheets + count && SheetHost::transitionCount() == 0; };
+      actAndWait("sheetSplit", {}, [routes, open] { return routes() == "SheetLibrary" && open(1); }, [this, done, routes, open, sheets](bool shown, std::string error) {
+        actInJs("sheetSplitPush", {});
+        actAndWait("sheetSplitPush", {}, [routes] { return routes() == "SheetLibrary,SheetItem,SheetItem"; }, [this, done, routes, open, sheets, shown, error](bool pushed, std::string pushError) {
+          actAndWait("sheetSplitInspector", {}, [open] { return open(2) && anyLabel("Sheet inspector") != nullptr; },
+                     [this, done, routes, open, sheets, shown, error, pushed, pushError](bool inspector, std::string inspectorError) {
+            auto screen = anyLabel("Sheet inspector");
+            while (screen != nullptr && std::string_view(screen->typeName()) != "NavigationScreen") {
+              screen = screen->parentView();
+            }
+            const auto holder = holderOf(screen);
+            actAndWait("sheetSplitPop", {}, [routes] { return routes() == "SheetLibrary,SheetItem"; },
+                       [this, done, open, sheets, shown, error, pushed, pushError, inspector, inspectorError, screen, holder](bool popped, std::string popError) {
+              // Frames for a sheet that would close and open again.
+              afterFrames(3, [this, done, open, sheets, shown, error, pushed, pushError, inspector, inspectorError, screen, holder, popped, popError] {
+                const bool kept = holder != nullptr && holderOf(screen) == holder && open(2);
+                record("split: a pop in a split that is in a sheet itself leaves its inspector's sheet open", shown && pushed && inspector && popped && kept,
+                       format("%zu sheets over %zu; the inspector %s", SheetHost::openCount() - sheets, sheets, kept ? "stayed" : "moved") + error + pushError + inspectorError + popError);
+                actAndWait("sheetSplitClose", {}, [open] { return open(0); }, [this, done, sheets, inspector](bool closed, std::string closeError) {
+                  record("split: its inspector's sheet closes with the sheet the split is in", inspector && closed,
+                         format("%zu sheets open, %zu before", SheetHost::openCount(), sheets) + closeError);
+                  done();
+                });
+              });
+            });
+          });
+        });
       });
     });
   }
@@ -14721,7 +14943,49 @@ private:
   }
 
   void checkImageCustomLoaderDeleted(Done done) {
-    checkImageCustomLoaderDeleted(false, [this, done] { checkImageCustomLoaderDeleted(true, done); });
+    checkImageCustomLoaderDeleted(false, [this, done] { checkImageCustomLoaderDeleted(true, [this, done] { checkImageFailedAskedAgain(done); }); });
+  }
+
+  void checkImageFailedAskedAgain(Done done) {
+    // As on iOS, where the image's view leaves the window and comes back. Its loader fails at once the first time.
+    using margelo::nitro::renderer::HybridImageLoader;
+    using margelo::nitro::renderer::HybridImageSpec;
+    using margelo::nitro::renderer::HybridViewSpec;
+    using Result = margelo::nitro::Promise<HybridImageLoader::Source>;
+    const std::string name = "images: an image that failed is asked for again when its screen shows again, not before";
+    auto* object = taggedImage("img:object");
+    const auto source = object == nullptr ? std::nullopt : object->getImage();
+    const auto* image = source.has_value() ? std::get_if<std::shared_ptr<HybridImageSpec>>(&*source) : nullptr;
+    auto parent = object == nullptr ? nullptr : object->parentView();
+    if (image == nullptr || parent == nullptr) {
+      record(name, false, "no shown Image object");
+      done();
+      return;
+    }
+    auto loads = std::make_shared<int>(0);
+    auto loader = std::make_shared<HybridImageLoader>(HybridImageLoader::Load::make([loads, image = *image] {
+                                                        if (++*loads == 1) {
+                                                          throw std::runtime_error("the self-test's image fails the first time");
+                                                        }
+                                                        return Result::resolved(HybridImageLoader::Source{image});
+                                                      }),
+                                                      std::nullopt);
+    auto view = std::make_shared<HybridImageView>();
+    view->setDecodeSize(margelo::nitro::renderer::ImageDecodeSize::ORIGINAL);
+    view->setImage(HybridImageView::ImageSource{std::static_pointer_cast<margelo::nitro::renderer::HybridImageLoaderSpec>(loader)});
+    view->afterUpdate();
+    parent->appendChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+    waitUntil([loads] { return *loads > 0; }, [this, done, name, loads, view, parent](bool) {
+      selectTab(L"Gallery", [] { return taggedImage("img:tint") != nullptr && hiddenInTree(*taggedImage("img:tint")); }, [this, done, name, loads, view, parent](bool) {
+        const int hidden = *loads;
+        selectTab(L"Images", [view] { return view->hasLoadedImage(); }, [this, done, name, loads, view, parent, hidden](bool met) {
+          record(name, met && hidden == 1 && *loads == 2, format("loaded %d times before its screen showed again, %d in all", hidden, *loads) + waited(met));
+          parent->removeChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+          view->dispose();
+          done();
+        });
+      });
+    });
   }
 
   void checkImageCustomLoaderDeleted(bool nested, Done done) {
@@ -15728,7 +15992,41 @@ private:
       record("input: setText with the text a composition shows is not applied again when the composition ends", met && text == "\xe4\xbd\xa0",
              "text \"" + text + "\" after the composition" + waited(met));
       name->setText(original);
-      checkInputFocus(done);
+      checkInputCompositionFilter([this, done] { checkInputFocus(done); });
+    });
+  }
+
+  void checkInputCompositionFilter(Done done) {
+    // A filter that refuses every edit. Two compositions, the second started before the first is filtered; then one after
+    // whose end the app sets the text.
+    using Input = margelo::nitro::renderer::HybridTextInput;
+    auto input = std::make_shared<Input>(false);
+    auto edits = std::make_shared<std::string>();
+    input->setText("a");
+    input->setOnBeforeTextChange(Input::BeforeTextChange::make([edits](const margelo::nitro::renderer::TextInputEdit& edit) {
+      *edits += edit.text + ">" + edit.proposedText + ";";
+      return edit.text;
+    }));
+    const auto compose = [input](const wchar_t* text, int32_t length) {
+      input->compositionStarted(1, 0);
+      input->native().textBox.Text(text);
+      input->compositionChanged(1, length);
+      input->compositionEnded();
+    };
+    compose(L"ab", 1);
+    compose(L"abc", 2);
+    // Behind the tasks that filter.
+    margelo::nitro::windows::enqueueOnUIThread([this, done, input, edits, compose] {
+      record("input: a composition started before the last one was filtered is filtered with it, from the text before both", *edits == "a>abc;" && input->getText() == "a",
+             "edits " + *edits + " text \"" + input->getText() + "\"");
+      edits->clear();
+      compose(L"ab", 1);
+      input->setText("set");
+      margelo::nitro::windows::enqueueOnUIThread([this, done, input, edits] {
+        record("input: a text set as a composition ends is not an edit for the filter", edits->empty() && input->getText() == "set",
+               "edits " + *edits + " text \"" + input->getText() + "\"");
+        done();
+      });
     });
   }
 
@@ -17861,6 +18159,12 @@ private:
         const auto right = last.TransformToVisual(toolbar).TransformPoint({static_cast<float>(last.ActualWidth()), 0}).X;
         return right <= toolbar.ActualWidth() && last.ActualWidth() > 60 ? std::string("fits") : format("ends at %.0f of %.0f, %.0f wide", right, toolbar.ActualWidth(), last.ActualWidth());
       };
+      const auto edgeRow = [window] {
+        const auto row = test::named<Controls::ListViewItem>(window, L"Edge row");
+        const bool heading = Automation::AutomationProperties::GetHeadingLevel(row) != Automation::Peers::AutomationHeadingLevel::None;
+        const bool aligned = row.ReadLocalValue(Controls::Control::VerticalContentAlignmentProperty()) != DependencyProperty::UnsetValue();
+        return std::string(heading ? "heading, " : "no heading, ") + (aligned ? "bottom" : "default");
+      };
       const auto title = [window] {
         wchar_t text[128]{};
         GetWindowTextW(window, text, 128);
@@ -18080,6 +18384,13 @@ private:
           act("desktopControlsIdle", 0),
           same("and stops at them again once they do", tabStops, "search radio"),
           picture,
+          typeInto(L"Idle search", L"abc"),
+          mark,
+          send([](HWND site) { postKey(site, VK_ESCAPE); }),
+          same("Escape clears what was typed in a search field that sends nothing before Enter", [=] { return "\"" + text(L"Idle search") + "\" " + since(); }, "\"\" cancelled|"),
+          same("a source list's section is a heading", edgeRow, "heading, bottom"),
+          act("desktopControlsEdgeSection", 0),
+          same("and a row like any other once it is no section", edgeRow, "no heading, default"),
           act("desktopControlsEdgeToolbar", 2),
           same("another toolbar brings its own title", title, "Nitro second toolbar"),
           act("desktopControlsEdgeToolbar", 3),
@@ -19237,6 +19548,28 @@ private:
                        probeString("desktop.files") == file && probeString("desktop.urls") == url && probeString("appState.urls") == url,
              "secondary exit " + std::to_string(code) + ", args " + probeString("desktop.second") + ", files " + probeString("desktop.files") +
                  ", URLs " + probeString("desktop.urls") + ", the scene's " + probeString("appState.urls") + cleanup + (met ? "" : " (after 15 s)"));
+      done();
+    });
+  }
+
+  /**
+   Timers and frame callbacks whose turn has come while JS is busy: one that another cancels does not run, and an
+   interval that fell due many times runs once.
+   */
+  void checkTimers(Done done) {
+    auto captured = std::make_shared<bool>(false);
+    const std::weak_ptr<bool> held = captured;
+    AppHost::after(0, [captured = std::move(captured)] { *captured = true; });
+    const auto error = actInJs("timersWhileBusy", {});
+    waitUntil([] { return probeBool("timers.finished"); }, [this, done, held, error](bool met) {
+      const auto counts = format("%.0f cancelled frame callbacks and %.0f cancelled timeouts ran, the interval %.0f times", probeNumber("timers.cancelledFrames"),
+                                 probeNumber("timers.cancelledTimeouts"), probeNumber("timers.intervals")) +
+                          error + waited(met);
+      record("timers: a frame callback cancels a later one of its frame", met && probeNumber("timers.cancelledFrames") == 0, counts);
+      record("timers: a timer clears another that is due already", met && probeNumber("timers.cancelledTimeouts") == 0, counts);
+      record("timers: an interval that fell due many times while JS was busy runs once for them", met && probeNumber("timers.intervals") >= 1 && probeNumber("timers.intervals") <= 2,
+             counts);
+      record("timers: the host lets go of a delayed task once it ran", met && held.expired(), held.expired() ? "released" : "still held");
       done();
     });
   }

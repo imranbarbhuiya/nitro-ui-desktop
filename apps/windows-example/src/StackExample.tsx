@@ -335,6 +335,12 @@ function SheetScreen() {
   const theme = useExampleTheme()
   const navigation = useNavigation<Navigation>()
   useRecordRoutes()
+  useEffect(() => {
+    probeActions.stackSheetAsCard = () => navigation.setOptions({ presentation: 'card' })
+    return () => {
+      delete probeActions.stackSheetAsCard
+    }
+  }, [navigation])
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
       <Text fontSize={16} color={theme.textStrong}>Sheet content</Text>

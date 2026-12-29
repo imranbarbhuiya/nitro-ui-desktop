@@ -66,6 +66,8 @@ const cases: [name: string, actual: () => string, expected: string][] = [
     () => parts(new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).formatToParts(-1234.5)),
     'minusSign:-|currency:$|integer:1|group:,|integer:234|decimal:.|fraction:50',
   ],
+  // Computed: on x64 the NaN that a division makes has its sign bit set.
+  ['the parts of not a number', () => parts(new Intl.NumberFormat('en-US', { signDisplay: 'always' }).formatToParts(Number('0') / Number('0'))), 'plusSign:+|nan:NaN'],
   ['the parts of a unit', () => parts(new Intl.NumberFormat('en-US', { style: 'unit', unit: 'percent' }).formatToParts(5)), 'integer:5|unit:%'],
   ['a date and time', () => afternoon.toLocaleString('en-US', { timeZone: 'UTC' }), '1/5/2026, 2:05:09 PM'],
   ['a date', () => afternoon.toLocaleDateString('en-GB', { timeZone: 'UTC' }), '05/01/2026'],
