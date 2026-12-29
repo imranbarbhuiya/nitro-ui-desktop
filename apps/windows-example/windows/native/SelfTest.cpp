@@ -9146,53 +9146,41 @@ private:
                              "are on screen";
     // Animated whatever the system setting (the slide it checks for exists only then), and whatever a step before set.
     HybridAnimator::overrideAnimationsEnabled(true);
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
       }
+      const auto rest = list->metrics();
+      const auto row = static_cast<size_t>((rest.firstVisible + rest.lastVisible) / 2);
+      const double before = shownAt(*list, row);
+      const auto statsBefore = ListView::stats();
+      const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
+      // As the next frame draws it: the fold's scroll lands with the layout pass.
+      list->native().scroller.UpdateLayout();
+      const auto applied = list->metrics();
+      const double right = shownAt(*list, row);
+      const auto statsApplied = ListView::stats();
       waitUntil(
           [] {
             auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+            return list != nullptr && listSettled(list) && !list->metrics().moving && ListView::stats().animationsRunning == 0;
           },
-          [this, done, name, shown, error](bool middle) {
-            scrollUpToShift(302, 150, 6, [this, done, name, shown, error, middle](bool shifted) {
-              auto* list = listOfCount(302);
-              if (list == nullptr) {
-                record(name, false, "no list; " + error);
-                done();
-                return;
-              }
-              const auto rest = list->metrics();
-              const auto row = static_cast<size_t>((rest.firstVisible + rest.lastVisible) / 2);
-              const double before = shownAt(*list, row);
-              const auto statsBefore = ListView::stats();
-              const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
-              // As the next frame draws it: the fold's scroll lands with the layout pass.
-              list->native().scroller.UpdateLayout();
-              const auto applied = list->metrics();
-              const double right = shownAt(*list, row);
-              const auto statsApplied = ListView::stats();
-              waitUntil(
-                  [] {
-                    auto* list = listOfCount(302);
-                    return list != nullptr && listSettled(list) && !list->metrics().moving && ListView::stats().animationsRunning == 0;
-                  },
-                  [this, done, name, shown, error, middle, shifted, rest, row, before, statsBefore, snapshotError, applied, right, statsApplied](bool settled) {
-                    auto* list = listOfCount(302);
-                    const double later = list == nullptr ? NAN : shownAt(*list, row);
-                    const auto after = ListView::stats();
-                    record(name,
-                           shown && middle && shifted && settled && snapshotError.empty() && !rest.moving && statsApplied.shiftsFolded > statsBefore.shiftsFolded &&
-                               after.animations == statsBefore.animations && std::abs(right - before) < 0.5 && std::abs(later - before) < 0.5,
-                           format("at rest at %.1f with a shift of %.1f; the snapshot %s the shift, the view at %.1f; row %zu on screen at %.1f, %.1f in the next "
-                                  "frame, %.1f at rest; %zu animations started; ",
-                                  rest.offset, rest.shift, statsApplied.shiftsFolded > statsBefore.shiftsFolded ? "folded" : "did not fold", applied.offset, row,
-                                  before, right, later, after.animations - statsBefore.animations) +
-                               listState(list) + error + snapshotError + waited(middle && settled) + (shifted ? "" : " (no shift at rest)"));
-                    done();
-                  });
-            });
+          [this, done, name, shown, error, ready, rest, row, before, statsBefore, snapshotError, applied, right, statsApplied](bool settled) {
+            auto* list = listOfCount(302);
+            const double later = list == nullptr ? NAN : shownAt(*list, row);
+            const auto after = ListView::stats();
+            record(name,
+                   shown && ready && settled && snapshotError.empty() && !rest.moving && statsApplied.shiftsFolded > statsBefore.shiftsFolded &&
+                       after.animations == statsBefore.animations && std::abs(right - before) < 0.5 && std::abs(later - before) < 0.5,
+                   format("at rest at %.1f with a shift of %.1f; the snapshot %s the shift, the view at %.1f; row %zu on screen at %.1f, %.1f in the next "
+                          "frame, %.1f at rest; %zu animations started; ",
+                          rest.offset, rest.shift, statsApplied.shiftsFolded > statsBefore.shiftsFolded ? "folded" : "did not fold", applied.offset, row,
+                          before, right, later, after.animations - statsBefore.animations) +
+                       listState(list) + error + snapshotError + waited(ready && settled));
+            done();
           });
     });
   }
