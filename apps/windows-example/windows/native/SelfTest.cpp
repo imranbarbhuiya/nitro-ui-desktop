@@ -12713,6 +12713,12 @@ private:
     return dynamic_cast<HybridContainerView*>(column->children().front().get());
   }
 
+  /** How many times a fixture's shadows were drawn, 0 without the fixture. */
+  static size_t shadowDraws(const std::string& tag) {
+    auto* view = shadowFixture(tag);
+    return view == nullptr ? 0 : view->shadowDraws();
+  }
+
   /** Where a fixture is in the composed window: its origin in client pixels and the pixels per point. */
   struct ShadowPlace {
     bool found = false;
@@ -12836,10 +12842,7 @@ private:
     const HWND hwnd = AppHost::rootWindow()->native().hwnd;
     selectTab(
         L"Shadows",
-        [] {
-          auto* blur = shadowFixture("sh:blur");
-          return blur != nullptr && blur->shadowDraws() > 0 && shadowLayoutMismatches().empty();
-        },
+        [] { return shadowDraws("sh:blur") > 0 && shadowLayoutMismatches().empty(); },
         [this, done, hwnd](bool met) {
           const auto mismatches = shadowLayoutMismatches();
           record("box shadows: the Shadows screen shows its fixtures, laid out at their frames", met, (mismatches.empty() ? std::string() : mismatches.front()) + waited(met));
@@ -13041,12 +13044,10 @@ private:
              format("one image %s, lightest in the shadow's band %d", joined ? "yes" : "no", darkestMiss) + worst);
     }
     // Drawn once per change, not per frame: nothing changes while the screen stays as it is.
-    auto* blur = shadowFixture("sh:blur");
-    const size_t drawsBefore = blur == nullptr ? 0 : blur->shadowDraws();
+    const size_t drawsBefore = shadowDraws("sh:blur");
     AppHost::after(500, [this, done, hwnd, drawsBefore] {
-      auto* blur = shadowFixture("sh:blur");
-      const size_t drawsAfter = blur == nullptr ? 0 : blur->shadowDraws();
-      record("box shadows: shadows are not drawn again while nothing they depend on changes", blur != nullptr && drawsAfter == drawsBefore,
+      const size_t drawsAfter = shadowDraws("sh:blur");
+      record("box shadows: shadows are not drawn again while nothing they depend on changes", drawsAfter > 0 && drawsAfter == drawsBefore,
              format("draws %zu, 500 ms later %zu", drawsBefore, drawsAfter));
       checkShadowChanges(done, hwnd, drawsBefore);
     });
@@ -13063,8 +13064,7 @@ private:
         [this, done, hwnd, resizeError, blurDraws](bool met) {
           const auto place = shadowPlace("sh:blur");
           const auto shot = printClient(hwnd);
-          auto* blur = shadowFixture("sh:blur");
-          const size_t draws = blur == nullptr ? 0 : blur->shadowDraws();
+          const size_t draws = shadowDraws("sh:blur");
           const auto old = shadowPixel(shot, place, 62, 20);
           const auto edge = shadowPixel(shot, place, 100.5, 20);
           // Nine-sliced: the same bitmap, its middle stretched further.
@@ -13107,10 +13107,9 @@ private:
     // At another display scale the bitmaps are drawn again at its density: the falloff still fits the Gaussian (the
     // nine-slice margins keep their pixels), and a sharp edge stays where it was. And again when the scale goes back.
     // The window is looked up each time, never held: a callback kept past the step would keep it alive past a reload.
-    auto* offset = shadowFixture("sh:offset");
-    const size_t before = offset == nullptr ? 0 : offset->shadowDraws();
+    const size_t before = shadowDraws("sh:offset");
     AppHost::rootWindow()->setTestScale(2.0);
-    waitUntil([before] { return shadowFixture("sh:offset") != nullptr && shadowFixture("sh:offset")->shadowDraws() > before; }, [this, done, hwnd, before](bool met) {
+    waitUntil([before] { return shadowDraws("sh:offset") > before; }, [this, done, hwnd, before](bool met) {
       // The redrawn bitmaps reach the screen with the next frame.
       AppHost::after(300, [this, done, hwnd, before, met] {
         const auto shot = printClient(hwnd);
@@ -13118,15 +13117,15 @@ private:
         const auto place = shadowPlace("sh:spread");
         const std::vector<std::pair<std::string, uint32_t>> samples = {{"spread top -3", shadowPixel(shot, place, 30, -3)},
                                                                        {"spread top -8", shadowPixel(shot, place, 30, -8)}};
-        const size_t draws = shadowFixture("sh:offset") == nullptr ? 0 : shadowFixture("sh:offset")->shadowDraws();
+        const size_t draws = shadowDraws("sh:offset");
         const double scale = WinContext::scale();
         AppHost::rootWindow()->setTestScale(1.0);
-        waitUntil([draws] { return shadowFixture("sh:offset") != nullptr && shadowFixture("sh:offset")->shadowDraws() > draws; },
+        waitUntil([draws] { return shadowDraws("sh:offset") > draws; },
                   [this, done, hwnd, before, met, fits, detail, samples, draws, scale](bool back) {
                     record("box shadows: at another display scale the shadows are drawn again at its density, and again when it goes back",
                            met && back && fits && isBlack(samples[0].second) && isWhite(samples[1].second),
                            format("at scale %.2f: ", scale) + detail + "; " + pixelList(samples) + format("; sh:offset draws %zu -> %zu -> %zu", before, draws,
-                                                                                                         shadowFixture("sh:offset") == nullptr ? 0 : shadowFixture("sh:offset")->shadowDraws()) +
+                                                                                                         shadowDraws("sh:offset")) +
                                waited(met && back));
                     AppHost::after(300, [this, done, hwnd] { checkShadowFractional(done, hwnd, {1.25, 1.75}); });
                   });
@@ -13141,19 +13140,17 @@ private:
     // are moved by 0 to 3 points: the layout rounds each to whole points on its own, which puts sh:drop at every quarter
     // of a pixel at 1.25, and at 0, 1/2 and 3/4 at 1.75 (measured). Then a sharp shadow keeps its size at another offset.
     if (scales.empty()) {
-      auto* snap = shadowFixture("sh:snap");
-      const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
+      const size_t before = shadowDraws("sh:snap");
       AppHost::rootWindow()->setTestScale(1.0);
-      waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; },
+      waitUntil([before] { return shadowDraws("sh:snap") > before; },
                 [this, done, hwnd](bool) { AppHost::after(300, [this, done, hwnd] { checkShadowResizeRedraw(done, hwnd); }); });
       return;
     }
     const double scale = scales.front();
     scales.erase(scales.begin());
-    auto* snap = shadowFixture("sh:snap");
-    const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
+    const size_t before = shadowDraws("sh:snap");
     AppHost::rootWindow()->setTestScale(scale);
-    waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; }, [this, done, hwnd, scale, scales](bool met) {
+    waitUntil([before] { return shadowDraws("sh:snap") > before; }, [this, done, hwnd, scale, scales](bool met) {
       auto result = std::make_shared<ShadowPhases>();
       result->met = met;
       AppHost::after(300, [this, done, hwnd, scale, scales, result] { checkShadowPhase(done, hwnd, scale, scales, 0, result); });
@@ -13311,11 +13308,7 @@ private:
       return std::array<double, 4>{snap.first, snap.second, inset.first, inset.second};
     };
     const auto at0 = measure(printClient(hwnd));
-    const auto draws = [] {
-      auto* snap = shadowFixture("sh:snap");
-      auto* inset = shadowFixture("sh:inset");
-      return std::pair<size_t, size_t>{snap == nullptr ? 0 : snap->shadowDraws(), inset == nullptr ? 0 : inset->shadowDraws()};
-    };
+    const auto draws = [] { return std::pair{shadowDraws("sh:snap"), shadowDraws("sh:inset")}; };
     const auto before = draws();
     const std::string error = actInJs("shadowsOffset", {1});
     waitUntil([draws, before] { return draws().first > before.first && draws().second > before.second; }, [this, hwnd, then, measure, draws, at0, error](bool met) {
@@ -13344,16 +13337,15 @@ private:
   void checkShadowResizeRedraw(Done done, HWND hwnd) {
     // sh:blur is 40 points high, too short to slice its blur of 8 vertically: a new height draws it again, and its
     // falloff follows the new bottom edge.
-    auto* blur = shadowFixture("sh:blur");
-    const size_t before = blur == nullptr ? 0 : blur->shadowDraws();
+    const size_t before = shadowDraws("sh:blur");
     const auto error = actInJs("shadowsBlurHeight", {46});
-    waitUntil([before] { return shadowPlace("sh:blur").height == 46 && shadowFixture("sh:blur")->shadowDraws() > before; }, [this, done, hwnd, before, error](bool met) {
+    waitUntil([before] { return shadowPlace("sh:blur").height == 46 && shadowDraws("sh:blur") > before; }, [this, done, hwnd, before, error](bool met) {
       AppHost::after(300, [this, done, hwnd, before, error, met] {
         const auto shot = printClient(hwnd);
         const auto place = shadowPlace("sh:blur");
         const std::vector<std::pair<std::string, uint32_t>> samples = {{"inside, at the old bottom", shadowPixel(shot, place, 30, 40.5)},
                                                                        {"past the new bottom", shadowPixel(shot, place, 30, 46.5)}};
-        const size_t draws = shadowFixture("sh:blur") == nullptr ? 0 : shadowFixture("sh:blur")->shadowDraws();
+        const size_t draws = shadowDraws("sh:blur");
         record("box shadows: a resize along an axis too short to slice draws the shadows again for the new size",
                met && error.empty() && isWhite(samples[0].second) && grayOf(samples[1].second) < 200,
                error.empty() ? format("height %.0f, draws %zu -> %zu, ", place.height, before, draws) + pixelList(samples) + waited(met) : error);
@@ -13366,14 +13358,13 @@ private:
   void checkShadowMany(Done done, HWND hwnd) {
     // One update that turns sh:opaque's fill translucent and changes its radius, border and shadow list: one draw, and
     // the shadow is now cut out under the box, so its inside is the translucent fill over white.
-    auto* view = shadowFixture("sh:opaque");
-    const size_t before = view == nullptr ? 0 : view->shadowDraws();
+    const size_t before = shadowDraws("sh:opaque");
     const auto error = actInJs("shadowsMany", {});
-    waitUntil([before] { return shadowFixture("sh:opaque") != nullptr && shadowFixture("sh:opaque")->shadowDraws() > before; }, [this, done, hwnd, before, error](bool met) {
+    waitUntil([before] { return shadowDraws("sh:opaque") > before; }, [this, done, hwnd, before, error](bool met) {
       AppHost::after(500, [this, done, hwnd, before, error, met] {
         const auto shot = printClient(hwnd);
         const auto place = shadowPlace("sh:opaque");
-        const size_t draws = shadowFixture("sh:opaque") == nullptr ? 0 : shadowFixture("sh:opaque")->shadowDraws();
+        const size_t draws = shadowDraws("sh:opaque");
         const std::vector<std::pair<std::string, uint32_t>> samples = {{"inside", shadowPixel(shot, place, 30, 20)}, {"spread", shadowPixel(shot, place, -4, 20)}};
         record("box shadows: several changes in one update draw the shadows once, and a fill turned translucent cuts them out under it",
                met && error.empty() && draws == before + 1 && ((samples[0].second >> 16) & 0xff) > 100 && isBlack(samples[1].second),
@@ -13387,8 +13378,7 @@ private:
     // sh:turn runs back upright and to full size over 0.8 s: its shadow stays one image while the run still turns it,
     // and once the run ended shows as its pieces again, upright, without being drawn again on the way.
     HybridAnimator::overrideAnimationsEnabled(true);
-    auto* view = shadowFixture("sh:turn");
-    const size_t before = view == nullptr ? 0 : view->shadowDraws();
+    const size_t before = shadowDraws("sh:turn");
     const auto error = actInJs("shadowsTurnBack", {0.8});
     AppHost::after(300, [this, done, hwnd, before, error] {
       auto* view = shadowFixture("sh:turn");
@@ -13405,7 +13395,7 @@ private:
                     for (double x = 18; x <= 42.01; x += 0.5) {
                       lightest = std::max({lightest, grayOf(shadowPixel(shot, place, x, -3)), grayOf(shadowPixel(shot, place, x, 43))});
                     }
-                    const size_t draws = shadowFixture("sh:turn") == nullptr ? 0 : shadowFixture("sh:turn")->shadowDraws();
+                    const size_t draws = shadowDraws("sh:turn");
                     record("box shadows: a view animated back upright shows its shadow as one image while it turns, then as its pieces, drawn once",
                            error.empty() && joinedMid && met && draws == before && lightest < 40,
                            error.empty() ? format("one image mid-run %s, pieces after %s, draws %zu -> %zu, lightest in the upright band %d", joinedMid ? "yes" : "no",
@@ -13424,8 +13414,7 @@ private:
     const size_t shared = HybridContainerView::shadowBitmapsShared();
     const auto error = actInJs("shadowsTwins", {1});
     const auto both = [] {
-      return shadowFixture("sh:twinA") != nullptr && shadowFixture("sh:twinB") != nullptr && shadowFixture("sh:twinA")->shadowDraws() > 0 &&
-             shadowFixture("sh:twinB")->shadowDraws() > 0;
+      return shadowDraws("sh:twinA") > 0 && shadowDraws("sh:twinB") > 0;
     };
     waitUntil(both, [this, done, hwnd, drawn, shared, error](bool met) {
       AppHost::after(300, [this, done, hwnd, drawn, shared, error, met] {
@@ -13438,17 +13427,17 @@ private:
         record("box shadows: two cards with equal shadows draw one bitmap, and the second shows it too",
                met && error.empty() && drawnNow == 1 && sharedNow == 1 && shown,
                error.empty() ? format("bitmaps drawn %zu, shared %zu; first #%06x, second #%06x", drawnNow, sharedNow, a, b) + waited(met) : error);
-        const size_t firstDraws = shadowFixture("sh:twinA") == nullptr ? 0 : shadowFixture("sh:twinA")->shadowDraws();
-        const size_t secondDraws = shadowFixture("sh:twinB") == nullptr ? 0 : shadowFixture("sh:twinB")->shadowDraws();
+        const size_t firstDraws = shadowDraws("sh:twinA");
+        const size_t secondDraws = shadowDraws("sh:twinB");
         const size_t drawnBefore = HybridContainerView::shadowBitmapsDrawn();
         actInJs("shadowsTwins", {2});
-        waitUntil([secondDraws] { return shadowFixture("sh:twinB") != nullptr && shadowFixture("sh:twinB")->shadowDraws() > secondDraws; },
+        waitUntil([secondDraws] { return shadowDraws("sh:twinB") > secondDraws; },
                   [this, done, hwnd, firstDraws, drawnBefore](bool changed) {
                     AppHost::after(300, [this, done, hwnd, firstDraws, drawnBefore, changed] {
                       const auto shot = printClient(hwnd);
                       const auto a = shadowPixel(shot, shadowPlace("sh:twinA"), -1.5, 20);
                       const auto b = shadowPixel(shot, shadowPlace("sh:twinB"), -1.5, 20);
-                      const size_t firstNow = shadowFixture("sh:twinA") == nullptr ? 0 : shadowFixture("sh:twinA")->shadowDraws();
+                      const size_t firstNow = shadowDraws("sh:twinA");
                       const size_t drawnNow = HybridContainerView::shadowBitmapsDrawn() - drawnBefore;
                       record("box shadows: a new shadow on one of two cards that shared a bitmap draws its own, and the other keeps its shadow",
                              changed && firstNow == firstDraws && drawnNow == 1 && similarColor(a, 0x202020, 8) && similarColor(b, 0xc00000, 8),
@@ -13468,9 +13457,9 @@ private:
     const size_t errors = HybridContainerView::shadowErrorsReported();
     HybridContainerView::failShadowDrawsForTesting(true);
     const auto error = actInJs("shadowsFail", {6});
-    waitUntil([] { return shadowFixture("sh:fail") != nullptr && shadowFixture("sh:fail")->shadowDraws() > 0; }, [this, done, hwnd, errors, error](bool met) {
+    waitUntil([] { return shadowDraws("sh:fail") > 0; }, [this, done, hwnd, errors, error](bool met) {
       // Arranged again a few times: a failed plan is not drawn again.
-      const size_t first = shadowFixture("sh:fail") == nullptr ? 0 : shadowFixture("sh:fail")->shadowDraws();
+      const size_t first = shadowDraws("sh:fail");
       for (int pass = 0; pass < 3; ++pass) {
         if (auto* view = shadowFixture("sh:fail")) {
           view->native().panel.InvalidateArrange();
@@ -13480,11 +13469,11 @@ private:
       AppHost::after(300, [this, done, hwnd, errors, error, met, first] {
         const auto shot = printClient(hwnd);
         const auto failedPixel = shadowPixel(shot, shadowPlace("sh:fail"), -1.5, 20);
-        const size_t attempts = shadowFixture("sh:fail") == nullptr ? 0 : shadowFixture("sh:fail")->shadowDraws();
+        const size_t attempts = shadowDraws("sh:fail");
         const size_t reported = HybridContainerView::shadowErrorsReported() - errors;
         HybridContainerView::failShadowDrawsForTesting(false);
         actInJs("shadowsFail", {10});
-        waitUntil([attempts] { return shadowFixture("sh:fail") != nullptr && shadowFixture("sh:fail")->shadowDraws() > attempts; },
+        waitUntil([attempts] { return shadowDraws("sh:fail") > attempts; },
                   [this, done, hwnd, met, error, failedPixel, first, attempts, reported](bool redrawn) {
                     AppHost::after(300, [this, done, hwnd, met, error, failedPixel, first, attempts, reported, redrawn] {
                       const auto shot = printClient(hwnd);
@@ -13642,7 +13631,7 @@ private:
     // falls off as the Gaussian.
     const size_t errors = HybridContainerView::shadowErrorsReported();
     const auto showError = actInJs("shadowsHugeShow", {});
-    waitUntil([] { return shadowFixture("sh:huge") != nullptr && shadowFixture("sh:huge")->shadowDraws() > 0; }, [this, done, errors, showError](bool met) {
+    waitUntil([] { return shadowDraws("sh:huge") > 0; }, [this, done, errors, showError](bool met) {
       AppHost::after(300, [this, done, errors, showError, met] {
         const HWND hwnd = AppHost::rootWindow()->native().hwnd;
         const auto shot = printClient(hwnd);
@@ -13686,7 +13675,7 @@ private:
     // holds the hole's edges, not the 20,000 points the spread covers, so it is drawn at full density: the dimming
     // starts at the pixel past the hole's edge.
     const auto showError = actInJs("shadowsSpotShow", {});
-    waitUntil([] { return shadowFixture("sh:spot") != nullptr && shadowFixture("sh:spot")->shadowDraws() > 0; }, [this, done, showError](bool met) {
+    waitUntil([] { return shadowDraws("sh:spot") > 0; }, [this, done, showError](bool met) {
       AppHost::after(300, [this, done, showError, met] {
         const HWND hwnd = AppHost::rootWindow()->native().hwnd;
         const auto shot = printClient(hwnd);
