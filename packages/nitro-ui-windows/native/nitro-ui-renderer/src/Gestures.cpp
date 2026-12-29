@@ -622,7 +622,8 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
   }
 
   auto self = view.sharedView();
-  // Only a release that could be a tap starts or continues a run of taps: not the end of a long press or a pan.
+  // Only a release that could be a tap starts or continues a run of taps: not the end of a long press or a pan,
+  // nor one that moved too far.
   bool tapRelease = false;
   if (!tracker.yielded) {
     if (point.Timestamp() > tracker.lastMove && point.Timestamp() - tracker.lastMove > kRestMicroseconds) {
@@ -644,7 +645,7 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
         deliver(*longPress, State::ENDED, self);
       }
     }
-    tapRelease = !began;
+    tapRelease = !began && tracker.farthest <= kTapMovement;
     if (tracker.farthest <= kTapMovement && view._userInteractionEnabled) {
       // A tap: released inside the view, not far from where it pressed, with the right number of contacts and of quick
       // taps in a row.
