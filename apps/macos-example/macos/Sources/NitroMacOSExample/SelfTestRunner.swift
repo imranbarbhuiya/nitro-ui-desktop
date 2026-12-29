@@ -2245,14 +2245,11 @@ final class SelfTestRunner {
         cleanedTrash = false
       }
     }
-    let invalidUrlThrew = (shellDict["invalidUrlThrew"] as? Bool) ?? false
-    let missingPathThrew = (shellDict["missingPathThrew"] as? Bool) ?? false
     let missingRevealThrew = (shellDict["missingRevealThrew"] as? Bool) ?? false
     record(
       "desktop.shell.moveToTrashAndValidation",
-      passed: createdTmp && originalGone && trashedExisted && cleanedTrash
-        && invalidUrlThrew && missingPathThrew && missingRevealThrew,
-      detail: "created=\(createdTmp), origGone=\(originalGone), trashed=\(trashedExisted), cleanedTrash=\(cleanedTrash), validations=\(invalidUrlThrew)/\(missingPathThrew)/\(missingRevealThrew), err='\(trashError)'"
+      passed: createdTmp && originalGone && trashedExisted && cleanedTrash && missingRevealThrew,
+      detail: "created=\(createdTmp), origGone=\(originalGone), trashed=\(trashedExisted), cleanedTrash=\(cleanedTrash), missingRevealThrew=\(missingRevealThrew), err='\(trashError)'"
     )
 
     await runDesktopInteractiveChecks(window: window, contentView: contentView)

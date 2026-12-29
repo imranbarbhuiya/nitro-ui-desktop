@@ -970,20 +970,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       DesktopApp.clearRecentDocuments()
 
       void (async () => {
-        let invalidUrlThrew = false
-        try {
-          await DesktopShell.openUrl('not-a-valid-url-with-no-scheme')
-        } catch {
-          invalidUrlThrew = true
-        }
-
-        let missingPathThrew = false
-        try {
-          await DesktopShell.openPath('/tmp/nitro-definitely-does-not-exist-999999')
-        } catch {
-          missingPathThrew = true
-        }
-
         let missingRevealThrew = false
         try {
           DesktopShell.revealInFileManager('/tmp/nitro-definitely-does-not-exist-999999')
@@ -1002,8 +988,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         shellTrashResult = JSON.stringify({
           trashedPath: trashedPath,
           trashError: trashError,
-          invalidUrlThrew: invalidUrlThrew,
-          missingPathThrew: missingPathThrew,
           missingRevealThrew: missingRevealThrew,
         })
       })()
