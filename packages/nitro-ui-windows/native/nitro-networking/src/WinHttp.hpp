@@ -10,6 +10,7 @@
 #undef DELETE
 #undef ERROR
 #undef OPAQUE
+#include <NitroWindows/Utf8.hpp>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -19,8 +20,8 @@
 
 namespace margelo::nitro::networking::detail {
 
-std::wstring widen(const std::string& text);
-std::string narrow(const std::wstring& text);
+using windows::narrow;
+using windows::widen;
 std::string lowercase(std::string text);
 
 /**

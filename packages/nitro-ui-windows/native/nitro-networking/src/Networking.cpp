@@ -846,15 +846,7 @@ namespace detail {
     }
     size_t start = body.size() >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF ? 3 : 0;
     // Invalid UTF-8 becomes U+FFFD, as TextDecoder does.
-    const auto* bytes = reinterpret_cast<const char*>(body.data()) + start;
-    const int count = static_cast<int>(body.size() - start);
-    if (count == 0) {
-      return {};
-    }
-    const int length = MultiByteToWideChar(CP_UTF8, 0, bytes, count, nullptr, 0);
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, bytes, count, wide.data(), length);
-    return narrow(wide);
+    return narrow(widen({reinterpret_cast<const char*>(body.data()) + start, body.size() - start}));
   }
 
 } // namespace detail
