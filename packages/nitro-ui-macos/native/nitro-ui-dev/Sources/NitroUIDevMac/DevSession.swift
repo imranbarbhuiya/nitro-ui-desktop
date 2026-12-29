@@ -138,7 +138,7 @@ public final class DevSession {
           } catch {
             DevLauncher.hideLoading()
             Self.reportLoadFailure()
-            ErrorSheet.shared.showLoadError(error.localizedDescription, title: "Bundle Error")
+            ErrorSheet.shared.show(error.localizedDescription, title: "Bundle Error")
             return
           }
           // A test run's server is the harness's own, so its bundle stays out of the stored list.

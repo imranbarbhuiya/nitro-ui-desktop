@@ -55,12 +55,6 @@ final class ErrorSheet: NSObject {
     }
   }
 
-  func showLoadError(_ message: String, title: String) {
-    show(message, title: title)
-    sheetRequested = true
-    present()
-  }
-
   func showBuildError(_ message: String, title: String) {
     ReloadAnimation.shared.hide()
     let report = ErrorReport(message: message, title: title)
