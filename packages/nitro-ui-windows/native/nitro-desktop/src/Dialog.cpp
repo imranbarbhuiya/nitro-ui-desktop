@@ -3,6 +3,7 @@
 #include <ShlObj.h>
 #include <commctrl.h>
 
+#include "Attachment.hpp"
 #include "DesktopPaths.hpp"
 #include "Dialogs.hpp"
 #include "ImagePixels.hpp"
@@ -39,7 +40,7 @@ HWND ownerFor(const ParentWindow& window, const ParentView& view) {
     auto target = std::dynamic_pointer_cast<renderer::WinView>(*view);
     if (target) {
       auto element = target->native().element;
-      if (element && element.IsLoaded()) {
+      if (element && inWindowTree(element)) {
         if (auto hwnd = renderer::windowForRoot(element.XamlRoot())) return hwnd;
       }
     }
