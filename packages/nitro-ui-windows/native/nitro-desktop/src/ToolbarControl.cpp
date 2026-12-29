@@ -47,8 +47,6 @@ struct ToolbarParts : ControlParts {
   controls::Grid row;
   controls::Border separator;
   std::vector<std::unique_ptr<Item>> items;
-  std::optional<std::string> title;
-  std::optional<std::string> subtitle;
   HWND hwnd = nullptr;
   mux::FrameworkElement::Loaded_revoker entered;
   mux::FrameworkElement::Unloaded_revoker left;
@@ -63,14 +61,14 @@ struct ToolbarParts : ControlParts {
     }
   }
 
-  void attach() {
+  void attach(HybridDesktopToolbar& self) {
     const auto window = renderer::windowForRoot(content.XamlRoot());
     if (window == hwnd) return;
     detach();
     hwnd = window;
     if (!hwnd) return;
     renderer::setWindowToolbar(hwnd, bar);
-    applyTitle();
+    applyTitle(self.getTitle(), self.getSubtitle());
   }
 
   void detach() {
@@ -91,7 +89,7 @@ struct ToolbarParts : ControlParts {
     if (const auto own = ownTitles().extract(window)) SetWindowTextW(window, own.mapped().c_str());
   }
 
-  void applyTitle() {
+  void applyTitle(const std::optional<std::string>& title, const std::optional<std::string>& subtitle) {
     if (!hwnd || renderer::windowToolbar(hwnd) != bar) return;
     if (!title && !subtitle) return restoreTitle(hwnd);
     auto own = ownTitles().find(hwnd);
@@ -185,7 +183,7 @@ HybridDesktopToolbar::HybridDesktopToolbar() {
   parts->separator.Style(themeStyle(L"Border", {{L"Background", L"DividerStrokeColorDefaultBrush"}}));
   parts->bar.Children().Append(parts->row);
   parts->bar.Children().Append(parts->separator);
-  parts->entered = parts->content.Loaded(winrt::auto_revoke, handler(*this, [](HybridDesktopToolbar& self, auto&&) { partsOf<ToolbarParts>(self).attach(); }));
+  parts->entered = parts->content.Loaded(winrt::auto_revoke, handler(*this, [](HybridDesktopToolbar& self, auto&&) { partsOf<ToolbarParts>(self).attach(self); }));
   parts->left = parts->content.Unloaded(winrt::auto_revoke, handler(*this, [](HybridDesktopToolbar& self, auto&&) {
     auto& parts = partsOf<ToolbarParts>(self);
     // Moving a view unloads and loads it, and WinUI can say so in either order.
@@ -402,16 +400,12 @@ void HybridDesktopToolbar::setItems(const std::vector<ToolbarItemConfig>& items)
 
 void HybridDesktopToolbar::setTitle(const std::optional<std::string>& title) {
   _title = title;
-  auto& parts = partsOf<ToolbarParts>(*this);
-  parts.title = title;
-  parts.applyTitle();
+  partsOf<ToolbarParts>(*this).applyTitle(_title, _subtitle);
 }
 
 void HybridDesktopToolbar::setSubtitle(const std::optional<std::string>& subtitle) {
   _subtitle = subtitle;
-  auto& parts = partsOf<ToolbarParts>(*this);
-  parts.subtitle = subtitle;
-  parts.applyTitle();
+  partsOf<ToolbarParts>(*this).applyTitle(_title, _subtitle);
 }
 
 void HybridDesktopToolbar::setToolbarStyle(ToolbarStyle toolbarStyle) {
