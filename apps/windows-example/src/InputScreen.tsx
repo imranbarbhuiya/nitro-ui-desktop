@@ -16,6 +16,7 @@ import {
 } from 'nitro-ui-renderer'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
+import { useTap } from './useTap'
 
 /** A marked (IME composition) range as the probe logs it: `start-end`, or `none`. */
 function markedRange(range: { start: number; end: number } | undefined): string {
@@ -44,14 +45,6 @@ function linesOf(lines: number): string {
 /** `words` words, `w1 w2 …`, one line at a wide width and several at a narrow one; empty for 0. */
 function wordsOf(words: number): string {
   return Array.from({ length: words }, (_, index) => `w${index + 1}`).join(' ')
-}
-
-function useTap(onTap: () => void) {
-  return useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = onTap
-    return [gesture]
-  }, [onTap])
 }
 
 /** A sheet the "Clear the row and open a sheet" button presents. */

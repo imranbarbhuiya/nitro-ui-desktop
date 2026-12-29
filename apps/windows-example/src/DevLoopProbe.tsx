@@ -1,17 +1,10 @@
-import { useMemo, useState } from 'react'
-import { renderRoot, TapGestureRecognizer, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
+import { useCallback, useMemo, useState } from 'react'
+import { renderRoot, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
 import { useExampleTheme } from './theme'
+import { useTap } from './useTap'
 
 /** scripts/devLoopTest.ts edits this line to check that Fast Refresh applies an edit and keeps the taps below. */
 const PROBE_LABEL = 'Dev loop probe v1'
-
-function useTap(onTap: () => void) {
-  return useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = onTap
-    return [gesture]
-  }, [onTap])
-}
 
 /**
  * A sheet of the app's own, with a text field: the dev menu and the error sheet open over it in the dev loop test, and
@@ -58,20 +51,8 @@ export function DevLoopProbe() {
   const theme = useExampleTheme()
   const root = useRootContext()
   const [taps, setTaps] = useState(0)
-  const tap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      setTaps((current) => current + 1)
-    }
-    return [gesture]
-  }, [])
-  const logError = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      console.error(new Error('Dev loop probe error'))
-    }
-    return [gesture]
-  }, [])
+  const tap = useTap(useCallback(() => setTaps((current) => current + 1), []))
+  const logError = useTap(useCallback(() => console.error(new Error('Dev loop probe error')), []))
   const openSheet = useMemo(
     () => () => {
       const sheet = new ViewController()
