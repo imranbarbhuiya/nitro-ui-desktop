@@ -15991,18 +15991,8 @@ private:
     double scrolledText = std::nan("");
   };
   static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer textScroller(const winrt::Microsoft::UI::Xaml::DependencyObject& parent) {
-    using namespace winrt::Microsoft::UI::Xaml;
-    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
-    for (int index = 0; index < count; ++index) {
-      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
-      if (auto scroller = child.try_as<Controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
-        return scroller;
-      }
-      if (auto found = textScroller(child)) {
-        return found;
-      }
-    }
-    return nullptr;
+    using winrt::Microsoft::UI::Xaml::Controls::ScrollViewer;
+    return findXaml<ScrollViewer>(parent, [](const ScrollViewer& scroller) { return scroller.Name() == L"ContentElement"; });
   }
   static Placed placedInWindow(const std::shared_ptr<WinView>& view) {
     auto root = AppHost::rootView();
@@ -16304,22 +16294,6 @@ private:
 
   static constexpr const char* kLongPlaceholder = "A placeholder too long for one line at this width";
 
-  /** The template part of a TextBox with this name: null before its template is applied. */
-  static winrt::Microsoft::UI::Xaml::FrameworkElement templatePartNamed(const winrt::Microsoft::UI::Xaml::DependencyObject& parent, std::wstring_view name) {
-    using namespace winrt::Microsoft::UI::Xaml;
-    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
-    for (int index = 0; index < count; ++index) {
-      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
-      if (auto element = child.try_as<FrameworkElement>(); element != nullptr && element.Name() == name) {
-        return element;
-      }
-      if (auto found = templatePartNamed(child, name)) {
-        return found;
-      }
-    }
-    return nullptr;
-  }
-
   void checkInputFit(Done done) {
     selectTab(
         L"Input",
@@ -16354,7 +16328,8 @@ private:
     // placeholder too long for its width is as tall as an empty one with a short placeholder, and shows the placeholder
     // on one line, cut, rather than wrapped and clipped by the input.
     using namespace winrt::Microsoft::UI::Xaml;
-    const auto part = templatePartNamed(input->native().textBox, L"PlaceholderTextContentPresenter");
+    // Null before the TextBox's template is applied.
+    const auto part = findXaml<FrameworkElement>(input->native().textBox, [](const FrameworkElement& element) { return element.Name() == L"PlaceholderTextContentPresenter"; });
     const auto scroller = textScroller(input->native().element);
     const double viewport = scroller == nullptr ? std::nan("") : scroller.ViewportHeight();
     const double partHeight = part == nullptr ? std::nan("") : part.ActualHeight();
