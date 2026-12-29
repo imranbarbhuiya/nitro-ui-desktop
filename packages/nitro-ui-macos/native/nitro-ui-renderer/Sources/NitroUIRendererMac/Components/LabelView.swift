@@ -84,25 +84,13 @@ private final class SharedMultilineTextKit {
   ) {
     if loadedText !== attributedText || loadedAlignment != alignment {
       storage.setAttributedString(attributedText)
-      if storage.length > 0 {
-        let fullRange = NSRange(location: 0, length: storage.length)
-        var needsAlignmentPatch = false
-        storage.enumerateAttribute(.paragraphStyle, in: fullRange) { value, _, stop in
-          if let ps = value as? NSParagraphStyle, ps.alignment != alignment {
-            needsAlignmentPatch = true
-            stop.pointee = true
-          }
-        }
-        if needsAlignmentPatch {
-          storage.beginEditing()
-          storage.enumerateAttribute(.paragraphStyle, in: fullRange) { value, range, _ in
-            let mutable = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
-              ?? NSMutableParagraphStyle()
-            mutable.alignment = alignment
-            storage.addAttribute(.paragraphStyle, value: mutable, range: range)
-          }
-          storage.endEditing()
-        }
+      // A label's text is one run, never empty, with one paragraph style.
+      if let style = storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+         style.alignment != alignment {
+        let aligned = NSMutableParagraphStyle()
+        aligned.setParagraphStyle(style)
+        aligned.alignment = alignment
+        storage.addAttribute(.paragraphStyle, value: aligned, range: NSRange(location: 0, length: storage.length))
       }
       loadedText = attributedText
       loadedAlignment = alignment
