@@ -121,7 +121,7 @@ export async function runProgrammaticChecks(
     })
   }
 
-  // Part A #3: HybridScreen.brightness is NaN (not invented 1.0)
+  // Part A #3: HybridScreen.brightness is NaN: macOS has no brightness API here
   {
     const brightness = windowRef.screen.brightness
     outcomes.push({
@@ -820,7 +820,7 @@ export async function runProgrammaticChecks(
     }
   }
 
-  // Section B: requestAnimationFrame fires consecutive frames, honors cancelAnimationFrame, and restarts after idle
+  // requestAnimationFrame fires consecutive frames, honors cancelAnimationFrame, and restarts after idle
   {
     const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
     const timestamps: number[] = []
