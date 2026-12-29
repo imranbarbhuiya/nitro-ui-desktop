@@ -139,7 +139,7 @@ export function Explorer({
 				rig?.classList.remove('scrubbing');
 				return;
 			}
-			if (duration === 0 || reducedMotion()) {
+			if (reducedMotion()) {
 				geometry.current.e = target;
 				layout();
 				return;
