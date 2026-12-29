@@ -583,7 +583,6 @@ export function installDesktopApiFixBridge(): void {
       const afterSetSize = win.getFrame()
       win.setFrame({ x: 60, y: 120, width: 380, height: 240 })
       const afterSetFrame = win.getFrame()
-      win.setMaxSize(500, 500)
       let maxSizeCleared = true
       try {
         win.setMaxSize(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)
