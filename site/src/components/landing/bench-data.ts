@@ -22,8 +22,6 @@ export interface Metric {
 	/** What one sample is, for saying that samples overlap. */
 	sample: 'run' | 'rep' | 'round';
 	format: (value: number) => string;
-	/** `true` when a bigger number is the better one. */
-	higherIsBetter?: boolean;
 }
 
 const number = (value: number, digits: number) =>
@@ -120,18 +118,17 @@ export interface Ranked {
 	last: number;
 }
 
-/** The frameworks that have `metric`, best first. */
+/** The frameworks that have `metric`, best first. Lower is better in every metric. */
 export function ranked(entries: readonly BenchEntry[], metric: Metric): Ranked[] {
-	const better = (a: number, b: number) => (metric.higherIsBetter ? a > b : a < b);
 	const rows = entries
 		.map((entry) => ({ entry, value: entry[metric.key] }))
 		.filter((row): row is { entry: BenchEntry; value: number } => typeof row.value === 'number')
-		.toSorted((a, b) => (metric.higherIsBetter ? b.value - a.value : a.value - b.value));
+		.toSorted((a, b) => a.value - b.value);
 	// Each entry's range: its samples' best and worst, or the value alone when the run has no samples for it.
 	const range = (row: (typeof rows)[number]) => {
 		const spread = row.entry.spread[metric.key];
 		if (!spread) return { best: row.value, worst: row.value };
-		return metric.higherIsBetter ? { best: spread.max, worst: spread.min } : { best: spread.min, worst: spread.max };
+		return { best: spread.min, worst: spread.max };
 	};
 	return rows.map((row) => {
 		const place = rows.findIndex((other) => other.value === row.value) + 1;
@@ -139,8 +136,8 @@ export function ranked(entries: readonly BenchEntry[], metric: Metric): Ranked[]
 		const others = rows.filter((other) => other !== row).map(range);
 		// As the bench README places them: an order is settled only against a framework whose every sample was better,
 		// or worse, than every one of this framework's. Samples that touch count as overlapping.
-		const ahead = others.filter((other) => better(other.worst, mine.best)).length;
-		const behind = others.filter((other) => better(mine.worst, other.best)).length;
+		const ahead = others.filter((other) => other.worst < mine.best).length;
+		const behind = others.filter((other) => mine.worst < other.best).length;
 		return { ...row, place, first: ahead + 1, last: rows.length - behind };
 	});
 }
