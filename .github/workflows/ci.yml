@@ -206,6 +206,7 @@ jobs:
             /tmp/nitro-macos-appearance
             /tmp/nitro-macos-*.png
             /tmp/nitro-example-fixes
+            /tmp/nitro-macos-proof
           if-no-files-found: ignore
           retention-days: 7
 
