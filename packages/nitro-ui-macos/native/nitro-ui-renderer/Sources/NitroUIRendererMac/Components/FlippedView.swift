@@ -3,13 +3,7 @@ internal import QuartzCore
 
 open class FlippedView: NSView, InteractionControllableView, TransformableView, LayerTransformMirroringView {
   public var isUserInteractionEnabled: Bool = true
-  public var nitroTransform = NitroTransformState() {
-    didSet {
-      if !nitroTransform.isIdentity {
-        hasAppliedNonIdentityTransform = true
-      }
-    }
-  }
+  public var nitroTransform = NitroTransformState()
   var isLayerTransformMirrored = false
   var onFrameSizeChanged: ((CGSize) -> Void)?
 

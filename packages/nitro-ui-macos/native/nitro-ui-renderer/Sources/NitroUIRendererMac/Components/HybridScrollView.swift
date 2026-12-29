@@ -44,13 +44,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     }
   }
 
-  var nitroTransform = NitroTransformState() {
-    didSet {
-      if !nitroTransform.isIdentity {
-        hasAppliedNonIdentityTransform = true
-      }
-    }
-  }
+  var nitroTransform = NitroTransformState()
   var isLayerTransformMirrored = false
   private var hasAppliedNonIdentityTransform = false
   private var deferredLabels: [WeakDeferredLabel] = []
