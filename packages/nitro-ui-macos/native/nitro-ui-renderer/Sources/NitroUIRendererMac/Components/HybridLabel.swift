@@ -91,8 +91,8 @@ private final class LabelMeasureState {
     let widthMode: NLConstraintMode
     let height: Float
     let heightMode: NLConstraintMode
-    var returnedWidth: Float
-    var returnedHeight: Float
+    let returnedWidth: Float
+    let returnedHeight: Float
 
     @inline(__always)
     func matchesConstraint(width: Float, widthMode: NLConstraintMode, height: Float, heightMode: NLConstraintMode) -> Bool {
@@ -111,12 +111,12 @@ private final class LabelMeasureState {
   private static let maxExtraEntries = 3
   // Inline first entry avoids a heap array allocation on the common single-constraint path.
   private var first: Entry?
-  private var extra: [Entry]?
+  private var extra: [Entry] = []
   private var hasOverflowed = false
 
   func reset() {
     first = nil
-    extra?.removeAll(keepingCapacity: true)
+    extra.removeAll(keepingCapacity: true)
     hasOverflowed = false
   }
 
@@ -129,54 +129,7 @@ private final class LabelMeasureState {
     returnedHeight: Float
   ) {
     guard !hasOverflowed else { return }
-    if var existingFirst = first {
-      if existingFirst.matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode) {
-        existingFirst.returnedWidth = returnedWidth
-        existingFirst.returnedHeight = returnedHeight
-        first = existingFirst
-        return
-      }
-      if var list = extra {
-        for index in list.indices {
-          if list[index].matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode) {
-            list[index].returnedWidth = returnedWidth
-            list[index].returnedHeight = returnedHeight
-            extra = list
-            return
-          }
-        }
-        if list.count >= Self.maxExtraEntries {
-          hasOverflowed = true
-          first = nil
-          extra = nil
-          return
-        }
-        list.append(
-          Entry(
-            width: width,
-            widthMode: widthMode,
-            height: height,
-            heightMode: heightMode,
-            returnedWidth: returnedWidth,
-            returnedHeight: returnedHeight
-          )
-        )
-        extra = list
-      } else {
-        extra = [
-          Entry(
-            width: width,
-            widthMode: widthMode,
-            height: height,
-            heightMode: heightMode,
-            returnedWidth: returnedWidth,
-            returnedHeight: returnedHeight
-          )
-        ]
-      }
-      return
-    }
-    first = Entry(
+    let entry = Entry(
       width: width,
       widthMode: widthMode,
       height: height,
@@ -184,6 +137,22 @@ private final class LabelMeasureState {
       returnedWidth: returnedWidth,
       returnedHeight: returnedHeight
     )
+    func isSameConstraint(_ other: Entry) -> Bool {
+      other.matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode)
+    }
+    guard let existingFirst = first, !isSameConstraint(existingFirst) else {
+      first = entry
+      return
+    }
+    if let index = extra.firstIndex(where: isSameConstraint) {
+      extra[index] = entry
+    } else if extra.count < Self.maxExtraEntries {
+      extra.append(entry)
+    } else {
+      hasOverflowed = true
+      first = nil
+      extra = []
+    }
   }
 
   var canMatch: Bool {
@@ -195,14 +164,7 @@ private final class LabelMeasureState {
     let w = Float(singleLineSize.width)
     let h = Float(singleLineSize.height)
     guard first.matchesSize(width: w, height: h) else { return false }
-    if let extra {
-      for entry in extra {
-        if !entry.matchesSize(width: w, height: h) {
-          return false
-        }
-      }
-    }
-    return true
+    return extra.allSatisfy { $0.matchesSize(width: w, height: h) }
   }
 }
 
