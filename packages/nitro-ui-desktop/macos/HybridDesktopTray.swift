@@ -260,13 +260,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
 
   func setMenu(items: [FlatMenuItem], onClick: any Callback<String, Void>) throws {
     guard !isRemoved else { return }
-    let built = try DesktopMenuBuilder.buildMenu(title: "TrayMenu", items: items) { id in
-      do {
-        try onClick.callSync(id)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    let built = try DesktopMenuBuilder.buildMenu(title: "TrayMenu", items: items) { try onClick.callSync($0) }
 
     if isOpeningMenu, let currentMenu = self.menu {
       // Allow setOnClick handlers to rebuild menu items dynamically as the menu opens.

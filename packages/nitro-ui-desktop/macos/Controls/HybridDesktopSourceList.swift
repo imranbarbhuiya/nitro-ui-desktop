@@ -574,9 +574,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     let itemId = node.item.id
     do {
       let built = try DesktopMenuBuilder.buildMenu(title: node.item.label, items: contextMenuItems) { [weak self] menuItemId in
-        DesktopErrorHandler.reporting {
-          try self?.onContextMenuActionListener?.callSync(SourceListContextMenuEvent(itemId: itemId, menuItemId: menuItemId))
-        }
+        try self?.onContextMenuActionListener?.callSync(SourceListContextMenuEvent(itemId: itemId, menuItemId: menuItemId))
       }
       activeContextMenuTarget = built.target
       return built.menu
