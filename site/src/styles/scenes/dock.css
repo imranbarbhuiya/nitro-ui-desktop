@@ -1,4 +1,7 @@
-/* The Dock and app scene on the landing page: a magnifying Dock, Skylog's badge, bounce and Dock menu. */
+/*
+	The Dock and app scene on the landing page: a magnifying Dock, Skylog's badge, bounce and Dock menu. Its menu uses
+	the shared .s-menus-menu.
+*/
 
 .s-dock-doc {
 	all: unset;
@@ -174,54 +177,10 @@ button.s-dock-icon:focus-visible {
 }
 
 .s-dock-menu {
-	position: absolute;
+	top: auto;
 	bottom: calc(100% + 12px);
 	left: 50%;
-	z-index: 5;
-	display: flex;
-	flex-direction: column;
-	width: 168px;
-	padding: 5px;
-	border-radius: 9px;
-	color: var(--app-text);
-	background: color-mix(in srgb, var(--app-window) 90%, transparent);
-	backdrop-filter: blur(18px);
-	box-shadow:
-		0 0 0 0.5px rgba(0, 0, 0, 0.4),
-		0 0 0 1px rgba(255, 255, 255, 0.07) inset,
-		0 12px 30px rgba(0, 0, 0, 0.4);
 	transform: translateX(-50%);
-	animation: dock-menu 140ms ease-out;
-}
-
-.s-dock-menu button {
-	all: unset;
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	padding: 3px 8px 3px 4px;
-	border-radius: 5px;
-	font-size: 12.5px;
-	cursor: default;
-}
-
-.s-dock-menu button span {
-	width: 14px;
-	text-align: center;
-	font-size: 11px;
-}
-
-.s-dock-menu button:hover,
-.s-dock-menu button:focus-visible {
-	color: #fff;
-	background: var(--app-blue);
-}
-
-.s-dock-menu hr {
-	width: calc(100% - 16px);
-	margin: 4px 8px;
-	border: 0;
-	border-top: 1px solid var(--app-sep);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -231,8 +190,7 @@ button.s-dock-icon:focus-visible {
 	}
 
 	.s-dock-jump.go,
-	.s-dock-badge,
-	.s-dock-menu {
+	.s-dock-badge {
 		animation: none;
 	}
 }
@@ -259,12 +217,5 @@ button.s-dock-icon:focus-visible {
 @keyframes dock-badge {
 	from {
 		transform: scale(0);
-	}
-}
-
-@keyframes dock-menu {
-	from {
-		opacity: 0;
-		transform: translate(-50%, 4px);
 	}
 }
