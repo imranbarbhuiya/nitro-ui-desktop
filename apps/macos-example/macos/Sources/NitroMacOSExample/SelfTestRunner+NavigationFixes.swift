@@ -312,21 +312,14 @@ extension SelfTestRunner {
     let options: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
     guard let image = createImage(
       .null, CGWindowListOption.optionIncludingWindow.rawValue, UInt32(window.windowNumber), options.rawValue
-    )?.takeRetainedValue(), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+    )?.takeRetainedValue() else {
       throw CaptureUnavailable(reason: "CGWindowListCreateImage returned no image")
     }
     let width = image.width
     let height = image.height
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(
-        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-      return true
+    guard let pixels = rgbaPixels(of: image) else {
+      throw CaptureUnavailable(reason: "no bitmap for a \(width) by \(height) image")
     }
-    guard isDrawn else { throw CaptureUnavailable(reason: "no bitmap for a \(width) by \(height) image") }
     var count = 0.0
     var sumX = 0.0
     var sumY = 0.0

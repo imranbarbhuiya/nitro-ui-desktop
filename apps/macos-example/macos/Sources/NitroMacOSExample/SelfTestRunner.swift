@@ -1056,28 +1056,23 @@ final class SelfTestRunner {
       return false
     }
     let cgImage = imageObj as! CGImage
-    let w = cgImage.width
-    let h = cgImage.height
-    guard w > 0, h > 0 else { return false }
-    var pixels = [UInt8](repeating: 0, count: w * h * 4)
-    let cs = CGColorSpaceCreateDeviceRGB()
-    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-      data: &pixels,
-      width: w,
-      height: h,
-      bitsPerComponent: 8,
-      bytesPerRow: w * 4,
-      space: cs,
-      bitmapInfo: info
-    ) else { return false }
-    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
-    for i in stride(from: 3, to: pixels.count, by: 4) {
-      if pixels[i] > 0 {
-        return true
-      }
+    guard let pixels = rgbaPixels(of: cgImage) else { return false }
+    return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 0 }
+  }
+
+  /// The pixels of `image` in sRGB, four bytes each, with premultiplied alpha.
+  func rgbaPixels(of image: CGImage) -> [UInt8]? {
+    let (width, height) = (image.width, image.height)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
     }
-    return false
+    return isDrawn ? pixels : nil
   }
 
   private func runDeferredScrollLabelChecks(window: NSWindow, contentView: NSView) async {

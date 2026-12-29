@@ -674,24 +674,7 @@ extension SelfTestRunner {
       guard let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return nil }
       return (contents as! CGImage)
     }
-    guard let image = contents.first else { return nil }
-    let width = image.width
-    let height = image.height
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(
-        data: buffer.baseAddress,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-      return true
-    }
-    guard drawn else { return nil }
+    guard let image = contents.first, let pixels = rgbaPixels(of: image) else { return nil }
     var total = 0.0
     var count = 0
     for offset in stride(from: 0, to: pixels.count, by: 4) where pixels[offset + 3] > 200 {
