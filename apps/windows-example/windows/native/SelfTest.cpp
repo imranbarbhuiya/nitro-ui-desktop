@@ -10145,6 +10145,13 @@ private:
     });
   }
 
+  /** Runs `step` now and then every 16 ms, for as long as it returns true. */
+  static void everyFrame(std::function<bool()> step) {
+    if (step()) {
+      AppHost::after(16, [step = std::move(step)]() mutable { everyFrame(std::move(step)); });
+    }
+  }
+
   void checkListUnmountMidPull(Done done) {
     // The scene list given a refresh control and then without it (its RefreshContainer kept, the rows held against its
     // pull: holdRowsAgainstPull), a touch drag down at its top, and the list unmounted from JS while the finger is down
@@ -10224,11 +10231,9 @@ private:
             // for 4 frames with the finger still (the press and every move frame sent: a stall in the move does not count),
             // at the farthest the pull goes, the unmount: past WinUI's threshold, if the pull gets there, so that the kept
             // container asks for a refresh after the lift.
-            auto poll = std::make_shared<std::function<void()>>();
-            std::weak_ptr<std::function<void()>> weakPoll = poll;
-            *poll = [this, weakPoll, seen, markers] {
+            everyFrame([seen, markers] {
               if (seen->lifted || seen->unmounted) {
-                return;
+                return false;
               }
               const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
               const double pull = markerCentre(shot, markers->contentX, markers->top, markers->bottom) - markers->contentStart;
@@ -10242,15 +10247,10 @@ private:
                 seen->unmounted = true;
                 seen->pulledAtUnmount = seen->pulled;
                 seen->unmountError = actInJs("listSceneShown", {0});
-                return;
+                return false;
               }
-              AppHost::after(16, [weakPoll] {
-                if (auto next = weakPoll.lock()) {
-                  (*next)();
-                }
-              });
-            };
-            (*poll)();
+              return true;
+            });
             // The list gone, the finger lifted and WinUI's request in if the pull went past its threshold (it comes as the
             // tracker leaves the interaction, after the lift); then a new scene list, shown and settled.
             const double threshold = pixels(list->metrics().pullSize * 0.8);
@@ -10258,12 +10258,12 @@ private:
                         return seen->lifted && (!seen->unmounted || listOfCount(302) == nullptr) &&
                                (seen->pulledAtUnmount < threshold + 2 || ListView::stats().refreshRequests > stats.refreshRequests);
                       },
-                      [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold](bool lifted) {
+                      [this, done, name, shown, wrapped, held, top, error, seen, markers, stats, jsRefreshes, consoleErrors, threshold](bool lifted) {
               const bool gone = listOfCount(302) == nullptr;
               const auto injectionError = seen->unmountError;
               actInJs("listSceneShown", {1});
               waitUntil([] { return listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
-                        [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold, lifted,
+                        [this, done, name, shown, wrapped, held, top, error, seen, markers, stats, jsRefreshes, consoleErrors, threshold, lifted,
                          gone, injectionError](bool back) {
                 const auto after = ListView::stats();
                 const auto requests = after.refreshRequests - stats.refreshRequests;
@@ -12048,11 +12048,9 @@ private:
         bool sampling = true;
       };
       auto seen = std::make_shared<Seen>();
-      auto sample = std::make_shared<std::function<void()>>();
-      std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, seen, before, upper, lower, most, markers] {
+      everyFrame([seen, before, upper, lower, most, markers] {
         if (!seen->sampling) {
-          return;
+          return false;
         }
         tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
@@ -12060,19 +12058,15 @@ private:
           seen->indicator = seen->indicator || list->metrics().refreshShown;
           seen->wrapped = seen->wrapped || inRefreshContainer(*list);
         }
-        AppHost::after(16, [weakSample] {
-          if (auto next = weakSample.lock()) {
-            (*next)();
-          }
-        });
-      };
-      (*sample)();
+        return true;
+      });
       gestureStep(
-          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), [markers, done] {
+          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), [markers, done, seen] {
+            seen->sampling = false;
             printPullFrames(markers, "", {}, 0, 0);
             done();
           },
-          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers, drag, points](Done next) {
+          [this, name, top, metrics, stats, refreshes, seen, before, upper, lower, most, length, lengthGiven, markers, drag, points](Done next) {
             // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
             // tracker leaves the interaction, after the lift).
             auto back = std::make_shared<int>(-1);
@@ -12081,7 +12075,7 @@ private:
               auto* list = bigList();
               return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
             };
-            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag, points](bool still) {
+            auto finish = [this, name, top, metrics, stats, refreshes, seen, back, next, length, lengthGiven, markers, drag, points](bool still) {
               seen->sampling = false;
               // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding
               // (0.16 px seen with the pull held at its full height, the fraction of the overpan rounded away), and up to
@@ -12182,11 +12176,9 @@ private:
         bool sampling = true;
       };
       auto seen = std::make_shared<Seen>();
-      auto sample = std::make_shared<std::function<void()>>();
-      std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, seen, before, upper, lower, most, markers] {
+      everyFrame([seen, before, upper, lower, most, markers] {
         if (!seen->sampling) {
-          return;
+          return false;
         }
         tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
@@ -12200,19 +12192,15 @@ private:
             seen->hidden = at;
           }
         }
-        AppHost::after(16, [weakSample] {
-          if (auto next = weakSample.lock()) {
-            (*next)();
-          }
-        });
-      };
-      (*sample)();
+        return true;
+      });
       gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30),
-                  [markers, done] {
+                  [markers, done, seen] {
+                    seen->sampling = false;
                     printPullFrames(markers, "", {}, 0, 0);
                     done();
                   },
-                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers, pull, resized](Done next) {
+                  [this, name, top, metrics, stats, refreshes, seen, before, upper, lower, most, length, markers, pull, resized](Done next) {
                     // The refresh JS was asked for, running and shown, and a sample saw the indicator: the step ends the
                     // refresh at once, which hides it, and the poll can see it before any sample does (one or two runs in
                     // 50 at the hosted runner's speed, the indicator then recorded as not shown).
@@ -12226,7 +12214,7 @@ private:
                           return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
                                  shown && seen->shown > 0;
                         },
-                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
+                        [this, name, top, metrics, stats, refreshes, seen, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
                           const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
                           const double jsCalls = probeNumber("list.refreshes") - refreshes;
                           seen->ended = clockMs() - seen->start;
@@ -12239,7 +12227,7 @@ private:
                                 return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().refreshShown &&
                                        !probeBool("list.refreshing");
                               },
-                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next, markers, pull, resized](bool ended) {
+                              [this, name, top, metrics, seen, back, calls, jsCalls, length, started, next, markers, pull, resized](bool ended) {
                                 seen->sampling = false;
                                 printPullFrames(markers, pull == 1 ? "givenBack" : "givenBackAgain", _injection, 40, 30);
                                 auto* list = bigList();
@@ -12307,11 +12295,9 @@ private:
         // given back 55 frames' time at 16 ms after the start, during the move or the hold. That it came after the first
         // move and before the lift is checked against the times the frames went out.
         constexpr double giveBackAfter = (40 + 15) * 16.0;
-        auto sample = std::make_shared<std::function<void()>>();
-        std::weak_ptr<std::function<void()>> weakSample = sample;
-        *sample = [weakSample, seen, before, upper, lower, most] {
+        everyFrame([seen, before, upper, lower, most] {
           if (!seen->sampling) {
-            return;
+            return false;
           }
           seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
           ++seen->samples;
@@ -12320,13 +12306,8 @@ private:
             seen->givenAt = clockMs();
             actInJs("listBigRefresh", {1});
           }
-          AppHost::after(16, [weakSample] {
-            if (auto next = weakSample.lock()) {
-              (*next)();
-            }
-          });
-        };
-        (*sample)();
+          return true;
+        });
         // Given back in any case before going on (also when the input could not be sent).
         Done next = [done, seen] {
           seen->sampling = false;
@@ -12336,7 +12317,7 @@ private:
           done();
         };
         gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), next,
-                    [this, name, away, top, stats, refreshes, seen, sample, before, upper, lower, most, length](Done next) {
+                    [this, name, away, top, stats, refreshes, seen, before, upper, lower, most, length](Done next) {
                       const auto& sent = _injection.sent;
                       const double pressed = sent.empty() ? 0 : sent.front();
                       const double lifted = sent.size() >= 72 ? sent[71] : 0;
@@ -12344,7 +12325,7 @@ private:
                       // A refresh WinUI asks for as the touch lifts, refreshControl back: once it runs, ended from JS.
                       waitUntilFor(
                           2000, [stats] { return ListView::stats().refreshCalls > stats.refreshCalls && probeBool("list.refreshing"); },
-                          [this, name, away, top, stats, refreshes, seen, sample, before, upper, lower, most, length, pressed, lifted, during,
+                          [this, name, away, top, stats, refreshes, seen, before, upper, lower, most, length, pressed, lifted, during,
                            next](bool refreshed) {
                             if (refreshed) {
                               actInJs("listRefreshDone", {});
@@ -12357,7 +12338,7 @@ private:
                                   return *back == 0 && list != nullptr && inRefreshContainer(*list) && listSettled(list) && !list->metrics().moving &&
                                          !list->metrics().refreshShown && !probeBool("list.refreshing");
                                 },
-                                [this, name, away, top, stats, refreshes, seen, sample, back, length, pressed, lifted, during, refreshed, next](bool ended) {
+                                [this, name, away, top, stats, refreshes, seen, back, length, pressed, lifted, during, refreshed, next](bool ended) {
                                   seen->sampling = false;
                                   auto* list = bigList();
                                   const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
@@ -14723,10 +14704,9 @@ private:
     // Whether the moved item holds the pointer capture once it is back in the list, sampled while the drag goes on.
     auto capture = std::make_shared<std::pair<bool, bool>>(false, false);  // sampled after the move, captured then
     auto polling = std::make_shared<bool>(true);
-    std::shared_ptr<std::function<void()>> poll = std::make_shared<std::function<void()>>();
-    *poll = [capture, polling, weakPoll = std::weak_ptr(poll), moved, reorders] {
+    everyFrame([capture, polling, moved, reorders] {
       if (!*polling) {
-        return;
+        return false;
       }
       if (probeNumber("nesting.reorders") > reorders) {
         if (auto* item = nestingItem(moved)) {
@@ -14735,9 +14715,8 @@ private:
           capture->second = capture->second || (captures != nullptr && captures.Size() > 0);
         }
       }
-      AppHost::after(16, [poll = weakPoll.lock()] { (*poll)(); });
-    };
-    (*poll)();
+      return true;
+    });
     const Done finish = [polling, next] {
       *polling = false;
       next();
