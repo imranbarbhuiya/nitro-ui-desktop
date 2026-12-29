@@ -235,11 +235,7 @@ final class NativeListScrollView: NitroScrollViewBase {
   func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: NSEdgeInsets) -> Bool {
     let previousEstimate = self.estimatedItemSize
     self.estimatedItemSize = estimatedItemSize
-    let paddingChanged =
-      self.contentPadding.top != contentPadding.top
-      || self.contentPadding.left != contentPadding.left
-      || self.contentPadding.bottom != contentPadding.bottom
-      || self.contentPadding.right != contentPadding.right
+    let paddingChanged = !NSEdgeInsetsEqual(self.contentPadding, contentPadding)
     self.contentPadding = contentPadding
 
     let availableSize = isHorizontal

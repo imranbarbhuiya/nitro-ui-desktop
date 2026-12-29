@@ -122,12 +122,7 @@ final class HybridListView: HybridListViewSpec {
       bottom: CGFloat(padding.bottom),
       right: CGFloat(padding.right)
     )
-    let unchanged =
-      contentPadding.top == insets.top
-      && contentPadding.left == insets.left
-      && contentPadding.bottom == insets.bottom
-      && contentPadding.right == insets.right
-    guard !unchanged else { return }
+    guard !NSEdgeInsetsEqual(contentPadding, insets) else { return }
     contentPadding = insets
     try scheduleApply()
   }

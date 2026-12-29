@@ -188,11 +188,7 @@ final class LabelView: FlippedView {
 
   var contentInsets: NSEdgeInsets = NSEdgeInsets() {
     didSet {
-      guard contentInsets.top != oldValue.top
-        || contentInsets.left != oldValue.left
-        || contentInsets.bottom != oldValue.bottom
-        || contentInsets.right != oldValue.right
-      else { return }
+      guard !NSEdgeInsetsEqual(contentInsets, oldValue) else { return }
       invalidateTruncatedLine()
       markContentDirty()
     }

@@ -118,11 +118,7 @@ final class CustomViewController: NSViewController {
   }
 
   private func emitSafeAreaInsetsIfChanged(_ insets: NSEdgeInsets) {
-    if let previous = previousSafeAreaInsets,
-       previous.top == insets.top,
-       previous.left == insets.left,
-       previous.bottom == insets.bottom,
-       previous.right == insets.right {
+    if let previous = previousSafeAreaInsets, NSEdgeInsetsEqual(previous, insets) {
       return
     }
     previousSafeAreaInsets = insets

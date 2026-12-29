@@ -314,10 +314,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
         right: scrollableH ? safe.right : 0
       )
     }
-    if contentInsets.top != next.top
-      || contentInsets.left != next.left
-      || contentInsets.bottom != next.bottom
-      || contentInsets.right != next.right {
+    if !NSEdgeInsetsEqual(contentInsets, next) {
       contentInsets = next
       if !deferredLabels.isEmpty {
         scheduleDeferredFlush()

@@ -173,11 +173,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
 
   var contentInsets: NSEdgeInsets = NSEdgeInsets() {
     didSet {
-      guard contentInsets.top != oldValue.top
-        || contentInsets.left != oldValue.left
-        || contentInsets.bottom != oldValue.bottom
-        || contentInsets.right != oldValue.right
-      else { return }
+      guard !NSEdgeInsetsEqual(contentInsets, oldValue) else { return }
       needsLayout = true
       layoutChildren()
     }
