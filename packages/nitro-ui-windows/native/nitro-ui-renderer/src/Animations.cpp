@@ -3,7 +3,6 @@
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Microsoft.UI.Composition.h>
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -41,10 +40,6 @@ namespace {
  just been shown), and the report comes after their end; this is only for a report that does not come.
  */
 constexpr double kBatchGraceMs = 1000;
-
-double nowMs() {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 
 AnimatedValue lerp(const AnimatedValue& from, const AnimatedValue& to, double progress) {
   return {from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress, from.z + (to.z - from.z) * progress};

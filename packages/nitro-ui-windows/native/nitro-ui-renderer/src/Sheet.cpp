@@ -47,10 +47,6 @@ constexpr double kDismissFraction = 0.6;
 /** How far ahead a drag's speed carries it when let go of, in seconds of that speed. */
 constexpr double kProjectionSeconds = 0.15;
 
-double nowMs() {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 void ensureTeardownHook() {
   static std::once_flag once;
   std::call_once(once, [] { nitro::windows::addRuntimeTeardownHook([] { SheetHost::finishAllTransitions(); }); });

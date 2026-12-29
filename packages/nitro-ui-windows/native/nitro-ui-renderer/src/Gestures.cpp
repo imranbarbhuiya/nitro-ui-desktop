@@ -41,10 +41,6 @@ constexpr double kTapMovement = 45;
 /** The longest a long-press timer is armed for at once: it re-arms when it fires early. */
 constexpr double kLongestTimerMs = 24.0 * 3600 * 1000;
 
-double nowMs() {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 double distance(wf::Point a, wf::Point b) {
   return std::hypot(static_cast<double>(a.X) - b.X, static_cast<double>(a.Y) - b.Y);
 }
