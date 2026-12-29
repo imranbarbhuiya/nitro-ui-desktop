@@ -1551,7 +1551,7 @@ final class SelfTestRunner {
     // Standard Edit menu: Cmd+A, Cmd+C, Cmd+X, Cmd+V, Cmd+Z (Undo).
     _ = window.makeFirstResponder(editor1)
     let pasteboard = NSPasteboard.general
-    let savedPasteboard = pasteboard.string(forType: .string)
+    let savedPasteboard = copiedItems(of: pasteboard)
     sendMenuShortcut(characters: "a", modifiers: .command)
     sendMenuShortcut(characters: "c", modifiers: .command)
     let prevGroupsByEvent = editor1.undoManager?.groupsByEvent ?? true
@@ -1576,11 +1576,9 @@ final class SelfTestRunner {
     editor1.undoManager?.groupsByEvent = prevGroupsByEvent
     sendMenuShortcut(characters: "v", modifiers: .command)
     await sleepMs(40)
-    // Restore user's pasteboard if it had text.
-    if let savedPasteboard {
-      pasteboard.clearContents()
-      pasteboard.setString(savedPasteboard, forType: .string)
-    }
+    // Give the user back what they had copied.
+    restore(savedPasteboard, to: pasteboard)
+    runClipboardRestoreCheck()
     record(
       "partB.textInput.editMenuAndUndo",
       passed: afterCut == "" && afterPaste == "CONTROLLED" && afterUndo == "",
@@ -1610,6 +1608,55 @@ final class SelfTestRunner {
     )
 
     captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-inputs.png")
+  }
+
+  /// The run gives back every item and type the user had copied, not only plain text.
+  private func runClipboardRestoreCheck() {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    let image = NSPasteboardItem()
+    image.setData(Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF]), forType: .png)
+    let file = NSPasteboardItem()
+    file.setString(URL(fileURLWithPath: "/tmp/nitro-copied.txt").absoluteString, forType: .fileURL)
+    let richText = NSPasteboardItem()
+    richText.setString("<b>bold</b>", forType: .html)
+    richText.setString("bold", forType: .string)
+    pasteboard.clearContents()
+    pasteboard.writeObjects([image, file, richText])
+    func contents() -> [[String: Data]] {
+      (pasteboard.pasteboardItems ?? []).map { item in
+        Dictionary(uniqueKeysWithValues: item.types.map { ($0.rawValue, item.data(forType: $0) ?? Data()) })
+      }
+    }
+    let before = contents()
+    let saved = copiedItems(of: pasteboard)
+    pasteboard.clearContents()
+    pasteboard.setString("CONTROLLED", forType: .string)
+    restore(saved, to: pasteboard)
+    let after = contents()
+    record(
+      "selfTest.restoresTheClipboard",
+      passed: before.count == 3 && after == before,
+      detail: "before=\(before.map { $0.keys.sorted() }) after=\(after.map { $0.keys.sorted() })"
+    )
+  }
+
+  /// Copies of the items on `pasteboard` with the data of all their types, which outlive the next `clearContents()`.
+  private func copiedItems(of pasteboard: NSPasteboard) -> [NSPasteboardItem] {
+    return (pasteboard.pasteboardItems ?? []).map { item in
+      let copy = NSPasteboardItem()
+      for type in item.types {
+        if let data = item.data(forType: type) {
+          copy.setData(data, forType: type)
+        }
+      }
+      return copy
+    }
+  }
+
+  private func restore(_ items: [NSPasteboardItem], to pasteboard: NSPasteboard) {
+    pasteboard.clearContents()
+    pasteboard.writeObjects(items)
   }
 
   // MARK: - Section 6: Images & Fonts
