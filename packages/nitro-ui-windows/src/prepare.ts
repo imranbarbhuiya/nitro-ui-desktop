@@ -48,24 +48,11 @@ export interface PrepareResult {
   modules: WindowsModule[]
   /** The app's widgets for the Widgets Board. */
   widgets: WidgetDeclaration[]
-  stubs: StubReport[]
-  /** Only on Windows: the developer environment and Windows SDK the build uses, for `arch`. */
-  toolchain?: { dev: DevEnvironment; sdkVersion: string; arch: WindowsArch }
-  /** Each staged package (STAGED_PACKAGES) as `<version> <directory>`: what the native build compiles from. */
+  /** Only on Windows: the developer environment the build uses, for `arch`. */
+  toolchain?: DevEnvironment
+  /** Each staged package (`staged` in prepareWindows) as `<version> <directory>`: what the native build compiles from. */
   packages: Record<string, string>
 }
-
-/** The installed packages staged as junctions in `.nitro/windows/packages/`, which the generated CMakeLists builds from. */
-export const STAGED_PACKAGES = [
-  'nitro-core',
-  'nitro-hermes',
-  'nitro-hermes-windows64',
-  'nitro-ui-layout',
-  'layout-provider',
-  'nitro-ui-core',
-  'nitro-ui-runtime',
-  'nitro-ui-windows',
-] as const
 
 async function readTextFiles(directory: string, pattern: RegExp): Promise<Map<string, string>> {
   const files = new Map<string, string>()
@@ -203,7 +190,7 @@ ${manifest.slice(end)}`
  */
 export async function prepareWindows(
   root: string,
-  options: { clean?: boolean; quiet?: boolean; verbose?: boolean; skipToolchain?: boolean; arch?: WindowsArch } = {},
+  options: { clean?: boolean; verbose?: boolean; skipToolchain?: boolean; arch?: WindowsArch } = {},
 ): Promise<PrepareResult> {
   const config = await readWindowsConfig(root)
   const searchRoots = resolutionRoots(root)
@@ -221,7 +208,7 @@ export async function prepareWindows(
     for (const entry of ['codegen', 'generated', 'build']) await removeStaged(join(stageRoot, entry), stageRoot)
   }
 
-  // Installed packages, as junctions.
+  // Installed packages, as junctions in .nitro/windows/packages/, which the generated CMakeLists builds from.
   const packagesDirectory = join(stageRoot, 'packages')
   const hermesCompilers = tryPackageDirectory('nitro-hermes-windows64', [directoryOf('nitro-hermes'), root])
   const staged: Record<string, string | undefined> = {
@@ -273,7 +260,7 @@ export async function prepareWindows(
       clean: options.clean,
       verbose: options.verbose,
     })
-    if (pass.reused === false && options.quiet !== true) {
+    if (pass.reused === false) {
       console.log(`Windows nitrogen pass: ${module.packageName} (${pass.classes.length} ${pass.classes.length === 1 ? 'spec' : 'specs'}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
     }
     passes.push(pass)
@@ -336,11 +323,11 @@ export async function prepareWindows(
     }
     await writeChanged(join(stageRoot, toolchainFileName(arch)), toolchainFile(dev.llvmBin, { root: kitsRoot, version: sdkVersion }, arch))
     await prepareWindowsAppSdk({ root: root, stageRoot: stageRoot, sdkVersion: sdkVersion, widgets: discovery.modules.some((module) => module.packageName === 'nitro-ui-widgets'), verbose: options.verbose })
-    toolchain = { dev: dev, sdkVersion: sdkVersion, arch: arch }
-  } else if (options.quiet !== true && options.skipToolchain !== true) {
+    toolchain = dev
+  } else if (options.skipToolchain !== true) {
     console.log(`Not on Windows: wrote ${displayPath(stageRoot)} without the toolchain file or the Windows App SDK.`)
   }
 
-  if (options.quiet !== true) console.log(prepareSummary(config, discovery.modules, stubs))
-  return { config: config, stageRoot: stageRoot, modules: discovery.modules, widgets: widgets, stubs: stubs, toolchain: toolchain, packages: packages }
+  console.log(prepareSummary(config, discovery.modules, stubs))
+  return { config: config, stageRoot: stageRoot, modules: discovery.modules, widgets: widgets, toolchain: toolchain, packages: packages }
 }

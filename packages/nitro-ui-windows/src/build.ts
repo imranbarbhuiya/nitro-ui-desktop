@@ -46,8 +46,6 @@ export interface BuildResult {
   desktop: boolean
   widgets: WidgetDeclaration[]
   config: ResolvedWindowsConfig
-  configuration: BuildConfiguration
-  arch: BuildArch
 }
 
 export function parseJobs(value: string | undefined): number | undefined {
@@ -379,7 +377,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     throw new Error('nitro-ui-windows build needs Windows 10 or 11 (x64 or ARM64). Run `nitro-ui-windows doctor` there.')
   }
   const { config, stageRoot } = prepared
-  const environment = prepared.toolchain.dev.environment
+  const environment = prepared.toolchain.environment
   const cmake = findOnPath('cmake', environment)
   const ninja = findOnPath('ninja', environment)
   const python = findPython(environment)
@@ -505,5 +503,5 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config), desktop: desktop, widgets: prepared.widgets })
   await writeFile(outputStampPath(root, configuration, arch), `${JSON.stringify(record, null, 2)}\n`)
   console.log(`Built ${displayPath(executable)} (${configuration}, ${arch}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
-  return { executablePath: executable, desktop: desktop, widgets: prepared.widgets, config: config, configuration: configuration, arch: arch }
+  return { executablePath: executable, desktop: desktop, widgets: prepared.widgets, config: config }
 }

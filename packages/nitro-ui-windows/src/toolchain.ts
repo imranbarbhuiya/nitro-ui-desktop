@@ -206,10 +206,7 @@ export function prependPath(environment: Record<string, string>, directories: re
 }
 
 export interface DevEnvironment {
-  visualStudio: VisualStudioInstance
   llvmBin: string
-  /** The architecture it builds for. */
-  arch: WindowsArch
   environment: Record<string, string>
 }
 
@@ -303,9 +300,7 @@ export async function developerEnvironment(cachePath: string, arch: WindowsArch 
   }
   const llvmBin = await llvmBinDirectory(visualStudio, host)
   const developer = (changes: Record<string, string>): DevEnvironment => ({
-    visualStudio: visualStudio,
     llvmBin: llvmBin,
-    arch: arch,
     environment: prependPath(applyEnvironmentChanges(withoutCertPassword(process.env), changes), [llvmBin]),
   })
   // A tool installed later (CMake, Ninja, Python) changes PATH, which VsDevCmd's PATH is built from.
