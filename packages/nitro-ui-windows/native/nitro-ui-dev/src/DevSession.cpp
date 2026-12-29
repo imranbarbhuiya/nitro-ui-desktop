@@ -470,7 +470,7 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
     // The client runs and stays connected: fixing the app reloads it.
     ui::hideLoading();
     launcher::setStatus(L"The app bundle from " + wide(redactedServerURL(url)) + L" failed to run.");
-    errors::showLoadError(error.what(), "Bundle Error");
+    errors::show(error.what(), "Bundle Error");
     return;
   }
   if (!ran) {

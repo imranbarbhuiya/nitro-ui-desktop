@@ -165,8 +165,6 @@ bool hasReloadHandler();
 void callReloadHandler();
 void configure(const std::string& serverURL);
 void show(const std::string& message, const std::string& title);
-/** Shows a script that failed to run at once, as a full sheet. */
-void showLoadError(const std::string& message, const std::string& title);
 void showBuildError(const std::string& message, const std::string& title);
 void hideBuildError();
 void hide();
