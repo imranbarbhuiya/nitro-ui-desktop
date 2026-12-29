@@ -8,9 +8,3 @@ export function Inline({ text }: { text: string }) {
 			index % 2 === 1 ? <code key={index}>{part}</code> : <Fragment key={index}>{part}</Fragment>,
 		);
 }
-
-/** "`A`", "`A` and `B`", "`A`, `B` and `C`". */
-export function listOf(names: string[]) {
-	const quoted = names.map((name) => `\`${name}\``);
-	return quoted.length <= 1 ? (quoted[0] ?? '') : `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}`;
-}
