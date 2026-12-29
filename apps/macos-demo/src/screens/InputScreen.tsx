@@ -62,6 +62,7 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
               bodyRef.current?.setText('')
               setTitle('')
               setBody('')
+              setSelectionSummary('0–0')
             }}
           />
         }
