@@ -14,6 +14,7 @@ import {
   type ScrollEvent,
 } from 'nitro-ui-renderer'
 import { ImageFactory } from 'nitro-ui-renderer/hybrids'
+import { withState } from './gestureStates'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
@@ -279,19 +280,10 @@ export function ListExample() {
   })
   // A pan around the long list: a sideways touch drag on its rows is the pan's (the list scrolls vertically only).
   const listPan = useMemo(() => {
-    const names: Record<GestureRecognizerState, string> = {
-      [GestureRecognizerState.Possible]: 'possible',
-      [GestureRecognizerState.Began]: 'began',
-      [GestureRecognizerState.Changed]: 'changed',
-      [GestureRecognizerState.Ended]: 'ended',
-      [GestureRecognizerState.Cancelled]: 'cancelled',
-      [GestureRecognizerState.Failed]: 'failed',
-    }
     const pan = new PanGestureRecognizer()
     pan.onPan = (recognizer) => {
       if (recognizer.state === GestureRecognizerState.Changed) return
-      const name = names[recognizer.state]
-      probeState.list.pan = probeState.list.pan === '' ? name : `${probeState.list.pan},${name}`
+      probeState.list.pan = withState(probeState.list.pan, recognizer.state)
     }
     return [pan]
   }, [])

@@ -11,22 +11,13 @@ import {
   View,
   type ViewRef,
 } from 'nitro-ui-renderer'
+import { stateNames, withState } from './gestureStates'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
-const stateNames: Record<GestureRecognizerState, string> = {
-  [GestureRecognizerState.Possible]: 'possible',
-  [GestureRecognizerState.Began]: 'began',
-  [GestureRecognizerState.Changed]: 'changed',
-  [GestureRecognizerState.Ended]: 'ended',
-  [GestureRecognizerState.Cancelled]: 'cancelled',
-  [GestureRecognizerState.Failed]: 'failed',
-}
-
 /** Appends a reported state to one of the probe's state lists. */
 function record(list: 'press' | 'pan' | 'row' | 'area' | 'hold', state: GestureRecognizerState) {
-  const gestures = probeState.gestures
-  gestures[list] = gestures[list] === '' ? stateNames[state] : `${gestures[list]},${stateNames[state]}`
+  probeState.gestures[list] = withState(probeState.gestures[list], state)
 }
 
 const rows = Array.from({ length: 12 }, (_, index) => index + 1)
