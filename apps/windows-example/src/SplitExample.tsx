@@ -118,13 +118,12 @@ function Library() {
     probeActions.splitShowDetail = (n = 1) => navigation.showDetail('Item', { n: n })
     probeActions.splitPush = () => navigation.push('Item', { n: 100 + nextItem++ })
     probeActions.splitPushHeaderless = () => navigation.push('Item', { n: 900 + nextItem++ })
-    probeActions.splitPopToTop = () => navigation.dispatch({ type: 'POP_TO_TOP' })
     probeActions.splitPop = () => navigation.goBack()
     probeActions.splitShowSidebar = () => split.showSidebar()
     probeActions.splitHideSidebar = () => split.hideSidebar()
     probeActions.splitHideInspector = () => split.hideInspector()
     return () => {
-      for (const name of ['splitShowDetail', 'splitPush', 'splitPushHeaderless', 'splitPopToTop', 'splitPop', 'splitShowSidebar', 'splitHideSidebar', 'splitHideInspector']) {
+      for (const name of ['splitShowDetail', 'splitPush', 'splitPushHeaderless', 'splitPop', 'splitShowSidebar', 'splitHideSidebar', 'splitHideInspector']) {
         delete probeActions[name]
       }
     }
