@@ -405,9 +405,6 @@ final class NativeListScrollView: NitroScrollViewBase {
           } else {
             guard reserveRowBind() else { continue }
             let cell = dequeueCell(for: itemType)
-            if cell.cellView.superview !== docView {
-              docView.addSubview(cell.cellView)
-            }
             activeCells[index] = cell
             let delta = bind(cell, snapshot: target, index: index)
             if abs(delta) > 0.25 {
@@ -770,9 +767,6 @@ final class NativeListScrollView: NitroScrollViewBase {
       guard reserveRowBind() else { break }
       let itemEndBefore = leadingPadding + fenwick.prefixSum(before: index) + fenwick.extent(at: index)
       let cell = dequeueCell(for: snapshot.type(at: index))
-      if cell.cellView.superview !== docView {
-        docView.addSubview(cell.cellView)
-      }
       activeCells[index] = cell
       let delta = bind(cell, snapshot: snapshot, index: index)
       guard abs(delta) > 0.25 else { continue }
@@ -1083,6 +1077,7 @@ final class NativeListScrollView: NitroScrollViewBase {
     }
     let cell = NativeListCell(cellId: nextCellId, itemType: itemType)
     nextCellId += 1
+    docView.addSubview(cell.cellView)
     return cell
   }
 
