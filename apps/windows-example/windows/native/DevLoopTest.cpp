@@ -1339,10 +1339,7 @@ private:
           return {error != nullptr && field != nullptr && text.find("Could not connect") != std::string::npos, "error \"" + text + "\""};
         },
         [this, done](Seen seen) {
-          bool launcherWindow = false;
-          for (const HWND window : processWindows()) {
-            launcherWindow = launcherWindow || windowTitle(window).find(L"Dev Server") != std::wstring::npos;
-          }
+          const bool launcherWindow = launcherWindowOpen();
           record("launcher: an unreachable dev server shows the launcher with the error", seen.ok && launcherWindow && AppHost::rootWindow() == nullptr,
                  seen.detail + (launcherWindow ? ", in the launcher window" : ", no launcher window"));
           done();
@@ -1510,14 +1507,7 @@ private:
         [this, done](Seen typed) {
           waitFor([] { return AppHost::rootWindow() != nullptr; }, [this, done, typed](bool shown) {
             until(
-                [](Uia&) -> Seen {
-                  for (const HWND window : processWindows()) {
-                    if (windowTitle(window).find(L"Dev Server") != std::wstring::npos) {
-                      return {false, "launcher window still open"};
-                    }
-                  }
-                  return {true, "launcher window closed"};
-                },
+                [](Uia&) { return launcherWindowOpen() ? Seen{false, "launcher window still open"} : Seen{true, "launcher window closed"}; },
                 [this, done, typed, shown](Seen closed) {
                   const auto& session = dev::currentSession();
                   record("launcher: a URL typed through UI Automation connects and the app loads",
