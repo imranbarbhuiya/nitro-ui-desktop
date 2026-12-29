@@ -810,7 +810,6 @@ void noteOtherWindow(HWND window) {
   std::printf("SELF_TEST_NOTE another process's window came over the app or took the foreground: %s, pid %lu, %s, parent pid %lu (%s)\n",
               windowDescription(window).c_str(), static_cast<unsigned long>(pid), when.c_str(), static_cast<unsigned long>(parent),
               winrt::to_string(parentName).c_str());
-  std::fflush(stdout);
 }
 
 /** One frame of a synthetic touch contact. */
@@ -1412,7 +1411,6 @@ private:
     auto step = _steps[_next++];
     // Which step runs, before it does: a run that dies in it names it.
     std::printf("SELF_TEST STEP %zu %s\n", index + 1, _stepNames[index].c_str());
-    std::fflush(stdout);
     const auto started = std::chrono::steady_clock::now();
     _stepMs.resize(_steps.size(), -1);
     try {
@@ -1433,12 +1431,10 @@ private:
     if (_injectionStopped.contains(name)) {
       // Skipped or failed already where its input could not be sent (injected): one result per check.
       std::printf("SELF_TEST_NOTE %s (its input was not sent, not counted): would %s: %s\n", name.c_str(), passed ? "pass" : "fail", detail.c_str());
-      std::fflush(stdout);
       return;
     }
     _results.push_back({name, passed, detail});
     std::printf("SELF_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
-    std::fflush(stdout);
   }
 
   /** A check that could not run here (another window covers the app's): counted apart, and CI fails on any. */
@@ -1448,7 +1444,6 @@ private:
     }
     _skipped.push_back({name, false, detail});
     std::printf("SELF_TEST SKIP %s: %s\n", name.c_str(), detail.c_str());
-    std::fflush(stdout);
   }
 
   void recordLayout(const std::string& name) {
@@ -2778,7 +2773,6 @@ private:
     const bool hasExplorer = shell != nullptr && owner.ends_with("(explorer.exe)");
     const bool desktopView = explorerDesktopView();
     std::printf("SELF_TEST_NOTE links: the shell window: %s; the desktop's folder view: %s\n", shellOwner.c_str(), desktopView ? "up" : "none");
-    std::fflush(stdout);
     const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
@@ -9837,7 +9831,6 @@ private:
                 std::printf("NITRO_STALE_FINAL_TRACE %s: %s\n", key == 0 ? "Home" : "End", line.c_str());
               }
             }
-            std::fflush(stdout);
           }
           record(name, passed,
                  format("%d stale final events; Home: %s, then at %.1f with a shift of %.1f; End: %s, then at %.1f of %.1f; ", seen->stale,
@@ -10810,7 +10803,6 @@ private:
                                for (const auto& line : pair.lines) {
                                  printf("NITRO_NOTCH_PAIR gap %d (moved %.1f): %s\n", pair.gapFrames, pair.moved, line.c_str());
                                }
-                               fflush(stdout);
                              }
                            }
                            record(name,
@@ -11189,7 +11181,6 @@ private:
                       printf("NITRO_FOLD_NOTCH %zu (moved %.1f): %s\n", index, index < moves->size() ? (*moves)[index] : NAN, line.c_str());
                     }
                   }
-                  fflush(stdout);
                 }
                 record(name,
                        shown && middle && wheeled == Wheeled::Reached && compared.size() >= 5 && comparedSpread <= 1 && compared.front() > 10 &&
@@ -11286,7 +11277,6 @@ private:
             ListView::setTrace([run](const ListView& from, const std::string& line) {
               if (run->trace) {
                 printf("NITRO_LIST_TRACE %llu ms: %s\n", GetTickCount64() - run->started, line.c_str());
-                fflush(stdout);
               }
               if (&from == listOfCount(run->count) && (line.starts_with("fold of") || line.starts_with("snapshot: folds"))) {
                 run->folds.push_back(format("%llu ms: ", GetTickCount64() - run->started) + line);
@@ -11304,7 +11294,6 @@ private:
                        static_cast<long long>(metrics.firstVisible), metrics.offset, metrics.shift, metrics.pending ? ", pending" : "",
                        std::isnan(metrics.foldTarget) ? "" : format(", fold to %.1f on its way", metrics.foldTarget).c_str(),
                        metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
-                fflush(stdout);
               }
               // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
               // content, a row's place can be negative). The wheel moves the ScrollViewer before the list hears of it, and this
@@ -12289,7 +12278,6 @@ private:
       std::printf("NITRO_PULL_FRAME %s t=%.0f %s pull=%.2f net=%.2f counter=%.2f rows=%d%s\n", check, frame.at - pressed, phase(frame.at), frame.pull, frame.net,
                   frame.net - frame.pull, frame.rows.shift, frame.rows.matched ? "" : " unmatched");
     }
-    std::fflush(stdout);
     for (const auto& [parent, marker] : {std::pair{markers->content, markers->onContent}, std::pair{markers->window, markers->onWindow}}) {
       uint32_t at = 0;
       if (parent.Children().IndexOf(marker, at)) {
@@ -19771,7 +19759,6 @@ private:
     json << "  ]\n}\n";
     std::printf("SELF_TEST_RESULT:\n%s", json.str().c_str());
     std::printf("SELF_TEST_SUMMARY passed=%zu failed=%zu skipped=%zu\n", _results.size() - failed, failed, _skipped.size());
-    std::fflush(stdout);
     const auto output = env(L"NITRO_WINDOWS_SELF_TEST_OUTPUT");
     if (!output.empty()) {
       std::filesystem::path path(output);
@@ -19803,7 +19790,6 @@ private:
     if (_next > 0 && _next <= _stepMs.size() && _stepMs[_next - 1] < 0) {
       std::printf("SELF_TEST_SLOW_STEP not finished: %s\n", _stepNames[_next - 1].c_str());
     }
-    std::fflush(stdout);
   }
 
   std::vector<Step> _steps;
