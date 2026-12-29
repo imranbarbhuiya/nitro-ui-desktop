@@ -3,14 +3,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { rolldown } from 'rolldown'
+import { rendererIOSModules } from '#tooling/inlinePlatform'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { runCapture } from '#tooling/run'
-import { inlinePlatform, iosModules } from '../src/inlinePlatform'
+import { inlinePlatform } from '../src/inlinePlatform'
 import { packageRoot } from '../src/packageDirectory'
 
 async function bundleAndEval(options: {
   source: string
-  platform: 'ios' | 'android' | 'macos'
+  platform: 'ios' | 'android'
 }): Promise<{ code: string; value: unknown }> {
   const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-platform-test-'))
   try {
@@ -78,7 +79,7 @@ describe('inlinePlatform (macOS)', () => {
   // `Platform` reads as iOS in the whole module, so a new read there has to be checked against the macOS renderer.
   test('the reconciler host config reads Platform only to dispose deleted Image views', async () => {
     const path = join(packageDirectory('nitro-ui-renderer', [packageRoot()]), 'src/NitroRendererHostConfig.ts')
-    expect(iosModules.some((pattern) => pattern.test(path))).toBe(true)
+    expect(rendererIOSModules.some((pattern) => pattern.test(path))).toBe(true)
 
     const lines = (await readFile(path, 'utf8')).split('\n').map((line) => line.trim())
     const matching = (pattern: RegExp) => lines.filter((line) => pattern.test(line))
@@ -100,7 +101,7 @@ describe('inlinePlatform (macOS)', () => {
   })
 
   test('widget packages read Platform as iOS, where they check for WidgetKit and SwiftUI', () => {
-    const isIOS = (path: string) => iosModules.some((pattern) => pattern.test(path))
+    const isIOS = (path: string) => rendererIOSModules.some((pattern) => pattern.test(path))
     expect(isIOS('/app/node_modules/nitro-ui-widgets/src/index.ts')).toBe(true)
     expect(isIOS('/app/node_modules/nitro-ui-swiftui/src/components.ts')).toBe(true)
     expect(isIOS('/app/widgets/steps.widget.tsx')).toBe(false)
