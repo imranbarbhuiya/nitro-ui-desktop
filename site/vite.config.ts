@@ -10,7 +10,7 @@ import { guideImports } from './vite/guide-imports.ts';
 import { lastModified } from './vite/last-modified.ts';
 import { projectData } from './vite/project-data.ts';
 import { rehypeParityMap } from './vite/rehype-parity.ts';
-import { rehypeControlPreview, remarkGuideLinks, remarkGuideTitle, repoRoot } from './vite/remark-guides.ts';
+import { rehypeGuide, remarkGuideLinks, remarkGuideTitle, repoRoot } from './vite/remark-guides.ts';
 import { rehypeCodeOptions } from './vite/twoslash.ts';
 
 // Pages that no link points at: the Markdown copy, OG image and search index of every docs page.
@@ -46,7 +46,7 @@ export default defineConfig({
 			globalOptions: {
 				mdxOptions: {
 					remarkPlugins: (defaults) => [remarkGuideLinks, ...defaults, remarkGuideTitle],
-					rehypePlugins: (defaults) => [...defaults, rehypeControlPreview, rehypeParityMap],
+					rehypePlugins: (defaults) => [...defaults, rehypeGuide, rehypeParityMap],
 					rehypeCodeOptions: rehypeCodeOptions(),
 					// A component such as `<GuideCards />` would be indexed for search as its own tag; index text only.
 					remarkStructureOptions: {

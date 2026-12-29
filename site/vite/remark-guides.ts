@@ -57,9 +57,9 @@ export function remarkGuideTitle() {
  * What the site adds to a page's HTML: alerts become callouts, short inline code is kept on one line, a control guide
  * gets its drawn preview (`<ControlPreview name="button" />`) above its first section, and the controls overview gets
  * its gallery. Runs on the HTML tree, so the Markdown copy of the page and the search index stay as the guide is
- * written. `vite.config.ts` registers it under the name of the step it started as.
+ * written.
  */
-export function rehypeControlPreview() {
+export function rehypeGuide() {
 	return (tree: HastRoot, file: VFile) => {
 		alerts(tree);
 		inlineCode(tree);
