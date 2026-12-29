@@ -6,6 +6,7 @@ import {
   type LastWindowClosePolicy,
 } from 'nitro-ui-desktop'
 import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { TextButton } from '../TextButton'
 import { useExampleTheme } from '../theme'
 
 function ChildWindowContent({
@@ -81,33 +82,9 @@ function ChildWindowContent({
         {`Independent React Root | Clicks: ${clicks} | Close Blocked: ${String(blockClose)}`}
       </Text>
       <View layout={{ flexDirection: 'row', gap: 8 }}>
-        <View
-          style={{ background: '#2563eb', cornerRadius: 8 }}
-          layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-          gestureRecognizers={incTap}
-        >
-          <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-            Increment Child
-          </Text>
-        </View>
-        <View
-          style={{ background: blockClose ? '#d97706' : '#475569', cornerRadius: 8 }}
-          layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-          gestureRecognizers={toggleBlockTap}
-        >
-          <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-            {blockClose ? 'Unblock Close' : 'Block Close'}
-          </Text>
-        </View>
-        <View
-          style={{ background: '#dc2626', cornerRadius: 8 }}
-          layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-          gestureRecognizers={closeTap}
-        >
-          <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-            Close Window
-          </Text>
-        </View>
+        <TextButton label="Increment Child" color="#2563eb" gestures={incTap} />
+        <TextButton label={blockClose ? 'Unblock Close' : 'Block Close'} color={blockClose ? '#d97706' : '#475569'} gestures={toggleBlockTap} />
+        <TextButton label="Close Window" color="#dc2626" gestures={closeTap} />
       </View>
     </View>
   )
@@ -229,42 +206,10 @@ export function DesktopWindowsScreen() {
           {`Open Desktop Windows: ${openCount} | Last-Window Policy: ${policy} | Status: ${status}`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-          <View
-            style={{ background: '#2563eb', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
-            gestureRecognizers={openStandardTap}
-          >
-            <Text fontSize={13} fontWeight="semibold" color="#ffffff">
-              Open Standard Window
-            </Text>
-          </View>
-          <View
-            style={{ background: '#7c3aed', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
-            gestureRecognizers={openVibrantTap}
-          >
-            <Text fontSize={13} fontWeight="semibold" color="#ffffff">
-              Open Vibrant + Drag Region
-            </Text>
-          </View>
-          <View
-            style={{ background: '#0f766e', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
-            gestureRecognizers={togglePolicyTap}
-          >
-            <Text fontSize={13} fontWeight="semibold" color="#ffffff">
-              Toggle Last-Window Policy
-            </Text>
-          </View>
-          <View
-            style={{ background: '#dc2626', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
-            gestureRecognizers={closeAllTap}
-          >
-            <Text fontSize={13} fontWeight="semibold" color="#ffffff">
-              Close All Child Windows
-            </Text>
-          </View>
+          <TextButton label="Open Standard Window" color="#2563eb" gestures={openStandardTap} size="large" />
+          <TextButton label="Open Vibrant + Drag Region" color="#7c3aed" gestures={openVibrantTap} size="large" />
+          <TextButton label="Toggle Last-Window Policy" color="#0f766e" gestures={togglePolicyTap} size="large" />
+          <TextButton label="Close All Child Windows" color="#dc2626" gestures={closeAllTap} size="large" />
         </View>
       </View>
 

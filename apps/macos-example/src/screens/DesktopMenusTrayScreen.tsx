@@ -5,6 +5,7 @@ import {
   DesktopTray,
 } from 'nitro-ui-desktop'
 import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { TextButton } from '../TextButton'
 
 let persistedAppMenuInstalled = false
 let persistedDockMenuInstalled = false
@@ -241,15 +242,7 @@ export function DesktopMenusTrayScreen() {
           {`App Menu: ${appMenuInstalled ? 'Custom' : 'Default'} | Dock Menu: ${dockMenuInstalled ? 'Set' : 'Cleared'} | Tray Active: ${String(trayActive)} (clicks: ${trayClicks}) | Shortcut Registered: ${String(shortcutId !== undefined)} (hits: ${shortcutHits})`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-          <View
-            style={{ background: appMenuInstalled ? '#475569' : '#2563eb', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleAppMenuTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {appMenuInstalled ? 'Restore Default App Menu' : 'Install App Menu'}
-            </Text>
-          </View>
+          <TextButton label={appMenuInstalled ? 'Restore Default App Menu' : 'Install App Menu'} color={appMenuInstalled ? '#475569' : '#2563eb'} gestures={toggleAppMenuTap} />
           <View
             ref={contextAnchorRef}
             style={{ background: '#4f46e5', cornerRadius: 8 }}
@@ -260,33 +253,9 @@ export function DesktopMenusTrayScreen() {
               Show Context Menu
             </Text>
           </View>
-          <View
-            style={{ background: dockMenuInstalled ? '#475569' : '#0284c7', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleDockMenuTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {dockMenuInstalled ? 'Clear Dock Menu' : 'Set Dock Menu'}
-            </Text>
-          </View>
-          <View
-            style={{ background: trayActive ? '#dc2626' : '#059669', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleTrayTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {trayActive ? 'Remove Tray Item' : 'Create Tray Item'}
-            </Text>
-          </View>
-          <View
-            style={{ background: shortcutId !== undefined ? '#b45309' : '#7c3aed', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleShortcutTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {shortcutId !== undefined ? 'Unregister Global Shortcut' : 'Register Global Shortcut'}
-            </Text>
-          </View>
+          <TextButton label={dockMenuInstalled ? 'Clear Dock Menu' : 'Set Dock Menu'} color={dockMenuInstalled ? '#475569' : '#0284c7'} gestures={toggleDockMenuTap} />
+          <TextButton label={trayActive ? 'Remove Tray Item' : 'Create Tray Item'} color={trayActive ? '#dc2626' : '#059669'} gestures={toggleTrayTap} />
+          <TextButton label={shortcutId !== undefined ? 'Unregister Global Shortcut' : 'Register Global Shortcut'} color={shortcutId !== undefined ? '#b45309' : '#7c3aed'} gestures={toggleShortcutTap} />
         </View>
       </View>
     </View>
