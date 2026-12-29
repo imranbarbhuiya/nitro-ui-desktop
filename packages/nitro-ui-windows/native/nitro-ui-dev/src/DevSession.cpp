@@ -66,7 +66,6 @@ struct Downloaded {
 
 struct SessionState {
   DevHostDelegate delegate;
-  bool started = false;
   bool shutDown = false;
   std::optional<Session> session;
   std::optional<std::string> pending;
@@ -74,9 +73,8 @@ struct SessionState {
   std::optional<std::string> loading;
   /** Ends the load in flight's requests when a newer load supersedes it. */
   std::shared_ptr<Cancellation> download;
-  uint64_t generation = 0;
   /** Loads started; the dev loop test checks a held Ctrl+R starts one. */
-  uint64_t loads = 0;
+  uint64_t generation = 0;
   /** The host has a runtime (the dev client ran in it). */
   bool runtimeRunning = false;
   /** The launcher's activations when a run found the app exiting: test runs print how many came after (shutdown). */
@@ -443,17 +441,13 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   }
   // `DevBundles.hasAppBundle()` holds from the moment the app runs: the host shows the window (and runs its launch
   // hooks) inside `run`.
-  if (s.session.has_value()) {
-    s.session->appLoaded = !scripts.app.empty();
-  }
+  s.session->appLoaded = !scripts.app.empty();
   bool ran = false;
   try {
     s.runtimeRunning = true;
     ran = s.delegate.run(scripts);
   } catch (const DevScriptError& error) {
-    if (s.session.has_value()) {
-      s.session->appLoaded = false;
-    }
+    s.session->appLoaded = false;
     if (!error.app) {
       // The host tore the runtime down again.
       s.runtimeRunning = false;
@@ -737,7 +731,6 @@ void loadFrom(const std::string& url) {
     return;
   }
   const uint64_t generation = ++s.generation;
-  ++s.loads;
   // The load in flight is superseded: its requests end now, and its result is dropped (`deliver`).
   if (s.download != nullptr) {
     s.download->cancel();
@@ -751,7 +744,7 @@ void loadFrom(const std::string& url) {
 }
 
 uint64_t loadsStarted() {
-  return state().loads;
+  return state().generation;
 }
 
 bool loadInFlight() {
@@ -808,12 +801,7 @@ bool DevSession::enabled() {
 }
 
 void DevSession::start(DevHostDelegate delegate) {
-  auto& s = state();
-  if (s.started) {
-    return;
-  }
-  s.started = true;
-  s.delegate = std::move(delegate);
+  state().delegate = std::move(delegate);
   sweepTemporaryScripts();
   registerUIRedraws();
   registerErrorRedraws();
@@ -848,11 +836,7 @@ void DevSession::windowShown(mux::Controls::Grid host) {
 
 void DevSession::shutdown() {
   auto& s = state();
-  if (s.shutDown) {
-    return;
-  }
   s.shutDown = true;
-  ++s.generation;
   if (s.download != nullptr) {
     s.download->cancel();
   }

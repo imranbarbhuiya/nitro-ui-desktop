@@ -149,7 +149,6 @@ void onShortcut(const mux::Input::KeyRoutedEventArgs& args) {
   }
   if (control && !alt && !shift && key == VirtualKey::R) {
     args.Handled(true);
-    ui::hideMenu();
     triggerReload();
   } else if (control && !alt && key == VirtualKey::D) {
     args.Handled(true);
@@ -626,19 +625,13 @@ void drawMenu() {
     stack.Children().Append(button);
     return button;
   };
-  auto reload = add(L"Reload app (Ctrl+R)", [] {
-    ui::hideMenu();
-    triggerReload();
-  });
+  auto reload = add(L"Reload app (Ctrl+R)", [] { triggerReload(); });
   add(L"Change dev server… (Ctrl+Shift+D)", [] { ui::switchServer(); });
   add(
       L"Copy server URL",
       [] {
         const auto session = currentSession();
         ui::hideMenu();
-        if (!session.has_value()) {
-          return;
-        }
         winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
         package.SetText(winrt::to_hstring(session->serverURL));
         winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
@@ -792,9 +785,6 @@ void onLayerChanged(std::function<void()> redraw) {
 
 void shutdown() {
   auto& s = state();
-  if (s.shutDown) {
-    return;
-  }
   s.shutDown = true;
   for (auto& timer : s.timers) {
     timer.Stop();
@@ -905,16 +895,10 @@ void dropLoading() {
   s.loading = nullptr;
   s.loadingShown = false;
   s.reloadMode = false;
-  // The launcher window showLoading may still open (after 400 ms) does not.
-  ++s.loadingGeneration;
 }
 
 void hideLoading() {
-  auto& s = state();
-  removeElement(s.loading);
-  s.loading = nullptr;
-  s.loadingShown = false;
-  s.reloadMode = false;
+  dropLoading();
   renderLauncherPanel();
   errors::present();
 }
@@ -1108,10 +1092,7 @@ void releaseJsCallbacks() {
     if (s.launcher.picking) {
       hide();
     }
-    s.launcher.onOpen = nullptr;
-    s.launcher.onClose = nullptr;
   }
-  s.onSwitchServer.reset();
   // The toast's action may be a JS callback.
   s.toastPress = nullptr;
 }
