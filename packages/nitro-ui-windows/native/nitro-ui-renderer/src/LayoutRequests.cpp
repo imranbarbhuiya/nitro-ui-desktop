@@ -192,11 +192,7 @@ void flushFromQueue() {
     return;
   }
   flushing.fromQueue = true;
-  try {
-    runPending();
-  } catch (...) {
-    report();
-  }
+  runPending();
   flushing.fromQueue = false;
 }
 
