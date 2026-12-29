@@ -744,8 +744,11 @@ struct Host {
     auto timer = queue.CreateTimer();
     timer.Interval(std::chrono::milliseconds(static_cast<int64_t>(milliseconds)));
     timer.IsRepeating(false);
-    timer.Tick([task = std::move(task)](auto const& sender, auto&&) {
+    timer.Tick([this, pending = std::move(task)](auto const& sender, auto&&) mutable {
       sender.Stop();
+      // Nothing keeps the timer, or what the task captured, once it has fired.
+      const auto task = std::move(pending);
+      std::erase(timers, sender);
       // An exception (a std::exception or a winrt::hresult_error) must not unwind into XAML's timer dispatch.
       try {
         task();
