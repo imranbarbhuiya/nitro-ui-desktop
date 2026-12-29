@@ -420,7 +420,7 @@ export function makeIco(width: number, height: number, rgb: Rgb): Buffer {
   return icoAround(image, width, height)
 }
 
-/** An ICO whose one image is `png`, whatever size that PNG claims (the directory says 256 for anything larger). */
+/** An ICO whose one image is `image`, a PNG, whatever size it claims (the directory says 256 for anything larger). */
 export function icoAround(image: Buffer, width: number, height: number): Buffer {
   const header = Buffer.alloc(22)
   header.writeUInt16LE(1, 2)
