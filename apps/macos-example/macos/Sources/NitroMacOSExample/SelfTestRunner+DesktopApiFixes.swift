@@ -26,6 +26,7 @@ extension SelfTestRunner {
     await runSheetsEndOnCloseCheck()
     runNamedPasteboardCheck()
     runAcceleratorCheck()
+    runMenuUpdateCheck()
     await runPopUpSelectionCheck()
     await runOpenEventsBeforeListenerCheck()
     await runNonFiniteNumbersCheck()
@@ -482,6 +483,33 @@ extension SelfTestRunner {
         && errors["f13Global"] == nil,
       detail: "keys=\(actual.count) match=\(actual == expected) errors=\(errors)"
     )
+  }
+
+  /// `updateMenuItem` leaves AppKit in charge of the role items in the same menu, and renames what the menu bar shows.
+  private func runMenuUpdateCheck() {
+    _ = apiFixBridge("installUpdatableMenu()")
+    let topItem = NSApp.mainMenu?.items.first { $0.title == "Document" }
+    let menu = topItem?.submenu
+    func isEnabled(_ title: String) -> Bool? {
+      menu?.update()
+      return menu?.items.first { $0.title == title }?.isEnabled
+    }
+    let offAtFirst = isEnabled("Off") == false && isEnabled("Special") == true
+    _ = apiFixBridge("updateMenuItem('special', { enabled: false })")
+    let specialOff = isEnabled("Special") == false
+    _ = apiFixBridge("updateMenuItem('special', { enabled: true })")
+    _ = apiFixBridge("updateMenuItem('off', { enabled: true })")
+    let allOn = isEnabled("Special") == true && isEnabled("Off") == true
+    let automatic = menu?.autoenablesItems == true
+    _ = apiFixBridge("updateMenuItem('document', { label: 'Note' })")
+    let titles = [topItem?.title, menu?.title]
+    _ = apiFixBridge("resetAcceleratorMenu()")
+    record(
+      "desktopApi.menu.updateKeepsRoleItemsAutomatic",
+      passed: offAtFirst && specialOff && allOn && automatic,
+      detail: "offAtFirst=\(offAtFirst) specialOff=\(specialOff) allOn=\(allOn) autoenablesItems=\(automatic)"
+    )
+    record("desktopApi.menu.updateRenamesSubmenu", passed: titles == ["Note", "Note"], detail: "titles=\(titles)")
   }
 
   /// Files and URLs opened before the first listener (as at cold launch) reach the first listener.

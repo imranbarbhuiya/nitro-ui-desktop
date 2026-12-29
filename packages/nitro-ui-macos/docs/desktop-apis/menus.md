@@ -113,7 +113,7 @@ A role runs a standard action instead of `onClick`. Set `label` or `shortcut` to
 
 On Windows, editing roles act on the focused text field in the menu's window. `'hide'` hides the main window. `'front'` raises visible windows without restoring minimized ones.
 
-On macOS, *App* is the window title set in `main.swift`. AppKit enables editing roles according to keyboard focus. Disabling an item with no role turns off this automatic behavior for its menu.
+On macOS, *App* is the window title set in `main.swift`. AppKit enables editing roles according to keyboard focus.
 
 ### Shortcuts
 
@@ -140,7 +140,7 @@ DesktopMenu.updateMenuItem('file-save', { enabled: hasUnsavedChanges })
 DesktopMenu.updateMenuItem('view-sidebar', { checked: sidebarVisible, label: sidebarVisible ? 'Hide Sidebar' : 'Show Sidebar' })
 ```
 
-Updates apply only to the application menu. Windows applies each change in all windows and returns `false` for separators. On macOS, AppKit controls whether role items are enabled. Setting `enabled` on a custom item turns off automatic enabling for that menu.
+Updates apply only to the application menu. Windows applies each change in all windows and returns `false` for separators. On macOS, AppKit controls whether role items are enabled.
 
 ## Context menus
 

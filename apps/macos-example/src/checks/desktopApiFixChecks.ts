@@ -294,6 +294,8 @@ export interface DesktopApiFixBridge {
   checkNamedPasteboard: () => string
   installAcceleratorMenu: () => string
   resetAcceleratorMenu: () => string
+  installUpdatableMenu: () => string
+  updateMenuItem: (id: string, patch: { label?: string; enabled?: boolean }) => string
   openPopUpSelectionWindow: () => string
   setPopUpSelection: (id: string | null) => string
   closePopUpSelectionWindow: () => string
@@ -599,6 +601,23 @@ export function installDesktopApiFixBridge(): void {
       DesktopMenu.resetApplicationMenu()
       return 'ok'
     },
+
+    installUpdatableMenu: () => {
+      DesktopMenu.setApplicationMenu([
+        {
+          id: 'document',
+          label: 'Document',
+          submenu: [
+            { label: 'Copy', role: 'copy' },
+            { id: 'special', label: 'Special' },
+            { id: 'off', label: 'Off', enabled: false },
+          ],
+        },
+      ])
+      return 'ok'
+    },
+
+    updateMenuItem: (id, patch) => String(DesktopMenu.updateMenuItem(id, patch)),
 
     openNonFiniteNumbersWindow: () => {
       nonFiniteWindow = createDesktopWindow({ title: 'Non-finite Numbers', width: 360, height: 200 }, () =>
