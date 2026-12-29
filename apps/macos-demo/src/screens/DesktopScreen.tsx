@@ -105,7 +105,7 @@ export function DesktopScreen({
   }, [])
 
   const openCompanionWindow = useCallback(() => {
-    if (companionRef.current !== null && companionRef.current.isVisible) {
+    if (companionRef.current !== null) {
       companionRef.current.focus()
       return
     }
@@ -134,8 +134,8 @@ export function DesktopScreen({
     win.onClose(() => {
       if (companionRef.current === win) {
         companionRef.current = null
+        setCompanionOpen(false)
       }
-      setCompanionOpen(false)
     })
     companionRef.current = win
     setCompanionOpen(true)
