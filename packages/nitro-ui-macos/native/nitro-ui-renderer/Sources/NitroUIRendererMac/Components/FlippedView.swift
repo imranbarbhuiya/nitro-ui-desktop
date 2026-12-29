@@ -119,40 +119,11 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
       return
     }
     let layer = ensureLayer()
-    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
-    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromValue = session.currentPresentedValue(
-        for: layer,
-        keyPath: "transform",
-        fallback: { NSValue(caTransform3D: layer.transform) }
-      )
-      let fromBounds = session.currentPresentedValue(
-        for: layer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: self.bounds) }
-      )
-      NitroAnimationContext.performApplyingModel {
-        layer.transform = target
-      }
-      recordTransformChange(
-        in: session,
-        layer: layer,
-        fromValue: fromValue,
-        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
-      )
-      return
-    }
-    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-       CATransform3DEqualToTransform(layer.transform, target) {
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.transform = target
-    }
+    writeLayerTransform(to: layer)
   }
 
   public override func hitTest(_ point: NSPoint) -> NSView? {

@@ -300,40 +300,11 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     }
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
-    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity {
       Self.scheduleCoalescedFlush(for: superview)
     }
-    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromValue = session.currentPresentedValue(
-        for: layer,
-        keyPath: "transform",
-        fallback: { NSValue(caTransform3D: layer.transform) }
-      )
-      let fromBounds = session.currentPresentedValue(
-        for: layer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: self.bounds) }
-      )
-      NitroAnimationContext.performApplyingModel {
-        layer.transform = target
-      }
-      recordTransformChange(
-        in: session,
-        layer: layer,
-        fromValue: fromValue,
-        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
-      )
-      return
-    }
-    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-       CATransform3DEqualToTransform(layer.transform, target) {
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.transform = target
-    }
+    writeLayerTransform(to: layer)
   }
 
   func updateAdjustedContentInsets() {

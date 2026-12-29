@@ -300,6 +300,40 @@ extension LayerTransformMirroringView {
     return state.makeCATransform3D(for: bounds.size)
   }
 
+  /// Gives `layer` the transform for `nitroTransform`, animated inside an animations block.
+  func writeLayerTransform(to layer: CALayer) {
+    let target = makeLayerTransform()
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromValue = session.currentPresentedValue(
+        for: layer,
+        keyPath: "transform",
+        fallback: { NSValue(caTransform3D: layer.transform) }
+      )
+      let fromBounds = session.currentPresentedValue(
+        for: layer,
+        keyPath: "bounds",
+        fallback: { NSValue(rect: self.bounds) }
+      )
+      NitroAnimationContext.performApplyingModel {
+        layer.transform = target
+      }
+      recordTransformChange(
+        in: session,
+        layer: layer,
+        fromValue: fromValue,
+        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
+      )
+      return
+    }
+    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
+       CATransform3DEqualToTransform(layer.transform, target) {
+      return
+    }
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.transform = target
+    }
+  }
+
   /// Call from `viewWillMove(toSuperview:)`. When the new superview has the other orientation, a running transform
   /// animation ends, because its values are in the old one, and the layer gets the transform for the new one. That
   /// happens before the move so that a move inside an animations block doesn't animate from one to the other.
