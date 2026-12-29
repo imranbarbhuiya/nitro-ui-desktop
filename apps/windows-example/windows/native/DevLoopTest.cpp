@@ -478,6 +478,17 @@ private:
     return uia.byName(name) != nullptr ? Seen{true, winrt::to_string(name) + " shown"} : Seen{false, winrt::to_string(name) + " not shown"};
   }
 
+  /** Types `url` in the server list's box and invokes Connect. */
+  static Seen connectTo(Uia& uia, const std::wstring& url) {
+    auto field = uia.byId(L"DevServerURL");
+    auto connect = uia.byName(L"Connect");
+    if (field == nullptr || connect == nullptr) {
+      return {false, "no URL field or Connect button"};
+    }
+    const bool typed = Uia::setValue(*field, url);
+    return {typed && Uia::invoke(*connect), typed ? "URL set and Connect invoked" : "the URL field takes no value"};
+  }
+
   static Seen loadingHidden(Uia& uia) {
     // Something gone counts only where there are windows to look in.
     if (uia.roots.empty()) {
@@ -811,14 +822,7 @@ private:
           const size_t picked = AppHost::reloadCount();
           const std::wstring url(winrt::to_hstring(other));
           until(
-              [url](Uia& uia) -> Seen {
-                auto field = uia.byId(L"DevServerURL");
-                auto connect = uia.byName(L"Connect");
-                if (field == nullptr || connect == nullptr) {
-                  return {false, "no URL field or Connect button"};
-                }
-                return {Uia::setValue(*field, url) && Uia::invoke(*connect), "URL set and Connect invoked"};
-              },
+              [url](Uia& uia) { return connectTo(uia, url); },
               [this, done, other, started, listShown, reloaded, listKept, picked](Seen connected) {
                 waitFor(
                     [picked] { return AppHost::reloadCount() > picked && AppHost::rootWindow() != nullptr && dev::currentSession().has_value(); },
@@ -1450,15 +1454,7 @@ private:
     }
     static const std::wstring typed = L"http://someone:Kq7zXv9w@127.0.0.1:1";
     until(
-        [](Uia& uia) -> Seen {
-          auto field = uia.byId(L"DevServerURL");
-          auto connect = uia.byName(L"Connect");
-          if (field == nullptr || connect == nullptr) {
-            return {false, "no URL field or Connect button"};
-          }
-          const bool set = Uia::setValue(*field, typed);
-          return {set && Uia::invoke(*connect), set ? "typed and Connect invoked" : "the URL field takes no value"};
-        },
+        [](Uia& uia) { return connectTo(uia, typed); },
         [this, done, wrong, count = cases.size() + stored.size()](Seen typedSeen) {
           until(
               [](Uia& uia) -> Seen {
@@ -1495,15 +1491,7 @@ private:
   void checkLauncherConnect(Done done) {
     const std::wstring url(winrt::to_hstring(_serverURL));
     until(
-        [url](Uia& uia) -> Seen {
-          auto field = uia.byId(L"DevServerURL");
-          auto connect = uia.byName(L"Connect");
-          if (field == nullptr || connect == nullptr) {
-            return {false, "no URL field or Connect button"};
-          }
-          const bool typed = Uia::setValue(*field, url);
-          return {typed && Uia::invoke(*connect), typed ? "URL set and Connect invoked" : "the URL field takes no value"};
-        },
+        [url](Uia& uia) { return connectTo(uia, url); },
         [this, done](Seen typed) {
           waitFor([] { return AppHost::rootWindow() != nullptr; }, [this, done, typed](bool shown) {
             until(
