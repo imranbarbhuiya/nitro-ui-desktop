@@ -508,28 +508,21 @@ final class NativeListScrollView: NitroScrollViewBase {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       isSyncingVisibleCells = true
-      if activeCells.count <= remainingRowBinds {
-        for (index, cell) in activeCells {
-          guard index < snapshot.count, reserveRowBind() else { continue }
+      // The rows in view first. Rows past the budget of one sync give their cells back and bind
+      // again on the next turns.
+      let visible = visibleViewportRange()
+      let indices = activeCells.keys.sorted { first, second in
+        let isFirstVisible = visible?.contains(first) ?? false
+        let isSecondVisible = visible?.contains(second) ?? false
+        return isFirstVisible == isSecondVisible ? first < second : isFirstVisible
+      }
+      for index in indices {
+        guard index < snapshot.count, let cell = activeCells[index] else { continue }
+        if reserveRowBind() {
           bind(cell, snapshot: snapshot, index: index)
-        }
-      } else {
-        // More rows than one sync renders: the rows in view first. The others give their cells
-        // back and bind again on the next turns.
-        let visible = visibleViewportRange()
-        let indices = activeCells.keys.sorted { first, second in
-          let isFirstVisible = visible?.contains(first) ?? false
-          let isSecondVisible = visible?.contains(second) ?? false
-          return isFirstVisible == isSecondVisible ? first < second : isFirstVisible
-        }
-        for index in indices {
-          guard index < snapshot.count, let cell = activeCells[index] else { continue }
-          if reserveRowBind() {
-            bind(cell, snapshot: snapshot, index: index)
-          } else {
-            activeCells.removeValue(forKey: index)
-            recycleCell(cell)
-          }
+        } else {
+          activeCells.removeValue(forKey: index)
+          recycleCell(cell)
         }
       }
       isSyncingVisibleCells = false
