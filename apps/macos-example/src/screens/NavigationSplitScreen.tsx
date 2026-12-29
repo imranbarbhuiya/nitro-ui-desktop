@@ -19,14 +19,7 @@ type SplitParamList = {
 const Split = createSplitNavigator<SplitParamList>()
 
 export interface SplitTestSnapshot {
-  mounted: boolean
-  isCollapsed: boolean
-  displayMode: string
   displayModeEvents: string[]
-  isInspectorVisible: boolean
-  activeDetailId: string
-  subDetailOpen: boolean
-  blockPop: boolean
   blockedPopCount: number
 }
 
@@ -38,13 +31,29 @@ declare global {
         hideSidebar: () => void
         showInspector: () => void
         hideInspector: () => void
-        openDetail: (itemId: string) => void
         pushSubDetail: (label: string) => void
         setBlockPop: (block: boolean) => void
         setPrefersCollapsed: (collapsed: boolean) => void
         getSnapshot: () => SplitTestSnapshot
       }
     | undefined
+}
+
+interface SplitActions {
+  showSidebar: () => void
+  hideSidebar: () => void
+  showInspector: () => void
+  hideInspector: () => void
+  pushSubDetail: (label: string) => void
+}
+
+/** What the bridge calls while the split view is not mounted. */
+const noActions: SplitActions = {
+  showSidebar: () => {},
+  hideSidebar: () => {},
+  showInspector: () => {},
+  hideInspector: () => {},
+  pushSubDetail: () => {},
 }
 
 const sidebarItems: SourceListItem[] = [
@@ -62,17 +71,7 @@ function SidebarPane({
   navigation: SplitNavigationProp<SplitParamList, 'Sidebar'>
   activeDetailId: string
   onSelectDetail: (id: string) => void
-  onBindActions: (actions: {
-    showSidebar: () => void
-    hideSidebar: () => void
-    showInspector: () => void
-    hideInspector: () => void
-    openDetail: (id: string) => void
-    pushSubDetail: (label: string) => void
-    isCollapsed: boolean
-    displayMode: string
-    isInspectorVisible: boolean
-  }) => void
+  onBindActions: (actions: SplitActions) => void
 }) {
   const splitView = useSplitView()
 
@@ -82,18 +81,11 @@ function SidebarPane({
       hideSidebar: splitView.hideSidebar,
       showInspector: splitView.showInspector,
       hideInspector: splitView.hideInspector,
-      openDetail: (itemId: string) => {
-        onSelectDetail(itemId)
-        navigation.showDetail('Detail', { itemId: itemId })
-      },
       pushSubDetail: (label: string) => {
         navigation.push('SubDetail', { label: label })
       },
-      isCollapsed: splitView.isCollapsed,
-      displayMode: splitView.displayMode,
-      isInspectorVisible: splitView.isInspectorVisible,
     })
-  }, [navigation, onBindActions, onSelectDetail, splitView])
+  }, [navigation, onBindActions, splitView])
 
   return (
     <View layout={{ flex: 1, paddingTop: 8 }}>
@@ -145,21 +137,12 @@ function SubDetailPane({
   navigation,
   blockPopRef,
   onBlockedPop,
-  onMountedChange,
 }: {
   label: string
   navigation: SplitNavigationProp<SplitParamList, 'SubDetail'>
   blockPopRef: { current: boolean }
   onBlockedPop: () => void
-  onMountedChange: (open: boolean) => void
 }) {
-  useEffect(() => {
-    onMountedChange(true)
-    return () => {
-      onMountedChange(false)
-    }
-  }, [onMountedChange])
-
   useEffect(() => {
     const unsubscribe = navigation.addListener('beforeRemove', (event) => {
       if (blockPopRef.current) {
@@ -202,63 +185,23 @@ export function NavigationSplitScreen() {
   const [prefersCollapsed, setPrefersCollapsed] = useState(false)
   const [activeDetailId, setActiveDetailId] = useState('overview')
   const [displayModeEvents, setDisplayModeEvents] = useState<string[]>([])
-  const [subDetailOpen, setSubDetailOpen] = useState(false)
-  const [blockPop, setBlockPop] = useState(false)
   const [blockedPopCount, setBlockedPopCount] = useState(0)
   const blockPopRef = useRef(false)
-  blockPopRef.current = blockPop
 
-  const actionsRef = useRef({
-    showSidebar: () => {},
-    hideSidebar: () => {},
-    showInspector: () => {},
-    hideInspector: () => {},
-    openDetail: (_id: string) => {},
-    pushSubDetail: (_label: string) => {},
-    isCollapsed: false,
-    displayMode: 'sidebarBesideDetail',
-    isInspectorVisible: false,
-  })
+  const actionsRef = useRef(noActions)
 
-  const snapshotRef = useRef<SplitTestSnapshot>({
-    mounted: true,
-    isCollapsed: false,
-    displayMode: 'sidebarBesideDetail',
-    displayModeEvents: [],
-    isInspectorVisible: false,
-    activeDetailId: 'overview',
-    subDetailOpen: false,
-    blockPop: false,
-    blockedPopCount: 0,
-  })
-
-  snapshotRef.current = {
-    mounted: mounted,
-    isCollapsed: actionsRef.current.isCollapsed,
-    displayMode: actionsRef.current.displayMode,
+  const snapshot: SplitTestSnapshot = {
     displayModeEvents: displayModeEvents,
-    isInspectorVisible: actionsRef.current.isInspectorVisible,
-    activeDetailId: activeDetailId,
-    subDetailOpen: subDetailOpen,
-    blockPop: blockPop,
     blockedPopCount: blockedPopCount,
   }
+  const snapshotRef = useRef(snapshot)
+  snapshotRef.current = snapshot
 
   useEffect(() => {
     globalThis.__nitroSplitBridge = {
       setMounted: (next) => {
         if (!next) {
-          actionsRef.current = {
-            showSidebar: () => {},
-            hideSidebar: () => {},
-            showInspector: () => {},
-            hideInspector: () => {},
-            openDetail: (_id: string) => {},
-            pushSubDetail: (_label: string) => {},
-            isCollapsed: false,
-            displayMode: 'sidebarBesideDetail',
-            isInspectorVisible: false,
-          }
+          actionsRef.current = noActions
         }
         setMounted(next)
       },
@@ -266,24 +209,12 @@ export function NavigationSplitScreen() {
       hideSidebar: () => { actionsRef.current.hideSidebar() },
       showInspector: () => { actionsRef.current.showInspector() },
       hideInspector: () => { actionsRef.current.hideInspector() },
-      openDetail: (id) => { actionsRef.current.openDetail(id) },
       pushSubDetail: (label) => { actionsRef.current.pushSubDetail(label) },
       setBlockPop: (block) => {
         blockPopRef.current = block
-        setBlockPop(block)
       },
-      setPrefersCollapsed: (collapsed) => { setPrefersCollapsed(collapsed) },
-      getSnapshot: () => ({
-        mounted: snapshotRef.current.mounted,
-        isCollapsed: actionsRef.current.isCollapsed,
-        displayMode: actionsRef.current.displayMode,
-        displayModeEvents: snapshotRef.current.displayModeEvents,
-        isInspectorVisible: actionsRef.current.isInspectorVisible,
-        activeDetailId: snapshotRef.current.activeDetailId,
-        subDetailOpen: snapshotRef.current.subDetailOpen,
-        blockPop: snapshotRef.current.blockPop,
-        blockedPopCount: snapshotRef.current.blockedPopCount,
-      }),
+      setPrefersCollapsed: setPrefersCollapsed,
+      getSnapshot: () => snapshotRef.current,
     }
     return () => {
       globalThis.__nitroSplitBridge = undefined
@@ -362,7 +293,6 @@ export function NavigationSplitScreen() {
                 onBlockedPop={() => {
                   setBlockedPopCount((c) => c + 1)
                 }}
-                onMountedChange={setSubDetailOpen}
               />
             )}
           </Split.Screen>

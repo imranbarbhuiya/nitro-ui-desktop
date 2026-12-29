@@ -28,7 +28,6 @@ import { useExampleTheme } from '../theme'
 export interface ControlsTestSnapshot {
   rejectMode: boolean
   mounted: boolean
-  toolbarMounted: boolean
   buttonPresses: number
   togglePressed: boolean
   toggleProposedCount: number
@@ -70,7 +69,6 @@ declare global {
     | {
         setRejectMode: (reject: boolean) => void
         setMounted: (mounted: boolean) => void
-        setToolbarMounted: (mounted: boolean) => void
         getSnapshot: () => ControlsTestSnapshot
       }
     | undefined
@@ -120,7 +118,6 @@ export function NativeControlsScreen() {
   rejectRef.current = rejectMode
 
   const [mounted, setMounted] = useState(true)
-  const [toolbarMounted, setToolbarMounted] = useState(true)
 
   const [buttonPresses, setButtonPresses] = useState(0)
   const [togglePressed, setTogglePressed] = useState(false)
@@ -171,50 +168,9 @@ export function NativeControlsScreen() {
   const [toolbarSearchProposedCount, setToolbarSearchProposedCount] = useState(0)
   const [toolbarMenuId, setToolbarMenuId] = useState('inbox')
 
-  const snapshotRef = useRef<ControlsTestSnapshot>({
-    rejectMode: false,
-    mounted: true,
-    toolbarMounted: true,
-    buttonPresses: 0,
-    togglePressed: false,
-    toggleProposedCount: 0,
-    segmentIndex: 0,
-    segmentProposedCount: 0,
-    switchOn: false,
-    switchProposedCount: 0,
-    checkboxChecked: false,
-    checkboxProposedCount: 0,
-    radioId: 'compact',
-    radioProposedCount: 0,
-    sliderValue: 40,
-    sliderProposedCount: 0,
-    stepperValue: 5,
-    stepperProposedCount: 0,
-    popupId: 'inbox',
-    popupProposedCount: 0,
-    comboValue: 'Apple Mail',
-    comboProposedCount: 0,
-    searchValue: '',
-    searchProposedCount: 0,
-    dateMs: initialDateMs,
-    dateProposedCount: 0,
-    colorRgba: 0x007affff,
-    colorProposedCount: 0,
-    sourceSelectedId: 'sl-inbox',
-    sourceProposedCount: 0,
-    sourceContextEvent: '',
-    toolbarPresses: [],
-    toolbarSegmentIndex: 0,
-    toolbarSegmentProposedCount: 0,
-    toolbarSearch: '',
-    toolbarSearchProposedCount: 0,
-    toolbarMenuId: 'inbox',
-  })
-
-  snapshotRef.current = {
+  const snapshot: ControlsTestSnapshot = {
     rejectMode: rejectMode,
     mounted: mounted,
-    toolbarMounted: toolbarMounted,
     buttonPresses: buttonPresses,
     togglePressed: togglePressed,
     toggleProposedCount: toggleProposedCount,
@@ -250,6 +206,8 @@ export function NativeControlsScreen() {
     toolbarSearchProposedCount: toolbarSearchProposedCount,
     toolbarMenuId: toolbarMenuId,
   }
+  const snapshotRef = useRef(snapshot)
+  snapshotRef.current = snapshot
 
   useEffect(() => {
     globalThis.__nitroControlsBridge = {
@@ -257,12 +215,7 @@ export function NativeControlsScreen() {
         rejectRef.current = reject
         setRejectMode(reject)
       },
-      setMounted: (nextMounted) => {
-        setMounted(nextMounted)
-      },
-      setToolbarMounted: (nextMounted) => {
-        setToolbarMounted(nextMounted)
-      },
+      setMounted: setMounted,
       getSnapshot: () => snapshotRef.current,
     }
     return () => {
@@ -306,7 +259,7 @@ export function NativeControlsScreen() {
 
   return (
     <View layout={{ flex: 1 }}>
-      {mounted && toolbarMounted ? (
+      {mounted ? (
         <WindowToolbar
           title="Controls Test"
           subtitle="Native AppKit"
