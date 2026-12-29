@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import {
   Button,
   Checkbox,
@@ -116,6 +116,13 @@ export function NativeControlsScreen() {
   const [rejectMode, setRejectMode] = useState(false)
   const rejectRef = useRef(false)
   rejectRef.current = rejectMode
+  /** Handles a value a control proposes: counts it, and accepts it unless the screen rejects values. */
+  const propose =
+    <T,>(setCount: Dispatch<SetStateAction<number>>, setValue: (value: T) => void) =>
+    (value: T) => {
+      setCount((count) => count + 1)
+      if (!rejectRef.current) setValue(value)
+    }
 
   const [mounted, setMounted] = useState(true)
 
@@ -269,18 +276,8 @@ export function NativeControlsScreen() {
           onItemPress={(id) => {
             setToolbarPresses((prev) => [...prev, id])
           }}
-          onSegmentSelect={(_itemId, index) => {
-            setToolbarSegmentProposedCount((c) => c + 1)
-            if (!rejectRef.current) {
-              setToolbarSegmentIndex(index)
-            }
-          }}
-          onSearchChange={(_itemId, text) => {
-            setToolbarSearchProposedCount((c) => c + 1)
-            if (!rejectRef.current) {
-              setToolbarSearch(text)
-            }
-          }}
+          onSegmentSelect={(_itemId, index) => propose(setToolbarSegmentProposedCount, setToolbarSegmentIndex)(index)}
+          onSearchChange={(_itemId, text) => propose(setToolbarSearchProposedCount, setToolbarSearch)(text)}
           onMenuSelect={(_itemId, menuItemId) => {
             setToolbarMenuId(menuItemId)
           }}
@@ -312,12 +309,7 @@ export function NativeControlsScreen() {
                 variant="push"
                 role="toggle"
                 pressed={togglePressed}
-                onPressedChange={(next) => {
-                  setToggleProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setTogglePressed(next)
-                  }
-                }}
+                onPressedChange={propose(setToggleProposedCount, setTogglePressed)}
               />
             </View>
 
@@ -325,32 +317,17 @@ export function NativeControlsScreen() {
               <SegmentedControl
                 segments={segments}
                 selectedIndex={segmentIndex}
-                onSelect={(index) => {
-                  setSegmentProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setSegmentIndex(index)
-                  }
-                }}
+                onSelect={propose(setSegmentProposedCount, setSegmentIndex)}
               />
               <Switch
                 value={switchOn}
                 tooltip="Native switch"
-                onValueChange={(next) => {
-                  setSwitchProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setSwitchOn(next)
-                  }
-                }}
+                onValueChange={propose(setSwitchProposedCount, setSwitchOn)}
               />
               <Checkbox
                 label="Enable notifications"
                 checked={checkboxChecked}
-                onChange={(next) => {
-                  setCheckboxProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setCheckboxChecked(next)
-                  }
-                }}
+                onChange={propose(setCheckboxProposedCount, setCheckboxChecked)}
               />
             </View>
 
@@ -359,24 +336,14 @@ export function NativeControlsScreen() {
                 options={radioOptions}
                 selectedId={radioId}
                 orientation="horizontal"
-                onSelect={(id) => {
-                  setRadioProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setRadioId(id)
-                  }
-                }}
+                onSelect={propose(setRadioProposedCount, setRadioId)}
               />
               <Slider
                 value={sliderValue}
                 min={0}
                 max={100}
                 tickMarks={5}
-                onValueChange={(next) => {
-                  setSliderProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setSliderValue(next)
-                  }
-                }}
+                onValueChange={propose(setSliderProposedCount, setSliderValue)}
                 layout={{ width: 160 }}
               />
               <Stepper
@@ -384,12 +351,7 @@ export function NativeControlsScreen() {
                 min={0}
                 max={20}
                 step={1}
-                onValueChange={(next) => {
-                  setStepperProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setStepperValue(next)
-                  }
-                }}
+                onValueChange={propose(setStepperProposedCount, setStepperValue)}
               />
             </View>
 
@@ -397,34 +359,19 @@ export function NativeControlsScreen() {
               <PopUpButton
                 options={popupOptions}
                 selectedId={popupId}
-                onSelect={(id) => {
-                  setPopupProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setPopupId(id)
-                  }
-                }}
+                onSelect={propose(setPopupProposedCount, setPopupId)}
               />
               <ComboBox
                 items={comboItems}
                 value={comboValue}
                 placeholder="Pick app"
-                onValueChange={(next) => {
-                  setComboProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setComboValue(next)
-                  }
-                }}
+                onValueChange={propose(setComboProposedCount, setComboValue)}
                 layout={{ width: 160 }}
               />
               <SearchField
                 value={searchValue}
                 placeholder="Search items"
-                onValueChange={(next) => {
-                  setSearchProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setSearchValue(next)
-                  }
-                }}
+                onValueChange={propose(setSearchProposedCount, setSearchValue)}
                 layout={{ width: 180 }}
               />
             </View>
@@ -436,22 +383,12 @@ export function NativeControlsScreen() {
                 timestampMs={dateMs}
                 mode="date"
                 pickerStyle="field"
-                onValueChange={(nextMs) => {
-                  setDateProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setDateMs(nextMs)
-                  }
-                }}
+                onValueChange={propose(setDateProposedCount, setDateMs)}
               />
               <ColorWell
                 color={colorRgba}
                 wellStyle="minimal"
-                onColorChange={(rgba) => {
-                  setColorProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setColorRgba(rgba)
-                  }
-                }}
+                onColorChange={propose(setColorProposedCount, setColorRgba)}
               />
             </View>
 
@@ -462,12 +399,7 @@ export function NativeControlsScreen() {
                 expandedIds={expandedIds}
                 reorderable={true}
                 contextMenuItems={sourceMenuItems}
-                onSelect={(id) => {
-                  setSourceProposedCount((c) => c + 1)
-                  if (!rejectRef.current) {
-                    setSourceSelectedId(id)
-                  }
-                }}
+                onSelect={propose(setSourceProposedCount, setSourceSelectedId)}
                 onToggleExpand={(id, expanded) => {
                   setExpandedIds((prev) => {
                     if (expanded) {
