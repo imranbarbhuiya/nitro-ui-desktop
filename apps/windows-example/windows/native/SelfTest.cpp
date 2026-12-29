@@ -5070,10 +5070,7 @@ private:
     runUia(
         AppHost::rootWindow()->native().hwnd,
         [this, sheet](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
-          VARIANT name{};
-          name.vt = VT_BSTR;
-          name.bstrVal = SysAllocString(L"Sheet size");
-          const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+          const auto found = findAll(automation, root, UIA_NamePropertyId, variantString(L"Sheet size"));
           if (found.empty()) {
             return {false, "no \"Sheet size\" element"};
           }
@@ -5785,10 +5782,7 @@ private:
           window,
           [this, opened, parts, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             const auto named = [&](const wchar_t* name) {
-              VARIANT value{};
-              value.vt = VT_BSTR;
-              value.bstrVal = SysAllocString(name);
-              auto found = findAll(automation, root, UIA_NamePropertyId, value);
+              auto found = findAll(automation, root, UIA_NamePropertyId, variantString(name));
               return found.empty() ? winrt::com_ptr<IUIAutomationElement>{} : found.front();
             };
             const auto hitAt = [&](POINT point) {
@@ -6065,10 +6059,7 @@ private:
           window,
           [this](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             // A client that walked the window before the sheets came, as one that holds elements has.
-            VARIANT push{};
-            push.vt = VT_BSTR;
-            push.bstrVal = SysAllocString(L"Push detail");
-            const auto pushes = findAll(automation, root, UIA_NamePropertyId, push);
+            const auto pushes = findAll(automation, root, UIA_NamePropertyId, variantString(L"Push detail"));
             if (pushes.empty()) {
               return {false, "no \"Push detail\" before the sheets"};
             }
@@ -6131,11 +6122,8 @@ private:
               waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && SheetHost::transitionCount() == 0; }, then);
             });
             // The sheet itself (a dialog), not its header's title of the same name, and the element above the layers.
-            VARIANT name{};
-            name.vt = VT_BSTR;
-            name.bstrVal = SysAllocString(L"Sheet screen");
             winrt::com_ptr<IUIAutomationElement> dialog;
-            for (const auto& candidate : findAll(automation, root, UIA_NamePropertyId, name)) {
+            for (const auto& candidate : findAll(automation, root, UIA_NamePropertyId, variantString(L"Sheet screen"))) {
               if (dialog == nullptr && hasPattern(*candidate, UIA_IsDialogPropertyId)) {
                 dialog = candidate;
               }
@@ -7291,10 +7279,7 @@ private:
         runUia(
             AppHost::rootWindow()->native().hwnd,
             [this](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
-              VARIANT name{};
-              name.vt = VT_BSTR;
-              name.bstrVal = SysAllocString(L"Hide sidebar");
-              const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+              const auto found = findAll(automation, root, UIA_NamePropertyId, variantString(L"Hide sidebar"));
               if (found.empty()) {
                 return {false, "no \"Hide sidebar\" toggle before the sheet"};
               }
@@ -7568,10 +7553,7 @@ private:
               AppHost::rootWindow()->native().hwnd,
               [](IUIAutomation& automation, IUIAutomationElement& root) {
                 UiaOutcome outcome;
-                VARIANT list{};
-                list.vt = VT_I4;
-                list.lVal = UIA_ListControlTypeId;
-                const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, list);
+                const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ListControlTypeId));
                 // The row's own text is named "Section 1" too: the list item is the one with that control type.
                 auto named = findAll(automation, root, UIA_NamePropertyId, variantString(L"Section 1"));
                 std::vector<winrt::com_ptr<IUIAutomationElement>> rows;
@@ -7856,13 +7838,10 @@ private:
             AppHost::rootWindow()->native().hwnd,
             [expected](IUIAutomation& automation, IUIAutomationElement& root) {
               UiaOutcome outcome;
-              VARIANT type{};
-              type.vt = VT_I4;
-              type.lVal = UIA_ListControlTypeId;
               // The long list: the one whose view is the smallest sliver of its content.
               winrt::com_ptr<IUIAutomationElement> longest;
               double smallest = 1;
-              for (const auto& element : findAll(automation, root, UIA_ControlTypePropertyId, type)) {
+              for (const auto& element : findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ListControlTypeId))) {
                 winrt::com_ptr<IUIAutomationScrollPattern> scroll;
                 double size = 100;
                 if (SUCCEEDED(element->GetCurrentPatternAs(UIA_ScrollPatternId, IID_PPV_ARGS(scroll.put()))) && scroll != nullptr &&
@@ -7875,13 +7854,10 @@ private:
                 outcome.detail = "no long list";
                 return outcome;
               }
-              VARIANT item{};
-              item.vt = VT_I4;
-              item.lVal = UIA_ListItemControlTypeId;
               std::vector<std::string> wrong;
               size_t rows = 0;
               bool first = false;
-              for (const auto& element : findAll(automation, *longest, UIA_ControlTypePropertyId, item)) {
+              for (const auto& element : findAll(automation, *longest, UIA_ControlTypePropertyId, variantInt(UIA_ListItemControlTypeId))) {
                 VARIANT position{};
                 VARIANT size{};
                 if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_PositionInSetPropertyId, &position)) && position.vt == VT_I4 &&
@@ -7970,10 +7946,7 @@ private:
                     AppHost::rootWindow()->native().hwnd,
                     [](IUIAutomation& automation, IUIAutomationElement& root) {
                       UiaOutcome outcome;
-                      VARIANT progress{};
-                      progress.vt = VT_I4;
-                      progress.lVal = UIA_ProgressBarControlTypeId;
-                      const auto bars = findAll(automation, root, UIA_ControlTypePropertyId, progress);
+                      const auto bars = findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ProgressBarControlTypeId));
                       // The ring's peer puts its state before the name: "Busy Refreshing".
                       std::string names;
                       size_t refreshing = 0;
@@ -11540,10 +11513,7 @@ private:
           AppHost::rootWindow()->native().hwnd,
           [](IUIAutomation& automation, IUIAutomationElement& root) {
             UiaOutcome outcome;
-            VARIANT type{};
-            type.vt = VT_I4;
-            type.lVal = UIA_ListControlTypeId;
-            const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, type);
+            const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ListControlTypeId));
             // The long list: of the lists, the one whose view is the smallest sliver of its content (other lists in the
             // tab can be long too).
             winrt::com_ptr<IUIAutomationScrollPattern> longest;
