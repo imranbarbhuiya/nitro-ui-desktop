@@ -474,6 +474,21 @@ final class LabelView: FlippedView {
     return window?.colorSpace?.cgColorSpace ?? srgbColorSpace
   }
 
+  /// The shared TextKit stack with this label's text laid out in `containerSize`, or nil without text.
+  private func laidOutTextKit(containerSize: CGSize) -> SharedMultilineTextKit? {
+    guard let attributed = ensureMultilineAttributedText() else { return nil }
+    let textKit = SharedMultilineTextKit.shared
+    textKit.load(
+      attributedText: attributed,
+      alignment: resolvedParagraphAlignment,
+      numberOfLines: numberOfLines,
+      lineBreakMode: lineBreakMode
+    )
+    textKit.container.size = containerSize
+    textKit.layoutManager.ensureLayout(for: textKit.container)
+    return textKit
+  }
+
   /// Measures text content inside `availableSize`.
   /// Matches UIKit's `UILabel.sizeThatFits(_:)`: Starlight handles `contentInsets` outside `measure`.
   func sizeThatFits(_ availableSize: CGSize) -> CGSize {
@@ -487,24 +502,15 @@ final class LabelView: FlippedView {
       let rawHeight = style.lineHeight ?? max(style.defaultLineHeight, cachedLineAscent + cachedLineDescent + cachedLineLeading)
       return CGSize(width: ceil(cachedLineWidth), height: ceil(rawHeight))
     }
-    guard let attributed = ensureMultilineAttributedText() else {
-      return .zero
-    }
-    let textKit = SharedMultilineTextKit.shared
-    textKit.load(
-      attributedText: attributed,
-      alignment: resolvedParagraphAlignment,
-      numberOfLines: numberOfLines,
-      lineBreakMode: lineBreakMode
-    )
     let containerWidth = availableSize.width.isFinite
       ? max(0, availableSize.width)
       : CGFloat.greatestFiniteMagnitude
     let containerHeight = availableSize.height.isFinite
       ? max(0, availableSize.height)
       : CGFloat.greatestFiniteMagnitude
-    textKit.container.size = CGSize(width: containerWidth, height: containerHeight)
-    textKit.layoutManager.ensureLayout(for: textKit.container)
+    guard let textKit = laidOutTextKit(containerSize: CGSize(width: containerWidth, height: containerHeight)) else {
+      return .zero
+    }
     let used = textKit.layoutManager.usedRect(for: textKit.container)
     return CGSize(width: ceil(used.width), height: ceil(used.height))
   }
@@ -519,16 +525,8 @@ final class LabelView: FlippedView {
     if isSingleLineFastPath {
       return ensureSingleLineCTLine() == nil ? 0 : 1
     }
-    guard let attributed = ensureMultilineAttributedText() else { return 0 }
-    let textKit = SharedMultilineTextKit.shared
-    textKit.load(
-      attributedText: attributed,
-      alignment: resolvedParagraphAlignment,
-      numberOfLines: numberOfLines,
-      lineBreakMode: lineBreakMode
-    )
-    textKit.container.size = CGSize(width: contentRect.width, height: CGFloat.greatestFiniteMagnitude)
-    textKit.layoutManager.ensureLayout(for: textKit.container)
+    let containerSize = CGSize(width: contentRect.width, height: CGFloat.greatestFiniteMagnitude)
+    guard let textKit = laidOutTextKit(containerSize: containerSize) else { return 0 }
     let glyphRange = textKit.layoutManager.glyphRange(for: textKit.container)
     var lines = 0
     textKit.layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, _, _ in
@@ -734,7 +732,7 @@ final class LabelView: FlippedView {
     let nsContext = NSGraphicsContext(cgContext: ctx, flipped: true)
     let previous = NSGraphicsContext.current
     NSGraphicsContext.current = nsContext
-    drawMultilineText(in: contentRect, alignment: alignment)
+    drawMultilineText(in: contentRect)
     NSGraphicsContext.current = previous
 
     let image = ctx.makeImage()
@@ -793,20 +791,11 @@ final class LabelView: FlippedView {
       return
     }
 
-    drawMultilineText(in: contentRect, alignment: alignment)
+    drawMultilineText(in: contentRect)
   }
 
-  private func drawMultilineText(in contentRect: NSRect, alignment: NSTextAlignment) {
-    guard let attributed = ensureMultilineAttributedText() else { return }
-    let textKit = SharedMultilineTextKit.shared
-    textKit.load(
-      attributedText: attributed,
-      alignment: alignment,
-      numberOfLines: numberOfLines,
-      lineBreakMode: lineBreakMode
-    )
-    textKit.container.size = contentRect.size
-    textKit.layoutManager.ensureLayout(for: textKit.container)
+  private func drawMultilineText(in contentRect: NSRect) {
+    guard let textKit = laidOutTextKit(containerSize: contentRect.size) else { return }
     let glyphRange = textKit.layoutManager.glyphRange(for: textKit.container)
     guard glyphRange.length > 0 else { return }
     let used = textKit.layoutManager.usedRect(for: textKit.container)
