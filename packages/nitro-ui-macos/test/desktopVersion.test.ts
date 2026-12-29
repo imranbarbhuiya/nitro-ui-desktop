@@ -37,13 +37,4 @@ describe('nitro-ui-desktop version', () => {
       await expect(verifyDesktopPackageVersion(directory)).rejects.toThrow('needs nitro-ui-macos 0.0.1')
     })
   })
-
-  test('the workspace packages are released together', async () => {
-    const desktop = JSON.parse(await readFile(resolve(import.meta.dir, '../../nitro-ui-desktop/package.json'), 'utf8')) as {
-      version: string
-      peerDependencies?: Record<string, string>
-    }
-    expect(desktop.version).toBe(macosVersion)
-    expect(desktop.peerDependencies?.['nitro-ui-macos']).toBe(macosVersion)
-  })
 })

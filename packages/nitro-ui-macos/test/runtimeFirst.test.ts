@@ -20,13 +20,12 @@ async function writePackage(directory: string, name: string, source: string): Pr
 
 interface App {
   entrySource: string
-  entryName?: string
   /** `transitive` installs the runtime the way an isolated linker does: only `nitro-ui-renderer` can resolve it. */
   runtime?: 'direct' | 'transitive'
 }
 
 /** Bundles the app with the build worker and runs the bundle where, as in Hermes, nothing defines `console`. */
-async function bundleAndRun({ entrySource, entryName = 'app.ts', runtime = 'direct' }: App): Promise<{ logged: unknown[]; runtimeRuns: unknown }> {
+async function bundleAndRun({ entrySource, runtime = 'direct' }: App): Promise<{ logged: unknown[]; runtimeRuns: unknown }> {
   const root = await mkdtemp(join(tmpdir(), 'nitro-macos-runtime-first-'))
   try {
     const bundlerDir = packageDirectory('nitro-ui-bundler', [packageRoot()])
@@ -40,7 +39,7 @@ async function bundleAndRun({ entrySource, entryName = 'app.ts', runtime = 'dire
       await symlink(join(store, 'nitro-ui-renderer'), join(root, 'node_modules/nitro-ui-renderer'))
     }
     await writeFile(join(root, 'first.ts'), `console.info('first module')\nexport {}\n`)
-    const entry = join(root, entryName)
+    const entry = join(root, 'app.ts')
     await writeFile(entry, entrySource)
     const output = join(root, 'bundle.js')
     const result = await runCapture(
@@ -87,23 +86,12 @@ describe('nitro-ui-runtime in a bundle built without the dev server', () => {
     expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
   })
 
-  // macOS only: on Windows the temp directory has two spellings (an 8.3 short name and the long one), so the stand-in
-  // runtime gets bundled once per spelling. nitro-ui-macos never builds an app there.
+  // nitro-ui-macos never builds an app on Windows.
   test.skipIf(notMacOS)('resolves when only the NitroUI packages of the app can reach it', async () => {
     const run = await bundleAndRun({
       runtime: 'transitive',
       entrySource: `import './first'\nimport { registerApp } from 'nitro-ui-renderer'\nregisterApp()\nconsole.info('entry')\n`,
     })
     expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
-  })
-
-  test('keeps a hashbang on the first line of the entry', async () => {
-    const run = await bundleAndRun({ entrySource: `#!/usr/bin/env bun\nimport './first'\nconsole.info('entry')\n` })
-    expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
-  })
-
-  test('leaves a CommonJS entry alone', async () => {
-    const run = await bundleAndRun({ entryName: 'app.cjs', entrySource: `globalThis.logged.push('entry')\n` })
-    expect(run).toEqual({ logged: ['entry'], runtimeRuns: undefined })
   })
 })

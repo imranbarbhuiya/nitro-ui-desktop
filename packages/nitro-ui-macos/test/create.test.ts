@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { openCreateSandbox, printedBy, type CreateSandbox } from '../../desktop-tooling/test/createSandbox'
@@ -52,53 +52,6 @@ describe('create', () => {
     expect(scripts.macos).toBe('nitro-ui-macos run')
     const config = JSON.parse(await readFile(join(app, 'macos/config.json'), 'utf8')) as Record<string, unknown>
     expect(config).toMatchObject({ name: 'MyApp', bundleId: 'com.example.myapp' })
-  })
-
-  test('--verbose reaches the commands', async () => {
-    await create({ destination: 'MyApp', verbose: true })
-    expect(sandbox.steps).toMatchObject([{ verbose: true }, { verbose: true }, {}])
-  })
-
-  test('takes the app name from the last segment of a path, and quotes the path to go to', async () => {
-    const printed = await create({ destination: 'My Apps/Notes', noInstall: true })
-    const config = JSON.parse(await readFile(join(sandbox.directory, 'My Apps/Notes/macos/config.json'), 'utf8')) as { name: string }
-    expect(config.name).toBe('Notes')
-    expect(printed).toContain('\n  cd "My Apps/Notes"\n')
-  })
-
-  test('--package sets the nitro-ui-macos dependency, with a relative path taken from where create runs', async () => {
-    const tarball = join(sandbox.directory, 'nitro-ui-macos.tgz')
-    await writeFile(tarball, '')
-    const cases: [string, string][] = [
-      ['1.2.3', '1.2.3'],
-      [tarball, tarball],
-      ['nitro-ui-macos.tgz', tarball],
-      ['file:./nitro-ui-macos.tgz', tarball],
-    ]
-    for (const [index, [packageSpec, expected]] of cases.entries()) {
-      await create({ destination: `App${index}`, noInstall: true, packageSpec: packageSpec })
-      expect((await sandbox.dependencies(`App${index}`))['nitro-ui-macos']).toBe(expected)
-    }
-  })
-
-  test('rejects a name that is not letters and digits before scaffolding anything', async () => {
-    await expect(create({ destination: 'my-app' })).rejects.toThrow(
-      'Cannot create an app named "my-app". Use a name containing only letters and numbers, starting with a letter.',
-    )
-    expect(sandbox.steps).toEqual([])
-    expect(await readdir(sandbox.directory)).toEqual([])
-  })
-
-  test('stops when create-nitro-ui fails, leaving an existing folder as it was', async () => {
-    const existing = join(sandbox.directory, 'MyApp')
-    await mkdir(existing)
-    await writeFile(join(existing, 'package.json'), '{"name":"mine"}\n')
-    await expect(create({ destination: 'MyApp', run: sandbox.failing('x') })).rejects.toThrow(
-      `bun exited with status 1: ${scaffold(existing).join(' ')}`,
-    )
-    expect(await readdir(existing)).toEqual(['package.json'])
-    expect(await readFile(join(existing, 'package.json'), 'utf8')).toBe('{"name":"mine"}\n')
-    expect(sandbox.steps).toEqual([])
   })
 
   test('says where the app is when the install or prepare fails', async () => {

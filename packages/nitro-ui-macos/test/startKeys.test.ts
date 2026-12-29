@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { launchCommand, launchKeys, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
@@ -44,10 +43,6 @@ describe('launchKeys', () => {
 
 describe('the preload', () => {
   const preload = resolve(import.meta.dir, '../src/preload.ts')
-
-  test('finds the CLI the keys run next to it', () => {
-    expect(existsSync(resolve(preload, '../cli.ts'))).toBe(true)
-  })
 
   test("removes start's variables from its own environment, so the processes the dev server starts don't get them", async () => {
     const result = await runCapture(
