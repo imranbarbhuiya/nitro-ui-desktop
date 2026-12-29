@@ -42,15 +42,6 @@ export function parseArch(value: string | undefined): BuildArch {
   throw new Error(`Unsupported architecture "${value}". Use "arm64" or "x86_64".`)
 }
 
-export function parseJobs(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined
-  const parsed = Number(value)
-  if (Number.isInteger(parsed) === false || parsed < 1) {
-    throw new Error(`Invalid --jobs value "${value}". Expected a positive integer.`)
-  }
-  return parsed
-}
-
 async function compileStaticFrameworkIncremental(options: {
   root: string
   frameworkSource: string

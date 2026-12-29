@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch } from '../src/arch'
-import { buildErrors, buildStamp, configureCommand, executablePath, parseJobs, stalePackages, symbolsProblem } from '../src/build'
+import { buildErrors, buildStamp, configureCommand, executablePath, stalePackages, symbolsProblem } from '../src/build'
 import { windowsConfigSchema } from '../src/config'
 import { UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS, WINUI_SOURCES } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
@@ -15,14 +15,11 @@ import { WINDOWS_APP_SDK_VERSION } from '../src/windowsAppSdk'
 const packageRoot = join(import.meta.dir, '..')
 
 describe('build options', () => {
-  test('take x64 or arm64, and positive job counts only', () => {
+  test('take x64 or arm64 only', () => {
     expect(parseArch('arm64')).toBe('arm64')
     expect(parseArch('ARM64')).toBe('arm64')
     expect(parseArch('x64')).toBe('x64')
     expect(() => parseArch('x86')).toThrow(/x64 and arm64/)
-    expect(parseJobs('6')).toBe(6)
-    expect(() => parseJobs('0')).toThrow(/--jobs/)
-    expect(() => parseJobs('two')).toThrow(/--jobs/)
   })
 
   test('a build directory is rebuilt from scratch when the packages it was built from changed', () => {

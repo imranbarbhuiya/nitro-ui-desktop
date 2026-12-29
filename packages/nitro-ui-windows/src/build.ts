@@ -48,15 +48,6 @@ export interface BuildResult {
   config: ResolvedWindowsConfig
 }
 
-export function parseJobs(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined
-  const parsed = Number(value)
-  if (Number.isInteger(parsed) === false || parsed < 1) {
-    throw new Error(`Invalid --jobs value "${value}". Expected a positive integer.`)
-  }
-  return parsed
-}
-
 export function configurationName(release: boolean): BuildConfiguration {
   return release ? 'Release' : 'Debug'
 }

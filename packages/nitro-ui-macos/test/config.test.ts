@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { fileExists } from '#tooling/files'
 import { runCapture } from '#tooling/run'
-import { parseJobs } from '../src/build'
 import {
   deriveBundleId,
   deriveProductName,
@@ -73,14 +72,6 @@ describe('macOS config validation', () => {
     expect(extractPackageMacOSVersion('/* .macOS(.v15) */\nplatforms: [.macOS(.v13)]')).toBe('13.0')
     expect(macOSVersionsMatch('13.0', '13.0.0')).toBe(true)
     expect(macOSVersionsMatch('13.0', '14.0')).toBe(false)
-  })
-
-  test('validates --jobs option', () => {
-    expect(parseJobs(undefined)).toBeUndefined()
-    expect(parseJobs('4')).toBe(4)
-    expect(() => parseJobs('0')).toThrow()
-    expect(() => parseJobs('-2')).toThrow()
-    expect(() => parseJobs('abc')).toThrow()
   })
 })
 

@@ -1,10 +1,9 @@
 #!/usr/bin/env bun
-import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isMissingFile } from '#tooling/files'
+import { appRoot, parseJobs, parsePort } from '#tooling/cliArguments'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
-import { parseArch, parseJobs } from './build'
+import { parseArch } from './build'
 
 const usage = `Usage: nitro-ui-macos <command> [options]
 
@@ -60,16 +59,6 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   macos: RUN_OPTIONS,
   test: ['skip-build', 'test-name-pattern', 'test-timeout', 'launch-timeout', 'reuse-servers', ...BUILD_OPTIONS],
   package: ['sign', 'notarize', 'output', 'no-dmg', ...BUILD_OPTIONS],
-}
-
-/** The app directory with symlinks resolved, so paths match the ones macOS reports for the running app. */
-function appRoot(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch (error) {
-    if (isMissingFile(error)) throw new Error(`Directory not found: ${path}`)
-    throw error
-  }
 }
 
 try {
@@ -153,14 +142,7 @@ try {
       }
       case 'start': {
         const { startMacOSDevServer } = await import('./start')
-        let port: number | undefined
-        if (values.port !== undefined) {
-          port = Number(values.port)
-          if (Number.isInteger(port) === false || port < 1 || port > 65535) {
-            throw new Error(`Invalid port "${values.port}". Expected an integer between 1 and 65535.`)
-          }
-        }
-        await startMacOSDevServer({ root: root, port: port, envFile: envFile })
+        await startMacOSDevServer({ root: root, port: parsePort(values.port), envFile: envFile })
         break
       }
       case 'build': {
