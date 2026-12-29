@@ -140,7 +140,7 @@ private actor NotificationCategoryStore {
   static let shared = NotificationCategoryStore()
   private static let identifierPrefix = "nitro.desktop.category."
 
-  private var lastUpdate: Task<Void, Never>?
+  private var lastUpdate: Task<Void, any Error>?
   /// Categories this process added recently. A request shown right away is briefly neither pending
   /// nor delivered after `add` returns, so these are kept even when the system does not list them.
   private static let recentCapacity = 32
@@ -169,20 +169,15 @@ private actor NotificationCategoryStore {
       }
     }
     let keep = Set(recentCategoryIDs)
-    let step = Task { () -> Result<Void, any Error> in
-      await previous?.value
+    let step = Task {
+      _ = await previous?.result
       if let category {
         await Self.replaceUnusedCategories(adding: category, keeping: keep)
       }
-      do {
-        try await UNUserNotificationCenter.current().add(request)
-        return .success(())
-      } catch {
-        return .failure(error)
-      }
+      try await UNUserNotificationCenter.current().add(request)
     }
-    lastUpdate = Task { _ = await step.value }
-    try await step.value.get()
+    lastUpdate = step
+    try await step.value
   }
 
   private static func replaceUnusedCategories(adding category: UNNotificationCategory, keeping recent: Set<String>) async {
