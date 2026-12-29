@@ -235,9 +235,9 @@ enum DesktopControlHelpers {
     return NSColor(rgba: packed)
   }
 
-  static func sfSymbol(_ name: String?, description: String? = nil) -> NSImage? {
+  static func sfSymbol(_ name: String?, description: String) -> NSImage? {
     guard let name, !name.isEmpty else { return nil }
-    return NSImage(systemSymbolName: name, accessibilityDescription: description ?? name)
+    return NSImage(systemSymbolName: name, accessibilityDescription: description)
   }
 
   /// Converts a JS number to an `Int`, or `nil` for NaN, infinities and values outside `Int`.
