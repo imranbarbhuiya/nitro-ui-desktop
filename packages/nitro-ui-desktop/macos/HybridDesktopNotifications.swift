@@ -47,7 +47,6 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
     if center.delegate !== self {
       center.delegate = self
     }
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
   }
 
   @MainActor

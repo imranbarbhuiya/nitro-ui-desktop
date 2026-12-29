@@ -79,7 +79,6 @@ private final class DesktopWindowRegistry {
   }
 
   func register(_ window: HybridDesktopWindow, nativeWindow: NSWindow) {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     openWindows[window.id] = window
     trackedWeakWindows.append(WeakNSWindowBox(nativeWindow))
     pruneWeak()

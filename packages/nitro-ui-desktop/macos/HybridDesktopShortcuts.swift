@@ -106,7 +106,6 @@ private final class DesktopShortcutsManager {
   }
 
   private func ensureEventHandlerInstalled() throws {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     guard eventHandlerRef == nil else { return }
     var eventSpec = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard),

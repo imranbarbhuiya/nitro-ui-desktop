@@ -100,7 +100,7 @@ final class DesktopLifecycleCoordinator {
 
   private init() {}
 
-  func ensureInstalled() {
+  private func ensureInstalled() {
     guard !installed, let host = NSApp?.delegate as? any NitroDesktopHostDelegate else {
       return
     }

@@ -33,7 +33,6 @@ private final class DesktopAppState {
   /// Routes open-URL and quit events from the app delegate here; throws without a host delegate.
   func installHostHandlers(for feature: String) throws {
     let host = try DesktopLifecycleCoordinator.requireHost(for: feature)
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     guard !hostHandlersInstalled else { return }
     hostHandlersInstalled = true
     host.openURLsHandler = { [weak self] urls in
@@ -352,7 +351,6 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func requestSingleInstanceLock(lockName: String) throws -> Bool {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     return try DesktopAppState.shared.requestSingleInstanceLock(lockName: lockName)
   }
 
@@ -361,7 +359,6 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnSecondInstanceListener(listener: any Callback<[String], Void>) throws -> DesktopSubscription {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     let token = UUID()
     DesktopAppState.shared.secondInstanceListeners[token] = listener
     return DesktopSubscription(remove: .native {
@@ -463,7 +460,6 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnScreensChangedListener(listener: any Callback<[DisplayInfo], Void>) throws -> DesktopSubscription {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     DesktopAppState.shared.ensureScreenObserver()
     let token = UUID()
     DesktopAppState.shared.screenListeners[token] = listener
@@ -473,7 +469,6 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnPowerEventListener(listener: any Callback<PowerEventType, Void>) throws -> DesktopSubscription {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     DesktopAppState.shared.ensurePowerObservers()
     let token = UUID()
     DesktopAppState.shared.powerListeners[token] = listener
