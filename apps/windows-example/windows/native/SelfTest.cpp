@@ -3162,11 +3162,8 @@ private:
     // The long press just before does not count as a first tap.
     const double taps = probeNumber("gestures.cardTaps");
     const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
-    auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-    auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-    script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
     const std::string name = "gestures: a double tap on the card fires numberOfTapsRequired 2 once, and the one-tap recognizer twice";
-    gestureStep(name, std::move(script), [this, done] { checkTapWaitsForDoubleTap(done); }, [this, name, taps, doubleTaps](Done next) {
+    gestureStep(name, doubleTapAt(*gestureCard()), [this, done] { checkTapWaitsForDoubleTap(done); }, [this, name, taps, doubleTaps](Done next) {
       waitUntil([taps] { return probeNumber("gestures.cardTaps") == taps + 2; }, [this, next, name, taps, doubleTaps](bool met) {
         record(name, met && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
                format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps, probeNumber("gestures.cardDoubleTaps")) +
@@ -3195,11 +3192,8 @@ private:
           checkDoubleTapAround([this, done] { checkTapTouch(done); });
         });
       };
-      auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-      auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-      script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
       const std::string name = "gestures: a tap that requires the double tap to fail does not fire on a double tap";
-      gestureStep(name, std::move(script), finish, [this, name, taps, doubleTaps, error, finish](Done) {
+      gestureStep(name, doubleTapAt(*gestureCard()), finish, [this, name, taps, doubleTaps, error, finish](Done) {
         afterTapRun([this, name, taps, doubleTaps, error, finish] {
           record(name, error.empty() && probeNumber("gestures.cardTaps") == taps && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
                  error + format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps,
