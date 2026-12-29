@@ -77,6 +77,34 @@ const folders = ['Inbox', 'Work', 'Personal', 'Travel']
 
 const dayGroups = ['Today', 'Yesterday', 'Earlier This Week', 'Last Week', 'Earlier This Month']
 
+function messageText(i: number) {
+  return {
+    sender: senders[i % senders.length] ?? 'Amina Patel',
+    subject: subjects[i % subjects.length] ?? 'Design review notes',
+    preview: previews[i % previews.length] ?? '',
+    folder: folders[i % folders.length] ?? 'Inbox',
+  }
+}
+
+function messageItem(i: number): ListItem<InboxListTypes> {
+  const { sender, subject, preview, folder } = messageText(i)
+  const minute = String(i % 60).padStart(2, '0')
+  const hour = String(8 + (Math.floor(i / 60) % 12)).padStart(2, '0')
+  return {
+    key: `msg-${i}`,
+    type: 'message',
+    data: {
+      avatarIndex: i % 24,
+      sender: sender,
+      subject: subject,
+      preview: preview,
+      timestamp: `${hour}:${minute}`,
+      unread: i < 12 || i % 17 === 0,
+      folder: folder,
+    },
+  }
+}
+
 function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
   const normalized = query.trim().toLowerCase()
   const items: ListItem<InboxListTypes>[] = []
@@ -100,25 +128,7 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
           },
         })
       } else {
-        const sender = senders[i % senders.length] ?? 'Amina Patel'
-        const subject = subjects[i % subjects.length] ?? 'Design review notes'
-        const preview = previews[i % previews.length] ?? ''
-        const folder = folders[i % folders.length] ?? 'Inbox'
-        const minute = String(i % 60).padStart(2, '0')
-        const hour = String(8 + (Math.floor(i / 60) % 12)).padStart(2, '0')
-        items.push({
-          key: `msg-${i}`,
-          type: 'message',
-          data: {
-            avatarIndex: i % 24,
-            sender: sender,
-            subject: subject,
-            preview: preview,
-            timestamp: `${hour}:${minute}`,
-            unread: i < 12 || i % 17 === 0,
-            folder: folder,
-          },
-        })
+        items.push(messageItem(i))
       }
     }
     return items
@@ -129,27 +139,10 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
     if (i % 50 === 0) {
       continue
     }
-    const sender = senders[i % senders.length] ?? 'Amina Patel'
-    const subject = subjects[i % subjects.length] ?? 'Design review notes'
-    const preview = previews[i % previews.length] ?? ''
-    const folder = folders[i % folders.length] ?? 'Inbox'
+    const { sender, subject, preview, folder } = messageText(i)
     const haystack = `${sender} ${subject} ${preview} ${folder}`.toLowerCase()
     if (haystack.includes(normalized)) {
-      const minute = String(i % 60).padStart(2, '0')
-      const hour = String(8 + (Math.floor(i / 60) % 12)).padStart(2, '0')
-      items.push({
-        key: `msg-${i}`,
-        type: 'message',
-        data: {
-          avatarIndex: i % 24,
-          sender: sender,
-          subject: subject,
-          preview: preview,
-          timestamp: `${hour}:${minute}`,
-          unread: i < 12 || i % 17 === 0,
-          folder: folder,
-        },
-      })
+      items.push(messageItem(i))
       matches += 1
     }
   }
