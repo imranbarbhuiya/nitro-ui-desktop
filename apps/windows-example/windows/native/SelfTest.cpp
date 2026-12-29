@@ -15394,6 +15394,13 @@ private:
     });
   }
 
+  /** `then` after the tasks queued on the UI thread so far. Polled, which leaves an event that must not come time to arrive. */
+  void afterQueuedTasks(std::function<void(bool)> then) {
+    auto settled = std::make_shared<bool>(false);
+    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
+    waitUntil([settled] { return *settled; }, std::move(then));
+  }
+
   /**
    Composing keystrokes, simulated (no IME is installed): each reaches text listeners once, then selection listeners,
    both with its marked range, as on iOS. `textFirst` raises each keystroke's TextChanged before its
@@ -15415,19 +15422,14 @@ private:
         name->compositionChanged(0, length);
         name->textChanged();
       }
-      // Any task the keystroke queued runs before this one.
-      auto settled = std::make_shared<bool>(false);
-      margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-      waitUntil([settled] { return *settled; }, [next](bool) { next(); });
+      afterQueuedTasks([next](bool) { next(); });
     };
     keystroke(L"k", 1, [this, name, keystroke, started, since, then] {
       const std::string first = probeString("input.nameEvents");
       keystroke(L"ka", 2, [this, name, started, first, since, then] {
         const std::string second = probeString("input.nameEvents");
         name->compositionEnded();
-        auto settled = std::make_shared<bool>(false);
-        margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-        waitUntil([settled] { return *settled; }, [started, first, second, since, then](bool) { then(since(first, started), since(second, first)); });
+        afterQueuedTasks([started, first, second, since, then](bool) { then(since(first, started), since(second, first)); });
       });
     });
   }
@@ -15455,16 +15457,10 @@ private:
     name->native().textBox.Text(L"k");
     name->textChanged();
     const std::string held = probeString("input.nameEvents").substr(before.size());
-    auto settled = std::make_shared<bool>(false);
-    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-    waitUntil([settled] { return *settled; }, [this, done, name, original, before, held](bool) {
+    afterQueuedTasks([this, done, name, original, before, held](bool) {
       const std::string after = probeString("input.nameEvents").substr(before.size());
-      size_t texts = 0;
-      for (size_t at = after.find("text "); at != std::string::npos; at = after.find("text ", at + 1)) {
-        ++texts;
-      }
       record("input: a composing keystroke with no TextCompositionChanged after it is reported once, from a queued task",
-             held.empty() && after.rfind("text 0-0;", 0) == 0 && texts == 1, "during the event \"" + held + "\", after the queued task \"" + after + "\"");
+             held.empty() && after.rfind("text 0-0;", 0) == 0 && occurrences(after, "text ") == 1, "during the event \"" + held + "\", after the queued task \"" + after + "\"");
       name->compositionEnded();
       name->setText(original);
       checkInputComposition(done, name);
@@ -15485,9 +15481,7 @@ private:
     name->compositionChanged(0, 1);
     name->compositionEnded();
     // compositionEnded applies a queued setText from a UI-thread task: this one runs after it.
-    auto settled = std::make_shared<bool>(false);
-    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-    waitUntil([settled] { return *settled; }, [this, done, name, original](bool met) {
+    afterQueuedTasks([this, done, name, original](bool met) {
       const auto text = name->getText();
       record("input: setText with the text a composition shows is not applied again when the composition ends", met && text == "\xe4\xbd\xa0",
              "text \"" + text + "\" after the composition" + waited(met));
