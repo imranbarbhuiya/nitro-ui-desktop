@@ -3,7 +3,7 @@ import { runtimeFirst, runtimeFirstOptionsSchema } from '#tooling/runtimeFirst'
 import { packageRoot } from './packageDirectory'
 
 /**
- * The bundler plugin factory `bundleWorker.ts` lists ahead of the app's own plugins: it makes the bundle run
+ * The bundler plugin factory the build's bundle worker lists ahead of the app's own plugins: it makes the bundle run
  * `nitro-ui-runtime` before anything else the entry imports (see `runtimeFirst` in the shared tooling). With a dev
  * server the dev client does that; a bundle built without one, Debug or Release, needs the plugin.
  */

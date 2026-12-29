@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { bundleWorkerCommand } from '#tooling/bundle'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import type { WidgetDeclaration } from '#tooling/widgetSource'
@@ -590,43 +591,25 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   await mkdir(bundleDir, { recursive: true })
 
   const bundlerDir = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
-  const preloadPath = resolve(import.meta.dir, 'preload.ts')
-  const workerPath = resolve(import.meta.dir, 'bundleWorker.ts')
-  const entryPath = resolve(root, config.entry)
   const assetCatalogPath = join(bundleDir, 'NitroUIImages.xcassets')
 
   const bundleResourceName = release ? 'main.hbc' : 'main.js'
   const bundleFile = join(bundleDir, bundleResourceName)
-  const frameworkSource = release ? join(bundleDir, 'NitroUIFramework.c') : undefined
-  // Kept next to the bundle, outside the app, like the iOS build keeps it in DERIVED_FILE_DIR.
-  const sourceMapFile = release ? join(bundleDir, 'main.hbc.map') : undefined
+  // The source map is kept next to the bundle, outside the app, like the iOS build keeps it in DERIVED_FILE_DIR.
+  const releaseOutputs = release ? { frameworkSource: join(bundleDir, 'NitroUIFramework.c'), sourceMap: join(bundleDir, 'main.hbc.map') } : undefined
 
-  const workerArgs = [
-    process.execPath,
-    '--preload',
-    preloadPath,
-    workerPath,
-    '--bundler',
-    bundlerDir,
-    '--mode',
-    configuration,
-    '--entry',
-    entryPath,
-    '--output',
-    bundleFile,
-    '--asset-catalog',
-    assetCatalogPath,
-    '--react-compiler',
-    String(config.reactCompiler),
-    '--root',
-    resolve(root),
-    '--plugins',
-    JSON.stringify(config.bundlerPlugins),
-  ]
-  if (options.envFile !== undefined) workerArgs.push('--env-file', options.envFile)
-  if (frameworkSource !== undefined && sourceMapFile !== undefined) {
-    workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', sourceMapFile)
-  }
+  const bundleCommand = bundleWorkerCommand({
+    cli: import.meta.dir,
+    bundler: bundlerDir,
+    root: resolve(root),
+    entry: resolve(root, config.entry),
+    output: bundleFile,
+    assetCatalog: assetCatalogPath,
+    reactCompiler: config.reactCompiler,
+    plugins: config.bundlerPlugins,
+    envFile: options.envFile,
+    release: releaseOutputs,
+  })
 
   const swiftBaseArgs = [
     'swift',
@@ -644,7 +627,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const binPath = runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
 
   try {
-    await run(workerArgs, {
+    await run(bundleCommand, {
       cwd: root,
       verbose: verbose,
       env: {
@@ -663,10 +646,10 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     swiftBuildArgs.push('-j', String(options.jobs))
   }
   swiftBuildArgs.push('--product', config.product)
-  if (frameworkSource !== undefined) {
+  if (releaseOutputs !== undefined) {
     const objectFile = await compileStaticFrameworkIncremental({
       root: root,
-      frameworkSource: frameworkSource,
+      frameworkSource: releaseOutputs.frameworkSource,
       objectFile: join(bundleDir, `NitroUIFramework-${arch}.o`),
       flagsStampPath: join(bundleDir, `NitroUIFramework-${arch}.flags`),
       arch: arch,

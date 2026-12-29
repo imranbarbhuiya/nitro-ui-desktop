@@ -4,6 +4,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join, resolve, sep, win32 } from 'node:path'
 import { z } from 'zod'
+import { bundleWorkerCommand } from '#tooling/bundle'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
@@ -381,36 +382,22 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   await mkdir(bundleDirectory, { recursive: true })
   const bundlerDirectory = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
   const bundleFile = join(bundleDirectory, options.release ? 'main.hbc' : 'main.js')
-  const frameworkSource = options.release ? join(bundleDirectory, 'NitroUIFramework.c') : undefined
+  const releaseOutputs = options.release ? { frameworkSource: join(bundleDirectory, 'NitroUIFramework.c'), sourceMap: join(bundleDirectory, 'main.hbc.map') } : undefined
   // The long spelling of the app folder: a module reached through a link resolves to it, and the bundler tells modules
   // apart by path, so an 8.3 short spelling (a project under a temp folder, say) would bundle such a module twice.
   const appRoot = realpathSync.native(resolve(root))
-  const workerArgs = [
-    process.execPath,
-    '--preload',
-    resolve(import.meta.dir, 'preload.ts'),
-    resolve(import.meta.dir, 'bundleWorker.ts'),
-    '--bundler',
-    bundlerDirectory,
-    '--mode',
-    lower,
-    '--entry',
-    resolve(appRoot, config.entry),
-    '--output',
-    bundleFile,
-    '--asset-catalog',
-    join(bundleDirectory, 'assets'),
-    '--react-compiler',
-    String(config.reactCompiler),
-    '--root',
-    appRoot,
-    '--plugins',
-    JSON.stringify(config.bundlerPlugins),
-  ]
-  if (options.envFile !== undefined) workerArgs.push('--env-file', options.envFile)
-  if (frameworkSource !== undefined) {
-    workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', join(bundleDirectory, 'main.hbc.map'))
-  }
+  const bundleCommand = bundleWorkerCommand({
+    cli: import.meta.dir,
+    bundler: bundlerDirectory,
+    root: appRoot,
+    entry: resolve(appRoot, config.entry),
+    output: bundleFile,
+    assetCatalog: join(bundleDirectory, 'assets'),
+    reactCompiler: config.reactCompiler,
+    plugins: config.bundlerPlugins,
+    envFile: options.envFile,
+    release: releaseOutputs,
+  })
   const bundlerEnvironment = {
     ...withoutCertPassword(process.env),
     NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDirectory,
@@ -418,7 +405,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
   }
   const bundleStarted = performance.now()
-  await run(workerArgs, { cwd: root, verbose: verbose, env: bundlerEnvironment })
+  await run(bundleCommand, { cwd: root, verbose: verbose, env: bundlerEnvironment })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
   const widgetBundle = join(outputDirectory, widgetBundleName(options.release))
@@ -446,7 +433,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     python: python,
     outputDirectory: outputDirectory,
     bundleFile: bundleFile,
-    frameworkSource: frameworkSource,
+    frameworkSource: releaseOutputs?.frameworkSource,
     symbolsDirectory: options.symbols,
     arch: arch,
   })

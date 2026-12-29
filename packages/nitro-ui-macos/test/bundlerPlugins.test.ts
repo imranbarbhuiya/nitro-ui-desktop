@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { runCapture } from '#tooling/run'
+import { runBundleWorker } from '../../desktop-tooling/test/runBundleWorker'
 import { readOptionalAppConfig } from '../src/config'
 import { packageRoot } from '../src/packageDirectory'
 
@@ -24,7 +25,6 @@ describe('bundler plugins from app.json', () => {
   test('the build worker runs them in the macOS bundle, with their options', async () => {
     const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-build-'))
     try {
-      const bundlerDir = packageDirectory('nitro-ui-bundler', [packageRoot()])
       const coreDir = packageDirectory('nitro-ui-core', [packageRoot()])
       await mkdir(join(root, 'node_modules'), { recursive: true })
       await symlink(coreDir, join(root, 'node_modules/nitro-ui-core'))
@@ -52,31 +52,13 @@ export const os = Platform.OS
 export const fromPlugin = greeting
 `,
       )
-      const output = join(root, 'bundle.js')
-      const result = await runCapture(
-        [
-          process.execPath,
-          '--preload',
-          resolve(import.meta.dir, '../src/preload.ts'),
-          resolve(import.meta.dir, '../src/bundleWorker.ts'),
-          '--bundler', bundlerDir,
-          '--mode', 'debug',
-          '--entry', entry,
-          '--output', output,
-          '--asset-catalog', join(root, 'Images.xcassets'),
-          '--react-compiler', 'false',
-          '--root', root,
-          '--plugins', JSON.stringify([['./greeting.ts', { text: 'hello from a plugin' }]]),
-        ],
-        {
-          cwd: packageRoot(),
-          env: { ...process.env, NITRO_UI_MACOS_BUNDLER_DIRECTORY: bundlerDir },
-        },
-      )
-      if (result.exitCode !== 0) {
-        throw new Error(`bundleWorker failed (${result.exitCode}):\n${result.stdout}\n${result.stderr}`)
-      }
-      const bundled = await Bun.file(output).text()
+      const bundled = await runBundleWorker({
+        cli: resolve(import.meta.dir, '../src'),
+        bundlerVariable: 'NITRO_UI_MACOS_BUNDLER_DIRECTORY',
+        root: root,
+        entry: entry,
+        plugins: [['./greeting.ts', { text: 'hello from a plugin' }]],
+      })
       expect(bundled).toContain('hello from a plugin')
       // The plugin sees the iOS build the macOS bundle is made from; Platform.OS still becomes 'macos'.
       expect(bundled).toContain('"platform": "ios"')
@@ -102,12 +84,15 @@ export function bundleStaticFramework(...args: unknown[]) {
 `,
       )
       const output = join(root, 'main.hbc')
+      const runtimeFirst = resolve(import.meta.dir, '../src/runtimeFirst.ts')
       const plugins = ['./a.ts', ['b', { verbose: true }]]
       const result = await runCapture(
+        // Without the CLI's preload: the stand-in needs none.
         [
           process.execPath,
-          resolve(import.meta.dir, '../src/bundleWorker.ts'),
+          resolve(import.meta.dir, '../../desktop-tooling/src/bundleWorker.ts'),
           '--bundler', bundlerDir,
+          '--runtime-first', runtimeFirst,
           '--mode', 'release',
           '--entry', join(root, 'app.ts'),
           '--output', output,
@@ -133,7 +118,7 @@ export function bundleStaticFramework(...args: unknown[]) {
         'ios',
         true,
         // `runtimeFirst` goes ahead of the app's plugins.
-        { root: root, entries: [[resolve(import.meta.dir, '../src/runtimeFirst.ts'), { entry: join(root, 'app.ts'), root: root }], ...plugins] },
+        { root: root, entries: [[runtimeFirst, { entry: join(root, 'app.ts'), root: root }], ...plugins] },
         join(root, 'main.hbc.map'),
         '.env.staging',
       ])
