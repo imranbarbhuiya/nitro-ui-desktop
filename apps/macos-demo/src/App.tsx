@@ -516,17 +516,6 @@ export function App() {
         onSearchChange={(itemId, text) => {
           if (itemId === 'search') {
             setSearchQuery(text)
-            if (text.trim() !== '' && activeScreen !== 'list') {
-              selectScreen('list')
-            }
-          }
-        }}
-        onSearchSubmit={(itemId, text) => {
-          if (itemId === 'search') {
-            setSearchQuery(text)
-            if (activeScreen !== 'list') {
-              selectScreen('list')
-            }
           }
         }}
       />
