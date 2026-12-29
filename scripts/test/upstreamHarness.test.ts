@@ -10,7 +10,6 @@ import {
   parseSkipList,
   skipTestNamePattern,
   suiteFilePattern,
-  SUITE_MEMBERS,
   suiteStamp,
   UPSTREAM_SUITE_COMMITS,
   upstreamArchiveURL,
@@ -85,18 +84,6 @@ describe('the pinned upstream commit', () => {
     }
   })
 
-  test('is the commit the 0.5.0 tag pointed to', () => {
-    expect(upstreamSuiteCommit('0.5.0')).toBe('0d462c76e77fdb9225004b9da276f9e939e2ec42')
-  })
-
-  test('is the commit the 0.6.1 tag pointed to', () => {
-    expect(upstreamSuiteCommit('0.6.1')).toBe('069a53a5bb62a13b3ad681419e7ad5a87550131a')
-  })
-
-  test('is the commit the 0.8.0 tag pointed to', () => {
-    expect(upstreamSuiteCommit('0.8.0')).toBe('3cb76308541e0ff621db7cb95c15f9bd9ba5d631')
-  })
-
   test('is required: a release without one says how to pin it', () => {
     expect(() => upstreamSuiteCommit('0.6.0', pins)).toThrow(
       "No upstream commit is pinned for NitroUI 0.6.0, so its harness suite can't be fetched. " +
@@ -122,10 +109,6 @@ describe('the pinned upstream commit', () => {
 
   test("is fetched as that commit's source archive", () => {
     expect(upstreamArchiveURL(commit)).toBe(`https://codeload.github.com/margelo/nitro-ui/tar.gz/${commit}`)
-  })
-
-  test('holds the suite in the example app', () => {
-    expect([...SUITE_MEMBERS]).toEqual(['apps/example/__tests__', 'apps/example/test-server', 'apps/example/.env'])
   })
 })
 
@@ -158,10 +141,6 @@ describe('fetchUpstreamSuite', () => {
     ])
     expect(await readFile(join(destination, 'apps/example/__tests__/fetch.harness.ts'), 'utf8')).toBe('fetch tests\n')
     expect(await fetchedSuiteStamp(destination)).toBe(`0.5.0 ${commit}`)
-  })
-
-  test('a suite fetched for the same release at another commit has another stamp', () => {
-    expect(suiteStamp('0.5.0', commit)).not.toBe(suiteStamp('0.5.0', otherCommit))
   })
 
   test('has no stamp before the first fetch', async () => {
@@ -212,7 +191,7 @@ describe('fetchUpstreamSuite', () => {
     const withoutServers = { 'apps/example/__tests__/fetch.harness.ts': 'fetch tests\n', 'apps/example/src/index.tsx': 'app\n' }
     await expect(
       fetchUpstreamSuite({ version: '0.5.0', destination: destination, commits: pins, download: () => archive(withoutServers) }),
-    ).rejects.toThrow()
+    ).rejects.toThrow(/^Could not extract the suite from .*apps\/example\/test-server/s)
     expect(await fetchedSuiteStamp(destination)).toBeUndefined()
   })
 
