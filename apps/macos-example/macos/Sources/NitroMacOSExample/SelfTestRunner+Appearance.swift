@@ -189,8 +189,6 @@ extension SelfTestRunner {
     return report
   }
 
-  /// NitroUI labels, native labels (outline rows), button titles, and segments that are on screen.
-  /// Liquid Glass is skipped: `cacheDisplay` cannot render it, so text on glass has no real backdrop here.
   /// Views later in drawing order than `view` whose frames overlap it, so a failing capture says what covers a label.
   private static func viewsDrawnAbove(_ view: NSView, in root: NSView) -> [String] {
     let target = view.convert(view.bounds, to: root)
@@ -213,6 +211,8 @@ extension SelfTestRunner {
     return found.isEmpty ? ["nothing"] : Array(found.prefix(12))
   }
 
+  /// NitroUI labels, native labels (outline rows), button titles, and segments that are on screen.
+  /// Liquid Glass is skipped: `cacheDisplay` cannot render it, so text on glass has no real backdrop here.
   private func readabilityTargets(in root: NSView) -> [ReadabilityTarget] {
     var targets: [ReadabilityTarget] = []
     func visit(_ view: NSView) {

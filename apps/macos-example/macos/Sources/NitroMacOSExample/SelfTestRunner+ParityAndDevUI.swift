@@ -17,7 +17,7 @@ extension SelfTestRunner {
     await runAccessibilityTreeAndKeyboardFocusChecks(window: window, contentView: contentView)
   }
 
-  // MARK: - 1. Window Splash Screen
+  // MARK: - Window Splash Screen
 
   private func runSplashScreenCheck(contentView: NSView) async {
     let showRes = evalJS("globalThis.__nitroParityBridge.showSplash('AppIcon')") ?? ""
@@ -44,7 +44,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 2. Keyboard.dismiss
+  // MARK: - Keyboard.dismiss
 
   private func runKeyboardDismissCheck(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Inputs", in: window, contentView: contentView) else { return }
@@ -90,7 +90,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 3. ListView Trackpad Pull-to-Refresh
+  // MARK: - ListView Trackpad Pull-to-Refresh
 
   private func runListPullToRefreshCheck(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:List", in: window, contentView: contentView) else { return }
@@ -117,7 +117,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 4 & 5. NavigationSharedElement, Sheet/Header Options & Animated Gradient/Shadow/Tint/Corner
+  // MARK: - NavigationSharedElement, Sheet/Header Options & Animated Gradient/Shadow/Tint/Corner
 
   private func runParityNavigationAndAnimationsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Parity", in: window, contentView: contentView) else { return }
@@ -264,7 +264,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 6. In-Process Accessibility Tree Dump & Keyboard Pressable Focus
+  // MARK: - In-Process Accessibility Tree Dump & Keyboard Pressable Focus
 
   private func collectAccessibilityRoles(from element: AnyObject, depth: Int = 0, out: inout [String]) {
     guard depth < 24 else { return }
@@ -356,7 +356,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - A5: Light & Dark Dev UI Captures (Debug only)
+  // MARK: - Light & Dark Dev UI Captures (Debug only)
 
   #if DEBUG
   private func sampleBackgroundLuminance(of view: NSView) -> Double {

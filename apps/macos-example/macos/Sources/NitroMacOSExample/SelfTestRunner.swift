@@ -149,7 +149,7 @@ final class SelfTestRunner {
 
     await runGalleryChecks()
 
-    // 9. Runtime reload & weak-ref leak verification (#7) — run after window/contentView locals are out of scope.
+    // Runs after runGalleryChecks returns, so no local keeps the window or content view alive.
     await runReloadLifecycleCheck()
     await runDesktopApiFixChecks()
 
@@ -173,7 +173,7 @@ final class SelfTestRunner {
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 
-    // 1. Parse and verify JS programmatic checks (Part A #1, #2, #3, #4, #6, #9, #10 + Part B Image/Fonts/Animator).
+    // Record the checks the app ran in JavaScript.
     if let checksText = findText(in: contentView, prefix: "NITRO_CHECKS:") {
       let jsonString = String(checksText.dropFirst("NITRO_CHECKS:".count))
       do {
@@ -206,23 +206,12 @@ final class SelfTestRunner {
       detail: "activeAnimationCount=\(remainingActiveAnims)"
     )
 
-    // 2. Counter screen: real NSEvent click, resize, close/reopen, implicit layer animation check (#8).
     await runCounterChecks(window: window, contentView: contentView)
-
-    // 3. Transforms & Text screen + Dark Appearance (#1 hit testing, #4 Text gestures, #9 Label dark mode).
     await runTransformsAndTextChecks(window: window, contentView: contentView)
-
-    // 4. ScrollView screen (vertical, nested horizontal, wheel forwarding).
     await runScrollViewChecks(window: window, contentView: contentView)
-
-    // 5. TextInput screen (single/multiline, filter, IME marked text + controlled setText, Edit menu, Tab order, Undo).
     await runTextInputChecks(window: window, contentView: contentView)
     await runNativeLayoutRequestChecks(window: window, contentView: contentView)
-
-    // 6. Images & Fonts screen.
     await runImagesAndFontsChecks(window: window, contentView: contentView)
-
-    // 7. Visuals & Animations screen (BoxShadows, MaskedView, Animator curve/spring/interruption).
     await runVisualsAndAnimationsChecks(window: window, contentView: contentView)
 
     // The entry imports `checks/earlyGlobals` ahead of nitro-ui-runtime; the runtime's globals must be there by then.
@@ -233,10 +222,7 @@ final class SelfTestRunner {
       detail: "console,setTimeout,fetch=\(earlyGlobals)"
     )
 
-    // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
     await runGesturesAndKeysChecks(window: window, contentView: contentView)
-
-    // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
     await runAccessibilityChecks(window: window, contentView: contentView)
     await runAccessibilityClientChecks(window: window, contentView: contentView)
     await runListChecks(window: window, contentView: contentView)
@@ -366,7 +352,7 @@ final class SelfTestRunner {
     }
   }
 
-  // MARK: - ListView Checks & 100k DisplayLink Benchmark
+  // MARK: - Quit & Close Policy
 
   private func runQuitAndClosePolicyTest(mode: String) async {
     guard let window = delegate.window, let contentView = window.contentView else {
@@ -462,6 +448,8 @@ final class SelfTestRunner {
       exit(1)
     }
   }
+
+  // MARK: - ListView Checks & 100k DisplayLink Benchmark
 
   private func currentPhysFootprintMB() -> Double {
     var info = task_vm_info_data_t()
@@ -1161,7 +1149,7 @@ final class SelfTestRunner {
 
     await runTrackpadNestedScrollViewChecks(window: window, contentView: contentView)
     await runDeferredScrollLabelChecks(window: window, contentView: contentView)
-    await runLabelCacheAndRTLChecks(window: window, contentView: contentView)
+    await runLabelRedrawCheck(window: window, contentView: contentView)
     await runScrollViewScrollEventChecks(window: window, contentView: contentView)
   }
 
@@ -1456,7 +1444,7 @@ final class SelfTestRunner {
     )
   }
 
-  private func runLabelCacheAndRTLChecks(window: NSWindow, contentView: NSView) async {
+  private func runLabelRedrawCheck(window: NSWindow, contentView: NSView) async {
     // Verify single-line fixed-width text updates still redraw even when NLMarkDirty is skipped.
     _ = evalJS("globalThis.__nitroScrollBridge.setMode('direct'); 'ok'")
     await sleepMs(60)
