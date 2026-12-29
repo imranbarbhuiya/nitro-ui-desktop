@@ -14114,25 +14114,32 @@ private:
            detail + format("center shows %.1f points wide", centerWidth));
 
     // Tint: every visible pixel is the tint color (#00c000) at its own alpha.
-    auto* tint = taggedImage("img:tint");
-    size_t visible = 0;
-    size_t wrong = 0;
-    if (tint != nullptr) {
-      const auto pixels = shownPixels(*tint);
+    struct Tinted {
+      size_t visible = 0;
+      size_t opaque = 0;
+      size_t wrong = 0;
+    };
+    const auto tintedPixels = [](HybridImageView* view) {
+      Tinted tinted;
+      const auto pixels = view == nullptr ? std::vector<uint8_t>{} : shownPixels(*view);
       for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
         const int alpha = pixels[index + 3];
         if (alpha == 0) {
           continue;
         }
-        visible++;
+        tinted.visible++;
+        tinted.opaque += alpha == 255 ? 1 : 0;
         const int green = (0xc0 * alpha + 127) / 255;
         if (pixels[index] != 0 || pixels[index + 2] != 0 || std::abs(pixels[index + 1] - green) > 1) {
-          wrong++;
+          tinted.wrong++;
         }
       }
-    }
-    record("images: a tint color paints every visible pixel of the image", tint != nullptr && tint->hasLoadedImage() && visible > 0 && wrong == 0,
-           format("%zu visible pixels, %zu not the tint", visible, wrong));
+      return tinted;
+    };
+    auto* tint = taggedImage("img:tint");
+    const auto inlineTint = tintedPixels(tint);
+    record("images: a tint color paints every visible pixel of the image", tint != nullptr && tint->hasLoadedImage() && inlineTint.visible > 0 && inlineTint.wrong == 0,
+           format("%zu visible pixels, %zu not the tint", inlineTint.visible, inlineTint.wrong));
 
     auto* shadow = taggedImage("img:shadow");
     record("images: drop shadows draw one Composition shadow each", shadow != nullptr && shadow->hasLoadedImage() && shadow->shadowCount() == 2,
@@ -14160,24 +14167,10 @@ private:
     record("images: nothing was made outside the app's folders through the junction", extras.empty(), extras.empty() ? "nothing" : joined(extras));
 
     // An 800x600 image at its original size, tinted on the thread pool (over 512x512 pixels).
-    auto* bigTint = taggedImage("img:bigTint");
-    size_t tintVisible = 0;
-    size_t tintWrong = 0;
-    if (bigTint != nullptr) {
-      const auto pixels = shownPixels(*bigTint);
-      for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
-        if (pixels[index + 3] == 0) {
-          continue;
-        }
-        tintVisible++;
-        if (pixels[index] != 0 || pixels[index + 2] != 0 || std::abs(pixels[index + 1] - 0xc0) > 1) {
-          tintWrong++;
-        }
-      }
-    }
+    const auto poolTint = tintedPixels(taggedImage("img:bigTint"));
     record("images: an image over 512x512 pixels is tinted on the thread pool, every pixel",
-           loaded("img:bigTint") && shownSize("img:bigTint") == std::pair<uint32_t, uint32_t>{800, 600} && tintVisible == 800 * 600 && tintWrong == 0,
-           format("bitmap %s, %zu visible pixels, %zu not the tint", sizeText(shownSize("img:bigTint")).c_str(), tintVisible, tintWrong));
+           loaded("img:bigTint") && shownSize("img:bigTint") == std::pair<uint32_t, uint32_t>{800, 600} && poolTint.opaque == 800 * 600 && poolTint.wrong == 0,
+           format("bitmap %s, %zu opaque pixels, %zu not the tint", sizeText(shownSize("img:bigTint")).c_str(), poolTint.opaque, poolTint.wrong));
     record("images: a loader's TIFF with EXIF orientation 6 shows turned (64x32 stored, 32x64 shown)",
            loaded("img:exif") && shownSize("img:exif") == std::pair<uint32_t, uint32_t>{32, 64}, "bitmap " + sizeText(shownSize("img:exif")));
   }
