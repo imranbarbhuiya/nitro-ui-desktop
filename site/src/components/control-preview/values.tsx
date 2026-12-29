@@ -192,6 +192,10 @@ export function StepperPreview() {
 							aria-label={direction === 1 ? 'Increment' : 'Decrement'}
 							disabled={props.disabled}
 							key={direction}
+							// A click without a pointer comes from the keyboard or assistive technology.
+							onClick={(event) => {
+								if (event.detail === 0) stepBy(direction);
+							}}
 							onPointerCancel={stop}
 							onPointerDown={(event) => {
 								event.currentTarget.setPointerCapture(event.pointerId);
