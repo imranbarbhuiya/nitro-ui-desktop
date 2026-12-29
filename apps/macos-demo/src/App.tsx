@@ -11,7 +11,6 @@ import {
   createSplitNavigator,
   NavigationContainer,
   useSplitView,
-  type SplitNavigationProp,
 } from 'nitro-ui-navigation'
 import {
   Appearance,
@@ -37,7 +36,7 @@ type ScreenId = 'home' | 'list' | 'controls' | 'glass' | 'input' | 'desktop' | '
 
 type LabSplitParams = {
   Sidebar: undefined
-  Detail: { screen: ScreenId }
+  Detail: undefined
 }
 
 const Split = createSplitNavigator<LabSplitParams>()
@@ -62,18 +61,15 @@ const screenOrder: readonly { id: ScreenId; key: string }[] = [
 ]
 
 function SidebarView({
-  navigation,
   activeScreen,
   inboxBadge,
   onSelectScreen,
   onBindSplitActions,
 }: {
-  navigation: SplitNavigationProp<LabSplitParams, 'Sidebar'>
   activeScreen: ScreenId
   inboxBadge: string
   onSelectScreen: (screen: ScreenId) => void
   onBindSplitActions: (actions: {
-    navigateTo: (screen: ScreenId) => void
     toggleSidebar: () => void
     toggleInspector: () => void
   }) => void
@@ -81,17 +77,8 @@ function SidebarView({
   const splitView = useSplitView()
   const safeAreaInsets = useSafeAreaInsets()
 
-  const navigateTo = useCallback(
-    (screen: ScreenId) => {
-      onSelectScreen(screen)
-      navigation.showDetail('Detail', { screen: screen })
-    },
-    [navigation, onSelectScreen],
-  )
-
   useEffect(() => {
     onBindSplitActions({
-      navigateTo: navigateTo,
       toggleSidebar: () => {
         if (splitView.displayMode === 'detailOnly') {
           splitView.showSidebar()
@@ -107,7 +94,7 @@ function SidebarView({
         }
       },
     })
-  }, [navigateTo, onBindSplitActions, splitView])
+  }, [onBindSplitActions, splitView])
 
   const sidebarItems = useMemo<SourceListItem[]>(
     () => [
@@ -140,7 +127,7 @@ function SidebarView({
             id === 'input' ||
             id === 'desktop'
           ) {
-            navigateTo(id)
+            onSelectScreen(id)
           }
         }}
         layout={{ flex: 1 }}
@@ -268,7 +255,6 @@ export function App() {
   const theme = getDemoTheme(systemScheme)
 
   const splitActionsRef = useRef({
-    navigateTo: (_screen: ScreenId) => {},
     toggleSidebar: () => {},
     toggleInspector: () => {},
   })
@@ -276,11 +262,6 @@ export function App() {
   const applyAppearance = useCallback((next: ColorSchemeOverride) => {
     setAppearanceMode(next)
     Appearance.setColorScheme(next)
-  }, [])
-
-  const selectScreen = useCallback((screen: ScreenId) => {
-    setActiveScreen(screen)
-    splitActionsRef.current.navigateTo(screen)
   }, [])
 
   const installAppMenus = useCallback(() => {
@@ -308,7 +289,7 @@ export function App() {
               label: screenTitles[id],
               shortcut: `Cmd+${key}`,
               onClick: () => {
-                selectScreen(id)
+                setActiveScreen(id)
               },
             })),
             { id: 'view-sep-1', type: 'separator' as const },
@@ -369,7 +350,7 @@ export function App() {
       ],
       { mergeDefaultEditMenu: true },
     )
-  }, [applyAppearance, selectScreen])
+  }, [applyAppearance])
 
   useEffect(() => {
     installAppMenus()
@@ -378,14 +359,14 @@ export function App() {
   useEffect(() => {
     const subscriptions = screenOrder.map((entry) =>
       controller.addOnKeyPressedListener(entry.key, ['command'], () => {
-        selectScreen(entry.id)
+        setActiveScreen(entry.id)
       }),
     )
     if (isCaptureRun()) {
       // The capture run (`DemoAutopilot`) sends Cmd+0 to show the control stage.
       subscriptions.push(
         controller.addOnKeyPressedListener('0', ['command'], () => {
-          selectScreen('captures')
+          setActiveScreen('captures')
         }),
       )
     }
@@ -394,7 +375,7 @@ export function App() {
         sub.remove()
       }
     }
-  }, [controller, selectScreen])
+  }, [controller])
 
   const appearanceSegmentIndex =
     appearanceMode === 'light' ? 0 : appearanceMode === 'dark' ? 1 : 2
@@ -498,9 +479,8 @@ export function App() {
           }
         >
           <Split.Screen name="Sidebar" options={{ title: 'Desktop Lab' }}>
-            {({ navigation }) => (
+            {() => (
               <SidebarView
-                navigation={navigation}
                 activeScreen={activeScreen}
                 inboxBadge={inboxBadge}
                 onSelectScreen={setActiveScreen}
@@ -512,9 +492,6 @@ export function App() {
           </Split.Screen>
           <Split.Screen
             name="Detail"
-            // `DetailHost` switches screens itself, so every screen shares one route. A second route would remount it.
-            getId={() => 'detail'}
-            initialParams={{ screen: 'home' }}
             options={{
               title: screenTitles[activeScreen],
               inspectorTitle: 'Inspector',
@@ -539,7 +516,7 @@ export function App() {
                   setSearchQuery('')
                 }}
                 onMatchCountChange={setInboxMatchCount}
-                onSelectScreen={selectScreen}
+                onSelectScreen={setActiveScreen}
                 onRestoreAppMenu={installAppMenus}
               />
             )}
