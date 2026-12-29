@@ -31,12 +31,8 @@ export function isSupportedSwiftVersion(version: SwiftVersion): boolean {
   return version.minor >= MINIMUM_SWIFT_MINOR
 }
 
-interface MacOSToolchain {
-  swiftVersion: SwiftVersion
-  sdkVersion: string
-}
-
-export async function verifyMacOSToolchain(cwd: string): Promise<MacOSToolchain> {
+/** Checks that Xcode's macOS SDK and Swift are new enough. Returns the SDK's version. */
+export async function verifyMacOSToolchain(cwd: string): Promise<string> {
   if (process.platform !== 'darwin') {
     throw new Error('nitro-ui-macos native builds require macOS with Xcode and Swift 6.4 or newer.')
   }
@@ -76,5 +72,5 @@ export async function verifyMacOSToolchain(cwd: string): Promise<MacOSToolchain>
     )
   }
 
-  return { swiftVersion: parsed, sdkVersion: sdkVersion }
+  return sdkVersion
 }

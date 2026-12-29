@@ -181,7 +181,6 @@ export interface ResolvedMacOSConfig extends MacOSConfig {
   bundlerPlugins: BundlerPluginEntry[]
   modules: string[]
   iosProject: string
-  iosScheme: string
   /** app.json's `harness.servers`, which `test` starts for the run. */
   harnessServers: HarnessServer[]
   /** app.json's `widgets`, the directory with the app's `*.widget.tsx` files. */
@@ -275,7 +274,6 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     modules: appConfig.modules,
     nativeModules: macConfig.nativeModules,
     iosProject: appConfig.ios.project,
-    iosScheme: appConfig.ios.scheme,
     harnessServers: appConfig.harness.servers,
     widgets: appConfig.widgets,
     scheme: appConfig.scheme,

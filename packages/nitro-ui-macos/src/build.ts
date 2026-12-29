@@ -607,7 +607,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const configuration: BuildConfiguration = release ? 'release' : 'debug'
   const arch = options.arch ?? defaultArch()
 
-  const toolchain = await verifyMacOSToolchain(root)
+  const sdkVersion = await verifyMacOSToolchain(root)
   const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false, envFile: options.envFile })
   const { config, nativeDirectory, widgets } = prepared
   const bundleInputs = await resolveBundleInputs(root, config)
@@ -751,7 +751,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     root: root,
     binary: executablePath,
     minimumMacOS: config.minimumMacOS,
-    sdkVersion: toolchain.sdkVersion,
+    sdkVersion: sdkVersion,
     verbose: verbose,
   })
   if (release) {
@@ -795,7 +795,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
       bundleFile: await bundleWidgets({ root: root, config: config, release: release, directory: bundleDir, envFile: options.envFile }),
       bundleDir: bundleDir,
       contentsDir: contentsDir,
-      sdkVersion: toolchain.sdkVersion,
+      sdkVersion: sdkVersion,
       release: release,
       identity: options.signIdentity,
       verbose: verbose,

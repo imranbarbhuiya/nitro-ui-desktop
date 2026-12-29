@@ -72,7 +72,6 @@ interface NativeModuleOverrides {
 export interface SkippedMacModule {
   packageName: string
   name: string
-  directory: string
   reason: string
 }
 
@@ -338,7 +337,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: 'excluded in macos/config.json',
       })
       continue
@@ -373,7 +371,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: 'no Package.swift found',
       })
       continue
@@ -384,7 +381,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: 'Package.swift does not declare macOS support. To try it anyway, add it to nativeModules.include in macos/config.json',
       })
       continue
@@ -396,7 +392,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: `${relative(directory, iosImport.file)} imports ${iosImport.framework}, which macOS doesn't have`,
       })
       continue

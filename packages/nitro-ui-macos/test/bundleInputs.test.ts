@@ -19,7 +19,6 @@ const baseConfig: ResolvedMacOSConfig = {
   bundlerPlugins: [],
   modules: [],
   iosProject: 'ios/NitroUI.xcodeproj',
-  iosScheme: 'NitroUI',
   harnessServers: [],
   widgets: 'widgets',
 }
