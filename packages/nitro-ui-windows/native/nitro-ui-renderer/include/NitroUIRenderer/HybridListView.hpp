@@ -321,8 +321,8 @@ private:
   void disposeCells();
   void updateContentSize();
   /**
-   In a pass a native view asked for, after a row it resized: the content's size and the rows that have cells follow at
-   once. Rows that come into view are rendered in a queued task, as a pass must not call into JS.
+   In a pass a native view asked for, after a row it resized: the rows that have cells move at once. The content's size
+   and the rows that come into view follow in the queued reposition, as a pass must not call into JS.
    */
   void moveRowsInLayoutRequest();
   list::Extents makeExtents() const;
