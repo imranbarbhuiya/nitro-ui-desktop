@@ -317,6 +317,13 @@ extension LayerTransformMirroringView {
   }
 }
 
+/// A view that sizes layers of its own to its bounds. When `View.animate` changes the view's frame, those layers animate
+/// with it.
+protocol BoundsFollowingLayersView: NSView {
+  /// The layer properties that change with the view's bounds.
+  var layerPropertiesFollowingBounds: [(layer: CALayer, keyPath: String)] { get }
+}
+
 /// Shared transform-aware geometry and hit testing helpers for AppKit views.
 enum NitroViewGeometry {
   private static func activeGeometry(

@@ -3,7 +3,7 @@ internal import Foundation
 internal import NitroModules
 internal import QuartzCore
 
-final class NativeContainerView: FlippedView, ShadowContentHost {
+final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowingLayersView {
   private var shadowContent: FlippedView?
   private var shadows: [NativeBoxShadow] = []
   private var shadowGeometry: BoxShadowGeometry?
@@ -28,10 +28,11 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
         fallback: { content.cornerRadius }
       )
       NitroAnimationContext.performApplyingModel {
-        self.requestedCornerRadius = radius
         content.cornerRadius = effectiveRadius
-        self.updateBackgroundGradientCorners()
       }
+      // Outside the block above, so that the gradient and the shadows record their changes too.
+      updateBackgroundGradientCorners()
+      requestedCornerRadius = radius
       session.recordLayerChange(
         layer: content,
         keyPath: "cornerRadius",
@@ -49,6 +50,24 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
     }
 
     requestedCornerRadius = radius
+  }
+
+  var layerPropertiesFollowingBounds: [(layer: CALayer, keyPath: String)] {
+    let content = styledContent.ensureLayer()
+    var properties: [(layer: CALayer, keyPath: String)] = [(content, "cornerRadius")]
+    if shadowContent != nil {
+      properties += [(content, "bounds"), (content, "position")]
+    }
+    if let gradient = backgroundGradientLayer {
+      properties += [(gradient, "bounds"), (gradient, "position"), (gradient, "cornerRadius")]
+    }
+    for shadow in shadows {
+      properties.append((shadow.layer, "shadowPath"))
+      if let mask = shadow.layer.mask {
+        properties += [(mask, "bounds"), (mask, "position"), (mask, "path")]
+      }
+    }
+    return properties
   }
 
   private var backgroundGradientLayer: CAGradientLayer?

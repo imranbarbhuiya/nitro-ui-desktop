@@ -24,6 +24,8 @@ extension SelfTestRunner {
     await runGestureCountChecks()
     await runPressLocationCheck(contentView: contentView)
     runTabFromNativeViewCheck(window: window, contentView: contentView)
+    await runAnimatedFrameChecks(contentView: contentView)
+    await runAnimatedCornerRadiusCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
     await runAnimationFramesPauseWhileHiddenCheck(window: window)
@@ -340,6 +342,127 @@ extension SelfTestRunner {
     record(name, passed: focused && keyView.keyDowns == 2, detail: "focused=\(focused) keyDowns=\(keyView.keyDowns)")
     _ = window.makeFirstResponder(nil)
     keyView.removeFromSuperview()
+  }
+
+  // MARK: - Animations of a view's own layers
+
+  /// The last part of the animator's key, which is the animated property, of each animation on `layer`.
+  private func animatedProperties(of layer: CALayer?) -> Set<String> {
+    Set((layer?.animationKeys() ?? []).filter { $0.hasPrefix("nitro.anim.") }.compactMap { $0.split(separator: ".").last.map(String.init) })
+  }
+
+  /// A gradient, the fill and shadow of a view with shadows, and an image's picture resize together with their view
+  /// inside `View.animate`, and stop at its size when the animation stops in place.
+  private func runAnimatedFrameChecks(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const gradient = box(0, 20, 40, 20);
+      gradient.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      const card = box(100, 20, 40, 20, 0xffffffff);
+      card.setBoxShadows([{ offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false }]);
+      const glassy = box(200, 20, 40, 20, 0xffffff88);
+      glassy.setBoxShadows([{ offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false }]);
+      const picture = new (native('ImageView'))();
+      picture.setFrame({ x: 300, y: 20, width: 40, height: 20 });
+      picture.image = native('ImageFactory').createBlankImage(8, 8, true, undefined);
+      picture.afterUpdate();
+      const all = [gradient, card, glassy, picture];
+      for (const view of all) stage.appendChild(view);
+      Object.assign(keep, { all });
+      """, in: contentView)
+    defer { clearStage(views) }
+    guard views.count == 4 else {
+      record("viewFixes.animatedFrame", passed: false, detail: "views=\(views.count)")
+      return
+    }
+    _ = evalJS("""
+    (function() {
+      const keep = globalThis.__vfKeep;
+      keep.animator = keep.all[0].animate(30, 0, () => {
+        for (const view of keep.all) view.setFrame({ ...view.getFrame(), width: 80, height: 60 });
+      });
+      keep.animator.startAnimation();
+      return 'ok';
+    })();
+    """)
+    let parts: [(name: String, view: NSView, layer: CALayer?)] = [
+      ("gradient", views[0], collectLayers(views[0].layer).first { $0 is CAGradientLayer }),
+      ("fill", views[1], views[1].subviews.first?.layer),
+      ("translucentFill", views[2], views[2].subviews.first?.layer),
+      ("picture", views[3], collectLayers(views[3].layer).first { $0.contents != nil }),
+    ]
+    CATransaction.flush()
+    await sleepMs(150)
+    var problems: [String] = []
+    for part in parts {
+      if !animatedProperties(of: part.layer).contains("bounds") {
+        problems.append("\(part.name) not animated")
+      }
+      if let shown = part.layer?.presentation()?.bounds.width, let viewWidth = part.view.layer?.presentation()?.bounds.width,
+         abs(shown - viewWidth) > 2 {
+        problems.append("\(part.name) shows \(shown) in \(viewWidth)")
+      }
+    }
+    let shadows = views[1 ... 2].compactMap { collectLayers($0.layer).first { $0.shadowPath != nil } }
+    if shadows.count != 2 || !shadows.allSatisfy({ animatedProperties(of: $0).contains("shadowPath") }) {
+      problems.append("shadow not animated")
+    }
+    if shadows.last?.mask == nil || !animatedProperties(of: shadows.last?.mask).contains("path") {
+      problems.append("shadow mask not animated")
+    }
+    _ = evalJS("globalThis.__vfKeep.animator.stopAnimation(true); 'ok'")
+    for part in parts {
+      let size = part.view.bounds.size
+      if part.layer?.bounds.size != size || size.width > 60 || !animatedProperties(of: part.layer).isEmpty {
+        problems.append("\(part.name) stopped at \(part.layer?.bounds.size ?? .zero) in \(size)")
+      }
+    }
+    record("viewFixes.animatedFrame", passed: problems.isEmpty, detail: problems.isEmpty ? "ok" : "\(problems)")
+  }
+
+  /// The gradient of a container and the picture of an image animate their corners with the view.
+  private func runAnimatedCornerRadiusCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const gradient = box(0, 20, 80, 80);
+      gradient.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      const picture = new (native('ImageView'))();
+      picture.setFrame({ x: 100, y: 20, width: 80, height: 80 });
+      picture.image = native('ImageFactory').createBlankImage(8, 8, true, undefined);
+      picture.afterUpdate();
+      const all = [gradient, picture];
+      for (const view of all) {
+        view.cornerRadius = 6;
+        stage.appendChild(view);
+      }
+      Object.assign(keep, { all });
+      """, in: contentView)
+    defer { clearStage(views) }
+    guard views.count == 2 else {
+      record("viewFixes.animatedCornerRadius", passed: false, detail: "views=\(views.count)")
+      return
+    }
+    _ = evalJS("""
+    (function() {
+      const keep = globalThis.__vfKeep;
+      keep.animator = keep.all[0].animate(30, 0, () => {
+        for (const view of keep.all) view.cornerRadius = 24;
+      });
+      keep.animator.startAnimation();
+      return 'ok';
+    })();
+    """)
+    let layers = [
+      collectLayers(views[0].layer).first { $0 is CAGradientLayer },
+      collectLayers(views[1].layer).first { $0.contents != nil },
+    ]
+    let animated = layers.map { animatedProperties(of: $0).contains("cornerRadius") }
+    let ends = layers.map { $0?.cornerRadius ?? -1 }
+    let radii = evalJS("globalThis.__vfKeep.all.map((view) => view.cornerRadius).join(' ')") ?? "<nil>"
+    _ = evalJS("globalThis.__vfKeep.animator.stopAnimation(false); 'ok'")
+    record(
+      "viewFixes.animatedCornerRadius",
+      passed: animated == [true, true] && ends == [24, 24] && radii == "24 24",
+      detail: "gradient,picture animated=\(animated) ends=\(ends) radii=\(radii)"
+    )
   }
 
   // MARK: - Animator
