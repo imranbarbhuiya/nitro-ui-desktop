@@ -411,7 +411,7 @@ extension SelfTestRunner {
     window.displayIfNeeded()
 
     let initial = NitroSplitDiagnostics.inspect(in: contentView).first
-    let initialWidthOK = (initial?.sidebarWidth ?? 0) >= 160 && (initial?.sidebarWidth ?? 0) <= 300
+    let initialWidthOK = abs((initial?.sidebarWidth ?? 0) - 210) < 12
     record(
       "split.mountAndSidebarItem",
       passed: (initial?.isSidebarItem == true)
@@ -429,11 +429,16 @@ extension SelfTestRunner {
     _ = NitroSplitDiagnostics.setSidebarDividerPosition(420, in: contentView)
     await sleepMs(100)
     let afterClampMax = NitroSplitDiagnostics.inspect(in: contentView).first
+    _ = NitroSplitDiagnostics.setSidebarDividerPosition(120, in: contentView)
+    await sleepMs(100)
+    let afterClampMin = NitroSplitDiagnostics.inspect(in: contentView).first
     record(
       "split.resizeAndWidthBounds",
       passed: abs((afterResize?.sidebarWidth ?? 0) - 265) < 12
-        && (afterClampMax?.sidebarWidth ?? 999) <= 306,
-      detail: "afterResize=\(afterResize?.sidebarWidth ?? -1) afterClampMax=\(afterClampMax?.sidebarWidth ?? -1)"
+        && abs((afterClampMax?.sidebarWidth ?? 0) - 300) < 7
+        && abs((afterClampMin?.sidebarWidth ?? 0) - 160) < 7
+        && afterClampMin?.sidebarCollapsed == false,
+      detail: "afterResize=\(afterResize?.sidebarWidth ?? -1) afterClampMax=\(afterClampMax?.sidebarWidth ?? -1) afterClampMin=\(afterClampMin?.sidebarWidth ?? -1) collapsed=\(afterClampMin?.sidebarCollapsed ?? true)"
     )
 
     // Hide / show sidebar & displayMode events.
@@ -468,7 +473,7 @@ extension SelfTestRunner {
     record(
       "split.inspectorColumn",
       passed: (inspShown?.inspectorVisible == true)
-        && (inspShown?.inspectorWidth ?? 0) >= 180
+        && abs((inspShown?.inspectorWidth ?? 0) - 220) < 2
         && sawInspectorText
         && (inspHidden?.inspectorVisible == false),
       detail: "shownW=\(inspShown?.inspectorWidth ?? -1) text=\(sawInspectorText) hiddenVis=\(inspHidden?.inspectorVisible ?? true)"
