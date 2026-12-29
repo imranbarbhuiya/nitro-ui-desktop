@@ -30,23 +30,25 @@ export {
   useDesktopInteraction,
   type DesktopInteractionOptions,
 } from './interaction'
+export { Button, type ButtonProps } from './controls/Button'
+export { SegmentedControl, type SegmentedControlProps } from './controls/SegmentedControl'
 export {
-  Button,
-  type ButtonProps,
-  SegmentedControl,
-  type SegmentedControlProps,
   Switch,
   type SwitchProps,
   Checkbox,
   type CheckboxProps,
   RadioGroup,
   type RadioGroupProps,
+} from './controls/SelectionControls'
+export {
   Slider,
   type SliderProps,
   Stepper,
   type StepperProps,
   ProgressIndicator,
   type ProgressIndicatorProps,
+} from './controls/ValueControls'
+export {
   PopUpButton,
   type PopUpButtonProps,
   ComboBox,
@@ -58,11 +60,9 @@ export {
   type DatePickerProps,
   ColorWell,
   type ColorWellProps,
-  SourceList,
-  type SourceListProps,
-  WindowToolbar,
-  type WindowToolbarProps,
-} from './controls'
+} from './controls/Pickers'
+export { SourceList, type SourceListProps } from './controls/SourceList'
+export { WindowToolbar, type WindowToolbarProps } from './controls/WindowToolbar'
 export type {
   ColorWellStyle,
   ControlSize,
