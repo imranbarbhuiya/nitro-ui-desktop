@@ -118,15 +118,20 @@ function PresentedContent({ controller, depth }: { controller: ViewController; d
 function present(from: ViewController, animated: boolean, depth = 1): ViewController | undefined {
   const other = new ViewController()
   renderRoot(<PresentedContent controller={other} depth={depth} />, other)
+  return tryPresent(from, other, animated) ? other : undefined
+}
+
+/** Whether `from` presented `other`; `probeState.stack.presentError` is then `succeeded`, or else the error it threw. */
+function tryPresent(from: ViewController, other: ViewController, animated: boolean, succeeded = ''): boolean {
   try {
     from.present(other, animated, () => {
       probeState.stack.presentCompletions++
     })
-    probeState.stack.presentError = ''
-    return other
+    probeState.stack.presentError = succeeded
+    return true
   } catch (error) {
     probeState.stack.presentError = error instanceof Error ? error.message : String(error)
-    return undefined
+    return false
   }
 }
 
@@ -172,28 +177,14 @@ function StackHome() {
       // A controller whose view is shown already (this screen's) presented over another: it must throw.
       const other = present(controller, false)
       if (other === undefined) return
-      try {
-        other.present(controller, false, () => {
-          probeState.stack.presentCompletions++
-        })
-        probeState.stack.presentError = 'presented a shown controller'
-      } catch (error) {
-        probeState.stack.presentError = error instanceof Error ? error.message : String(error)
-      }
+      tryPresent(other, controller, false, 'presented a shown controller')
       presented = other
     }
     probeActions.stackPresentAgain = () => {
       // Dismissed with its animation and presented again at once: the closing sheet finishes first, so this must not throw.
       if (presented === undefined) return
       dismissFrom(presented, true)
-      try {
-        controller.present(presented, true, () => {
-          probeState.stack.presentCompletions++
-        })
-        probeState.stack.presentError = ''
-      } catch (error) {
-        probeState.stack.presentError = error instanceof Error ? error.message : String(error)
-      }
+      tryPresent(controller, presented, true)
     }
     // Controllers presented by stackPresentReentrant, all dismissed by stackDismissReentrant whatever state they ended in.
     let reentrant: ViewController[] = []
@@ -258,14 +249,7 @@ function StackHome() {
       // The same controller twice: the second present must throw, and complete nothing.
       const other = present(controller, false)
       if (other === undefined) return
-      try {
-        controller.present(other, false, () => {
-          probeState.stack.presentCompletions++
-        })
-        probeState.stack.presentError = 'presented twice'
-      } catch (error) {
-        probeState.stack.presentError = error instanceof Error ? error.message : String(error)
-      }
+      tryPresent(controller, other, false, 'presented twice')
       presented = other
     }
     return () => {
