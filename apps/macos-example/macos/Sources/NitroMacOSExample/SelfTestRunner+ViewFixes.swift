@@ -54,10 +54,6 @@ extension SelfTestRunner {
       contentView.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
 
-      let shadowLayers = collectLayers(contentView.layer).filter { $0.zPosition == -1 }
-      let gpuLayers = shadowLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
-      let rasterLayers = shadowLayers.filter { $0.contents != nil }.count
-
       let steps = 30
       let start = CACurrentMediaTime()
       for i in 0 ..< steps {
@@ -66,6 +62,10 @@ extension SelfTestRunner {
         window.displayIfNeeded()
       }
       let avgMs = (CACurrentMediaTime() - start) * 1000 / Double(steps)
+
+      let shadowLayers = collectLayers(contentView.layer).filter { $0.zPosition == -1 }
+      let gpuLayers = shadowLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
+      let rasterLayers = shadowLayers.filter { $0.contents != nil }.count
       record(
         "viewFixes.shadowResize.\(variant)",
         passed: gpuLayers >= 100 && rasterLayers == 0,
