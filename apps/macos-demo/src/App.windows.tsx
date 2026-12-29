@@ -192,11 +192,7 @@ export function App() {
               {activeScreen === 'desktop' ? (
                 <DesktopScreen
                   theme={theme}
-                  onSelectScreen={(screen) => {
-                    if (screen !== 'home' && screen !== 'controls') {
-                      setActiveScreen(screen)
-                    }
-                  }}
+                  onSelectScreen={setActiveScreen}
                   onRestoreAppMenu={installAppMenus}
                 />
               ) : null}

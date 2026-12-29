@@ -71,7 +71,7 @@ export function DesktopScreen({
   onRestoreAppMenu,
 }: {
   theme: DemoTheme
-  onSelectScreen: (id: 'home' | 'controls' | 'glass' | 'list' | 'input' | 'desktop') => void
+  onSelectScreen: (id: 'glass' | 'list') => void
   onRestoreAppMenu?: () => void
 }) {
   const companionRef = useRef<DesktopWindow | null>(null)
