@@ -94,11 +94,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   private var buttonItems: [String: NSToolbarItem] = [:]
   private var toggleButtons: [String: NSButton] = [:]
   private var menuItemsById: [String: NSMenuToolbarItem] = [:]
-  /// The config each menu item's menu was last built from, so unchanged menus are not rebuilt.
-  private var menuConfigs: [String: ToolbarItemConfig] = [:]
   private let controlled = ControlledValue()
   private var isApplyingProgrammatically = false
-  private var lastStructureSignature: String = ""
 
   private var onItemPressListener: (any Callback<String, Void>)?
   private var onSegmentSelectListener: (any Callback<(String, Double, String), Void>)?
@@ -229,7 +226,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     buttonItems.removeAll()
     toggleButtons.removeAll()
     menuItemsById.removeAll()
-    menuConfigs.removeAll()
     return caches
   }
 
@@ -274,7 +270,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     tb.allowsUserCustomization = false
     tb.autosavesConfiguration = false
     toolbar = tb
-    lastStructureSignature = structureSignature()
     applyDisplayMode()
     window.toolbar = tb
     applyWindowChrome()
@@ -311,7 +306,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     }
   }
 
-  private func structureSignature() -> String {
+  private static func structureSignature(of items: [ToolbarItemConfig]) -> String {
     items.map { "\($0.id):\($0.kind.stringValue)" }.joined(separator: "|")
   }
 
@@ -342,9 +337,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         searchDelegates[config.id]?.textState.answerEdit(with: value)
       }
     }
-    let nextSig = structureSignature()
-    if nextSig != lastStructureSignature {
-      lastStructureSignature = nextSig
+    if Self.structureSignature(of: previous) != Self.structureSignature(of: items) {
       clearItemCaches()
       while !toolbar.items.isEmpty {
         toolbar.removeItem(at: 0)
@@ -408,7 +401,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           }
         }
       case .menu:
-        if let menuItem = menuItemsById[config.id], menuConfigs[config.id] != config {
+        // An unchanged menu is not rebuilt.
+        if let menuItem = menuItemsById[config.id], previous.first(where: { $0.id == config.id }) != config {
           updateMenuItem(menuItem, with: config)
           Self.applyProminence(to: menuItem, config: config)
         }
@@ -675,7 +669,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   }
 
   private func updateMenuItem(_ item: NSMenuToolbarItem, with config: ToolbarItemConfig) {
-    menuConfigs[config.id] = config
     item.title = config.label ?? ""
     item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
     item.isEnabled = !(config.disabled ?? false)
