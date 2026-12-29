@@ -1778,7 +1778,7 @@ final class SelfTestRunner {
     return obj
   }
 
-  private func currentProcessRSSBytes() -> UInt64 {
+  private func currentProcessRSSMB() -> Double {
     var info = mach_task_basic_info()
     var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4
     let result = withUnsafeMutablePointer(to: &info) { ptr in
@@ -1786,7 +1786,7 @@ final class SelfTestRunner {
         task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), intPtr, &count)
       }
     }
-    return result == KERN_SUCCESS ? info.resident_size : 0
+    return result == KERN_SUCCESS ? Double(info.resident_size) / (1024 * 1024) : 0
   }
 
   private func runAccessibilityChecks(window: NSWindow, contentView: NSView) async {
@@ -2196,70 +2196,55 @@ final class SelfTestRunner {
     return counts
   }
 
+  private struct WindowWave {
+    let peakOpen: Int
+    let mounts: Int
+    let openAfterClose: Int
+    let unmounts: Int
+    let liveNative: Int
+    let rssMB: Double
+
+    var isClean: Bool {
+      peakOpen == 20 && mounts == 20 && openAfterClose == 0 && unmounts == 20 && liveNative == 0
+    }
+
+    var counts: String { "(open=\(peakOpen),m=\(mounts),u=\(unmounts),weak=\(liveNative))" }
+  }
+
+  /// Opens 20 React-rendered windows, closes them and collects garbage.
+  private func runWindowWave() async -> WindowWave {
+    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
+    let opened = await mountedWindowCounts()
+    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
+    for _ in 0 ..< 10 {
+      delegate.activeRuntime?.handleMemoryPressure()
+      await sleepMs(40)
+    }
+    let closed = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    return WindowWave(
+      peakOpen: opened["openCount"] as? Int ?? -1,
+      mounts: opened["mountCount"] as? Int ?? -1,
+      openAfterClose: closed["openCount"] as? Int ?? -1,
+      unmounts: closed["unmountCount"] as? Int ?? -1,
+      liveNative: closed["liveNativeCount"] as? Int ?? -1,
+      rssMB: currentProcessRSSMB()
+    )
+  }
+
   private func runDesktop20WindowLeakCheck() async {
     delegate.activeRuntime?.handleMemoryPressure()
     await sleepMs(60)
-    let rssBefore = currentProcessRSSBytes()
+    let beforeMB = currentProcessRSSMB()
 
-    // Wave 1: 20 React-rendered windows open -> close -> GC (separates one-time heap warm-up).
-    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
-    let wave1OpenDict = await mountedWindowCounts()
-    let wave1PeakOpen = (wave1OpenDict["openCount"] as? Int) ?? -1
-    let wave1Mounts = (wave1OpenDict["mountCount"] as? Int) ?? -1
-
-    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
-    for _ in 0 ..< 10 {
-      delegate.activeRuntime?.handleMemoryPressure()
-      await sleepMs(40)
-    }
-    let wave1CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
-    let wave1AfterOpen = (wave1CloseDict["openCount"] as? Int) ?? -1
-    let wave1LiveWeak = (wave1CloseDict["liveNativeCount"] as? Int) ?? -1
-    let wave1Unmounts = (wave1CloseDict["unmountCount"] as? Int) ?? -1
-    let rssAfterWave1 = currentProcessRSSBytes()
-
-    // Wave 2: another 20 windows open -> close -> GC to verify memory stays stable (no linear leak).
-    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
-    let wave2OpenDict = await mountedWindowCounts()
-    let wave2PeakOpen = (wave2OpenDict["openCount"] as? Int) ?? -1
-    let wave2Mounts = (wave2OpenDict["mountCount"] as? Int) ?? -1
-
-    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
-    for _ in 0 ..< 10 {
-      delegate.activeRuntime?.handleMemoryPressure()
-      await sleepMs(40)
-    }
-    let wave2CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
-    let wave2AfterOpen = (wave2CloseDict["openCount"] as? Int) ?? -1
-    let wave2LiveWeak = (wave2CloseDict["liveNativeCount"] as? Int) ?? -1
-    let wave2Unmounts = (wave2CloseDict["unmountCount"] as? Int) ?? -1
-    let rssAfterWave2 = currentProcessRSSBytes()
-
-    let beforeMB = Double(rssBefore) / (1024.0 * 1024.0)
-    let wave1MB = Double(rssAfterWave1) / (1024.0 * 1024.0)
-    let wave2MB = Double(rssAfterWave2) / (1024.0 * 1024.0)
-    let wave2DeltaMB = wave2MB - wave1MB
-
+    // The first wave warms up the heap, so only the second one shows whether memory keeps growing.
+    let wave1 = await runWindowWave()
+    let wave2 = await runWindowWave()
+    let wave2DeltaMB = wave2.rssMB - wave1.rssMB
+    let memory = String(format: "%.1f->%.1f->%.1f(wave2Delta=%+.1f)", beforeMB, wave1.rssMB, wave2.rssMB, wave2DeltaMB)
     record(
       "desktop.window.20WindowLeakCheck",
-      passed: wave1PeakOpen == 20 && wave1Mounts == 20 && wave1AfterOpen == 0 && wave1Unmounts == 20 && wave1LiveWeak == 0
-        && wave2PeakOpen == 20 && wave2Mounts == 20 && wave2AfterOpen == 0 && wave2Unmounts == 20 && wave2LiveWeak == 0
-        && wave2DeltaMB < 16.0,
-      detail: String(
-        format: "wave1=(open=%d,m=%d,u=%d,weak=%d) wave2=(open=%d,m=%d,u=%d,weak=%d) rssMB=%.1f->%.1f->%.1f(wave2Delta=%+.1f)",
-        wave1PeakOpen,
-        wave1Mounts,
-        wave1Unmounts,
-        wave1LiveWeak,
-        wave2PeakOpen,
-        wave2Mounts,
-        wave2Unmounts,
-        wave2LiveWeak,
-        beforeMB,
-        wave1MB,
-        wave2MB,
-        wave2DeltaMB
-      )
+      passed: wave1.isClean && wave2.isClean && wave2DeltaMB < 16.0,
+      detail: "wave1=\(wave1.counts) wave2=\(wave2.counts) rssMB=\(memory)"
     )
   }
 
