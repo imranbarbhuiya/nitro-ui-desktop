@@ -472,18 +472,19 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
 
     // 4. App paths, locale, accent color, reduced motion, screens, dock badge/bounce, login status, single-instance lock.
     try {
-      const pathKeys: SystemPathName[] = [
-        'home',
-        'desktop',
-        'documents',
-        'downloads',
-        'appData',
-        'cache',
-        'temp',
-        'logs',
+      const home = DesktopApp.getPath('home')
+      const homeFolders: [SystemPathName, string][] = [
+        ['desktop', '/Desktop'],
+        ['documents', '/Documents'],
+        ['downloads', '/Downloads'],
+        ['appData', '/Library/Application Support'],
+        ['cache', '/Library/Caches'],
+        ['logs', '/Library/Logs'],
       ]
-      const paths = pathKeys.map((k) => DesktopApp.getPath(k))
-      const allPathsNonEmpty = paths.every((p) => p.length > 0 && p.startsWith('/'))
+      const wrongPaths = homeFolders
+        .filter(([name, folder]) => DesktopApp.getPath(name) !== home + folder)
+        .map(([name]) => `${name}=${DesktopApp.getPath(name)}`)
+      const pathsOk = home.startsWith('/') && DesktopApp.getPath('temp').startsWith('/') && wrongPaths.length === 0
 
       const locale = DesktopApp.getLocale()
       const langs = DesktopApp.getPreferredLanguages()
@@ -505,22 +506,13 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const lockAcquired = DesktopApp.requestSingleInstanceLock(lockName)
       DesktopApp.releaseSingleInstanceLock()
 
-      const validLogin =
-        loginStatus === 'enabled' ||
-        loginStatus === 'disabled' ||
-        loginStatus === 'requiresApproval' ||
-        loginStatus === 'notFound' ||
-        loginStatus === 'unsupported'
-
       const passed =
-        allPathsNonEmpty &&
+        pathsOk &&
         locale.length > 0 &&
         langs.length > 0 &&
-        typeof reducedMotion === 'boolean' &&
         accent > 0 &&
         screens.length >= 1 &&
-        (policy === 'regular' || policy === 'accessory' || policy === 'prohibited') &&
-        validLogin &&
+        policy === 'accessory' &&
         badgeSet === '7' &&
         badgeCleared === '' &&
         lockAcquired
@@ -528,7 +520,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       outcomes.push({
         name: 'desktop.app.systemInfoAndPrimitives',
         passed: passed,
-        detail: `paths=${paths.length}, locale=${locale}, langs=${langs.length}, reducedMotion=${reducedMotion}, accent=0x${accent.toString(16)}, screens=${screens.length}, policy=${policy}, login=${loginStatus}, badge=${badgeSet}->'${badgeCleared}', lock=${lockAcquired}`,
+        detail: `wrongPaths=[${wrongPaths.join(', ')}], locale=${locale}, langs=${langs.length}, reducedMotion=${reducedMotion}, accent=0x${accent.toString(16)}, screens=${screens.length}, policy=${policy}, login=${loginStatus}, badge=${badgeSet}->'${badgeCleared}', lock=${lockAcquired}`,
       })
     } catch (error) {
       outcomes.push({
