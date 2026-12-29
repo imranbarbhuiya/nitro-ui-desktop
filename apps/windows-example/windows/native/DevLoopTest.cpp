@@ -506,17 +506,13 @@ private:
     return window == nullptr ? nullptr : inputSite(window->native().hwnd);
   }
 
-  /** Presses `key` with Ctrl (and Shift when `shift`) held for this thread, as the shortcut handlers read them. */
-  void pressShortcut(UINT key, bool shift, std::function<bool()> handled, std::function<void(bool)> then, int repeats = 0) {
+  /** Presses `key` with Ctrl held for this thread, as the shortcut handlers read them. */
+  void pressShortcut(UINT key, std::function<bool()> handled, std::function<void(bool)> then, int repeats = 0) {
     const HWND target = site();
     BYTE state[256];
     GetKeyboardState(state);
     state[VK_CONTROL] |= 0x80;
     state[VK_LCONTROL] |= 0x80;
-    if (shift) {
-      state[VK_SHIFT] |= 0x80;
-      state[VK_LSHIFT] |= 0x80;
-    }
     SetKeyboardState(state);
     if (target != nullptr && repeats == 0) {
       postKey(target, key);
@@ -538,7 +534,7 @@ private:
       AppHost::after(held, [then, met] {
         BYTE state[256];
         GetKeyboardState(state);
-        for (const UINT vk : {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT}) {
+        for (const UINT vk : {VK_CONTROL, VK_LCONTROL}) {
           state[vk] &= 0x7f;
         }
         SetKeyboardState(state);
@@ -570,7 +566,6 @@ private:
              session.has_value() ? format("server %s, offline bundle %s, app loaded %s", session->serverURL.c_str(), session->offline ? "yes" : "no",
                                           session->appLoaded ? "yes" : "no")
                                  : std::string("no dev session"));
-      _reloads = AppHost::reloadCount();
       until(loadingHidden, [this, done](Seen seen) {
         record("dev loop: the loading indicator goes once the app rendered", seen.ok, seen.detail);
         openDevTab([this, done](Seen seen) {
@@ -704,7 +699,7 @@ private:
 
   void checkMenu(Done done) {
     pressShortcut(
-        'D', false, [] { return dev::ui::menuVisible(); },
+        'D', [] { return dev::ui::menuVisible(); },
         [this, done](bool) {
           until(
               [](Uia& uia) -> Seen {
@@ -738,7 +733,7 @@ private:
     const uint64_t loads = dev::loadsStarted();
     const uint64_t opened = dev::httpStats().opened;
     pressShortcut(
-        'R', false, [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
+        'R', [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
         [this, done, reloads, loads, opened](bool reloaded) {
           openDevTab([this, done, reloads, loads, opened, reloaded](Seen) {
             until(
@@ -852,9 +847,8 @@ private:
    */
   void checkRuntimeLauncherEndsWithIt(Done done) {
     const size_t reloads = AppHost::reloadCount();
-    auto opened = std::make_shared<int>(0);
     dev::DevSession::reload();
-    dev::launcher::show([opened](const std::string&) { ++*opened; }, [] {}, true);
+    dev::launcher::show([](const std::string&) {}, [] {}, true);
     const bool listShown = dev::launcher::visible();
     waitFor(
         [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
@@ -994,7 +988,7 @@ private:
             },
             [this, done](Seen opened) {
               waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, opened](bool fieldFocused) {
-                pressShortcut('D', false, [] { return dev::ui::menuVisible(); }, [this, done, opened, fieldFocused](bool menuShown) {
+                pressShortcut('D', [] { return dev::ui::menuVisible(); }, [this, done, opened, fieldFocused](bool menuShown) {
                   waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done, opened, fieldFocused, menuShown](bool menuFocused) {
                     const std::string inMenu = focusSeen();
                     // Stays there: the app's sheet does not pull it back.
@@ -1550,7 +1544,6 @@ private:
   int _passed = 0;
   int _failed = 0;
   int _requests = 0;
-  size_t _reloads = 0;
   bool _finished = false;
 };
 
