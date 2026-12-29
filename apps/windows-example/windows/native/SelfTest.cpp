@@ -6337,13 +6337,7 @@ private:
                      // Escape held: a press, then key repeats (the previous key state set), then the release.
                      bringToFront();
                      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
-                     const LPARAM down = 1 | (static_cast<LPARAM>(MapVirtualKeyW(VK_ESCAPE, MAPVK_VK_TO_VSC)) << 16);
-                     const LPARAM repeat = down | (static_cast<LPARAM>(1) << 30);
-                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, down);
-                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, repeat);
-                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, repeat);
-                     PostMessageW(site, WM_KEYUP, VK_ESCAPE, repeat | (static_cast<LPARAM>(1) << 31));
-                     waitUntil([] { return SheetHost::openCount() <= 1 && stackSettled(); }, [this, done, home, first, second, firstError, secondError](bool closed) {
+                     holdKey(site, VK_ESCAPE, {}, [] { return SheetHost::openCount() <= 1 && stackSettled(); }, [this, done, home, first, second, firstError, secondError](bool closed) {
                        // The repeats were handled before the first sheet finished closing; JS follows the one dismissal.
                        waitUntil([] { return routes() == "StackHome,Sheet"; }, [this, done, home, first, second, firstError, secondError, closed](bool) {
                          // That state is also on the way to a second dismissal: still so a moment later.
@@ -6365,25 +6359,13 @@ private:
    thread's keyboard state meanwhile. `then` runs once `settled` holds (or the wait gives up), with the modifiers up again.
    */
   void holdKey(HWND site, UINT key, std::vector<UINT> modifiers, std::function<bool()> settled, std::function<void(bool)> then) {
-    BYTE state[256];
-    GetKeyboardState(state);
-    for (const UINT vk : modifiers) {
-      state[vk] |= 0x80;
-    }
-    SetKeyboardState(state);
-    const LPARAM down = 1 | (static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16);
-    const LPARAM repeat = down | (static_cast<LPARAM>(1) << 30);
-    PostMessageW(site, WM_KEYDOWN, key, down);
-    PostMessageW(site, WM_KEYDOWN, key, repeat);
-    PostMessageW(site, WM_KEYDOWN, key, repeat);
-    PostMessageW(site, WM_KEYUP, key, repeat | (static_cast<LPARAM>(1) << 31));
+    setKeysDown(modifiers, true);
+    postKeyDown(site, key, false);
+    postKeyDown(site, key, true);
+    postKeyDown(site, key, true);
+    postKeyUp(site, key);
     waitUntil(std::move(settled), [modifiers, then = std::move(then)](bool met) {
-      BYTE state[256];
-      GetKeyboardState(state);
-      for (const UINT vk : modifiers) {
-        state[vk] &= 0x7f;
-      }
-      SetKeyboardState(state);
+      setKeysDown(modifiers, false);
       then(met);
     });
   }
@@ -16910,20 +16892,10 @@ private:
    `handled` holds (or the wait times out), then `then` runs.
    */
   void pressHolding(HWND site, UINT key, std::vector<UINT> held, std::function<bool()> handled, std::function<void(bool)> then) {
-    BYTE state[256];
-    GetKeyboardState(state);
-    for (const UINT vk : held) {
-      state[vk] |= 0x80;
-    }
-    SetKeyboardState(state);
+    setKeysDown(held, true);
     postKey(site, key);
     waitUntil(std::move(handled), [held, then = std::move(then)](bool met) {
-      BYTE state[256];
-      GetKeyboardState(state);
-      for (const UINT vk : held) {
-        state[vk] &= 0x7f;
-      }
-      SetKeyboardState(state);
+      setKeysDown(held, false);
       then(met);
     });
   }
