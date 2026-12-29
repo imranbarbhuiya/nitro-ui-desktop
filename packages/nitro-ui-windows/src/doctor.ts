@@ -77,8 +77,8 @@ export function windowsAppRuntimePackageName(sdkVersion: string): string {
  */
 export function checkWindowsAppRuntime(
   packages: readonly { name: string; version: string; architecture: string }[],
-  sdkVersion: string = WINDOWS_APP_SDK_VERSION,
-  arch: WindowsArch = 'x64',
+  sdkVersion: string,
+  arch: WindowsArch,
 ): CheckResult {
   const name = windowsAppRuntimePackageName(sdkVersion)
   const matching = packages.filter((item) => item.name === name && item.architecture.toLowerCase() === arch)
@@ -115,7 +115,7 @@ export function checkPackagingTools(binDirectory: string | undefined, present: r
 }
 
 /** The C++ runtime DLLs `package` puts next to the app, from Visual Studio's redist folder for `arch`. */
-export function checkCrtRedist(redistDirectory: string | undefined, crt: string | undefined, arch: WindowsArch = 'x64', required = true): CheckResult {
+export function checkCrtRedist(redistDirectory: string | undefined, crt: string | undefined, arch: WindowsArch, required = true): CheckResult {
   const name = arch === 'x64' ? 'C++ runtime redist' : `C++ runtime redist (${arch})`
   if (crt !== undefined) return { name: name, status: 'pass', detail: crt }
   return {

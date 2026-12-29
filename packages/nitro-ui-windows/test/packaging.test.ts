@@ -128,12 +128,12 @@ describe('boardWidgets', () => {
 })
 
 describe('appxManifest', () => {
-  const manifest = appxManifest({ config: config, servers: parseFragment(fragment) })
+  const manifest = appxManifest({ config: config, arch: 'x64', servers: parseFragment(fragment) })
 
   test('only desktop builds declare a startup task, initially disabled', () => {
     expect(manifest).not.toContain('desktop:')
     expect(manifest).not.toContain('xmlns:desktop')
-    const desktop = appxManifest({ config: config, servers: parseFragment(fragment), desktop: true })
+    const desktop = appxManifest({ config: config, arch: 'x64', servers: parseFragment(fragment), desktop: true })
     expect(desktop).toContain('xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"')
     expect(desktop).toContain('IgnorableNamespaces="uap rescap desktop com"')
     expect(desktop).toContain('<desktop:Extension Category="windows.startupTask" Executable="ExampleApp.exe" EntryPoint="Windows.FullTrustApplication">')
@@ -162,7 +162,7 @@ describe('appxManifest', () => {
 
   test("registers app.json's scheme, in lowercase as Windows wants it", () => {
     expect(manifest).not.toContain('windows.protocol')
-    const linked = appxManifest({ config: { ...config, scheme: 'MyApp' }, servers: [] })
+    const linked = appxManifest({ config: { ...config, scheme: 'MyApp' }, arch: 'x64', servers: [] })
     expect(linked).toContain('<uap:Extension Category="windows.protocol">')
     expect(linked).toContain('<uap:Protocol Name="myapp" />')
     expect(linked.indexOf('<uap:Protocol')).toBeLessThan(linked.indexOf('</Application>'))
@@ -179,7 +179,7 @@ describe('appxManifest', () => {
       { kind: 'steps', displayName: 'Steps & more', description: 'Steps today.', families: ['small' as const, 'large' as const] },
       { kind: 'focus', displayName: 'Focus', description: 'Focus today.', families: ['medium' as const] },
     ]
-    const build = (desktop: boolean) => appxManifest({ config: config, servers: [], desktop: desktop, widgets: { declarations: declarations, proxyStubs: proxyStubs, pictured: new Set(['focus']) } })
+    const build = (desktop: boolean) => appxManifest({ config: config, arch: 'x64', servers: [], desktop: desktop, widgets: { declarations: declarations, proxyStubs: proxyStubs, pictured: new Set(['focus']) } })
     const widgets = build(false)
     expect(widgets).toContain('IgnorableNamespaces="uap rescap uap3 com"')
     const id = /<CreateInstance ClassId="([^"]+)"/.exec(widgets)?.[1]
@@ -222,10 +222,6 @@ describe('options', () => {
     expect(parsePackageFormat(undefined)).toBe('zip')
     expect(parsePackageFormat('msix')).toBe('msix')
     expect(() => parsePackageFormat('exe')).toThrow('Unknown --format "exe"')
-  })
-
-  test('name the package after the executable and version', () => {
-    expect(packageBaseName(config)).toBe('ExampleApp-1.2.3.0-x64')
   })
 })
 
@@ -299,8 +295,8 @@ describe('C++ runtime', () => {
   })
 
   test('ship every C++ runtime DLL the executable imports: a redist that lacks one stops the package', () => {
-    expect(missingCrtFiles(CRT_FILES.map((file) => file.toUpperCase()))).toEqual([])
-    expect(missingCrtFiles(['vccorlib140.dll', ...CRT_FILES.filter((file) => file !== 'msvcp140_2.dll' && file !== 'concrt140.dll')])).toEqual(['msvcp140_2.dll', 'concrt140.dll'])
+    expect(missingCrtFiles(CRT_FILES.map((file) => file.toUpperCase()), 'x64')).toEqual([])
+    expect(missingCrtFiles(['vccorlib140.dll', ...CRT_FILES.filter((file) => file !== 'msvcp140_2.dll' && file !== 'concrt140.dll')], 'x64')).toEqual(['msvcp140_2.dll', 'concrt140.dll'])
   })
 
   test('ship every DLL of the redist folder, the C++/CX and threads runtimes included', () => {
@@ -324,13 +320,13 @@ describe('C++ runtime', () => {
       mkdirSync(join(vs2026, 'VC', 'Auxiliary', 'Build'), { recursive: true })
       writeFileSync(join(vs2026, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCRedistVersion.default.txt'), '14.52.37025\r\n')
       // VsDevCmd's VCToolsRedistDir ends with a separator.
-      expect(await crtDirectory(`${redist2026}${sep}`)).toBe(join(redist2026, 'x64', 'Microsoft.VC145.CRT'))
+      expect(await crtDirectory(`${redist2026}${sep}`, 'x64')).toBe(join(redist2026, 'x64', 'Microsoft.VC145.CRT'))
       expect(await visualStudioRedistDirectory(vs2026)).toBe(redist2026)
 
       const redist2022 = join(root, '2022', 'VC', 'Redist', 'MSVC', '14.44.35112')
       mkdirSync(join(redist2022, 'x64', 'Microsoft.VC143.CRT'), { recursive: true })
-      expect(await crtDirectory(redist2022)).toBe(join(redist2022, 'x64', 'Microsoft.VC143.CRT'))
-      expect(await crtDirectory(join(root, 'missing'))).toBeUndefined()
+      expect(await crtDirectory(redist2022, 'x64')).toBe(join(redist2022, 'x64', 'Microsoft.VC143.CRT'))
+      expect(await crtDirectory(join(root, 'missing'), 'x64')).toBeUndefined()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

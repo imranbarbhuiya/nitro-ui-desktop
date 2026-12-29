@@ -111,7 +111,7 @@ describe('architectures', () => {
     expect(crtFilesFor('x64')).toEqual(CRT_FILES)
     expect(crtFilesFor('arm64')).toEqual(CRT_FILES.filter((file) => file !== 'vcruntime140_1.dll'))
     expect(missingCrtFiles(crtFilesFor('arm64'), 'arm64')).toEqual([])
-    expect(missingCrtFiles(crtFilesFor('arm64'))).toEqual(['vcruntime140_1.dll'])
+    expect(missingCrtFiles(crtFilesFor('arm64'), 'x64')).toEqual(['vcruntime140_1.dll'])
   })
 
   test('x64 keeps its folders, ARM64 gets its own', () => {
@@ -119,13 +119,13 @@ describe('architectures', () => {
     expect(outputDirectoryFor(root, 'Debug', 'x64')).toBe(join(root, 'windows', 'build', 'Debug'))
     expect(outputDirectoryFor(root, 'Release', 'arm64')).toBe(join(root, 'windows', 'build', 'arm64', 'Release'))
     expect(executablePath(root, { name: 'App' }, 'Release', 'arm64')).toBe(join(root, 'windows', 'build', 'arm64', 'Release', 'App.exe'))
-    expect(buildDirectoryName('Debug')).toBe('debug')
+    expect(buildDirectoryName('Debug', 'x64')).toBe('debug')
     expect(buildDirectoryName('Release', 'arm64')).toBe('release-arm64')
     expect(outputStampPath(root, 'Release', 'arm64')).toBe(join(root, '.nitro', 'windows', 'build', 'release-arm64', 'nitro-output.json'))
     expect(devEnvironmentCachePath('stage', 'x64')).toBe(join('stage', 'devenv.json'))
     expect(devEnvironmentCachePath('stage', 'arm64')).toBe(join('stage', 'devenv-arm64.json'))
     expect(packageBaseName({ name: 'App', version: '1.2.3.0' }, 'arm64')).toBe('App-1.2.3.0-arm64')
-    expect(packageBaseName({ name: 'App', version: '1.2.3.0' })).toBe('App-1.2.3.0-x64')
+    expect(packageBaseName({ name: 'App', version: '1.2.3.0' }, 'x64')).toBe('App-1.2.3.0-x64')
   })
 })
 
@@ -138,14 +138,14 @@ describe('ARM64 toolchain', () => {
     expect(developerEnvironmentKey(vs, 'PATH', 'arm64', 'x64')).not.toBe(developerEnvironmentKey(vs, 'PATH', 'x64', 'x64'))
   })
 
-  test('the ARM64 toolchain file targets aarch64 as a cross-compile, the x64 one is as before', () => {
+  test('the ARM64 toolchain file targets aarch64 as a cross-compile, the x64 one x86_64 with no CMAKE_SYSTEM_PROCESSOR', () => {
     const sdk = { root: 'C:\\Kits\\10\\', version: '10.0.26100.0' }
     const arm64 = toolchainFile('C:\\VS\\VC\\Tools\\Llvm\\x64\\bin', sdk, 'arm64')
     expect(arm64).toContain('set(CMAKE_C_COMPILER_TARGET aarch64-pc-windows-msvc)')
     expect(arm64).toContain('set(CMAKE_CXX_COMPILER_TARGET aarch64-pc-windows-msvc)')
     expect(arm64).toContain('set(CMAKE_SYSTEM_PROCESSOR ARM64)')
     expect(arm64).toContain('set(NITRO_WINDOWS_ARCH arm64)')
-    const x64 = toolchainFile('C:\\VS\\VC\\Tools\\Llvm\\x64\\bin', sdk)
+    const x64 = toolchainFile('C:\\VS\\VC\\Tools\\Llvm\\x64\\bin', sdk, 'x64')
     expect(x64).toContain('set(CMAKE_C_COMPILER_TARGET x86_64-pc-windows-msvc)')
     expect(x64).not.toContain('CMAKE_SYSTEM_PROCESSOR')
     expect(toolchainFileName('x64')).toBe('toolchain-clang.cmake')
@@ -208,7 +208,7 @@ describe('ARM64 packaging', () => {
   test('an ARM64 MSIX says so', () => {
     const config = { appId: 'com.example.app', publisher: 'CN=Example', version: '1.0.0.0', displayName: 'App', name: 'App', minimumWindows: '10.0.19041.0' }
     expect(appxManifest({ config: config, servers: [], arch: 'arm64' })).toContain('ProcessorArchitecture="arm64"')
-    expect(appxManifest({ config: config, servers: [] })).toContain('ProcessorArchitecture="x64"')
+    expect(appxManifest({ config: config, servers: [], arch: 'x64' })).toContain('ProcessorArchitecture="x64"')
   })
 
   test('finds binaries of another architecture in a layout', async () => {
@@ -244,7 +244,7 @@ describe('ARM64 packaging', () => {
       await mkdir(join(redist, 'x64', 'Microsoft.VC143.CRT'), { recursive: true })
       await mkdir(join(redist, 'arm64', 'Microsoft.VC143.CRT'), { recursive: true })
       expect(await crtDirectory(redist, 'arm64')).toBe(join(redist, 'arm64', 'Microsoft.VC143.CRT'))
-      expect(await crtDirectory(redist)).toBe(join(redist, 'x64', 'Microsoft.VC143.CRT'))
+      expect(await crtDirectory(redist, 'x64')).toBe(join(redist, 'x64', 'Microsoft.VC143.CRT'))
       await rm(join(redist, 'arm64'), { recursive: true })
       expect(await crtDirectory(redist, 'arm64')).toBeUndefined()
     } finally {
@@ -266,7 +266,7 @@ describe('doctor and ARM64', () => {
     expect(checkSdkLibraries('arm64', ['10.0.26100.0'], 'C:\\Kits')).toMatchObject({ status: 'pass', detail: 'C:\\Kits\\Lib\\10.0.26100.0\\um\\arm64' })
     expect(checkSdkLibraries('arm64', [], 'C:\\Kits').status).toBe('info')
     expect(checkCrtRedist('C:\\Redist', undefined, 'arm64', false)).toMatchObject({ name: 'C++ runtime redist (arm64)', status: 'info' })
-    expect(checkCrtRedist('C:\\Redist', undefined)).toMatchObject({ name: 'C++ runtime redist', status: 'warn' })
+    expect(checkCrtRedist('C:\\Redist', undefined, 'x64')).toMatchObject({ name: 'C++ runtime redist', status: 'warn' })
   })
 
   test('a note neither fails nor warns', () => {

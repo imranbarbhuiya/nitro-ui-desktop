@@ -258,8 +258,7 @@ export function appxManifest(options: {
   desktop?: boolean
   /** Only for apps with widgets the Widgets Board can show. */
   widgets?: PackagedWidgets
-  /** x64 when left out. */
-  arch?: WindowsArch
+  arch: WindowsArch
 }): string {
   const { config, desktop, widgets } = options
   const extensions = options.servers
@@ -321,7 +320,7 @@ ${comServers.join('\n')}
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   ${namespaces.map((name) => `xmlns:${name}="${EXTENSION_NAMESPACES[name]}"\n  `).join('')}IgnorableNamespaces="${['uap', 'rescap', ...namespaces].join(' ')}">
-  <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
+  <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
     <PublisherDisplayName>${escapeXml(publisherDisplayName(config.publisher))}</PublisherDisplayName>
@@ -366,7 +365,7 @@ export function placeholderLogo(size: number, rgb: readonly [number, number, num
 }
 
 /** `<Name>-<version>-<x64|arm64>`: the folder, zip and MSIX base name under `windows/dist/`. */
-export function packageBaseName(config: Pick<ResolvedWindowsConfig, 'name' | 'version'>, arch: WindowsArch = 'x64'): string {
+export function packageBaseName(config: Pick<ResolvedWindowsConfig, 'name' | 'version'>, arch: WindowsArch): string {
   return `${config.name}-${config.version}-${arch}`
 }
 
@@ -530,10 +529,10 @@ async function packagingTools(root: string, arch: WindowsArch): Promise<Packagin
   // The app ships every one: one left out would be loaded from wherever Windows finds it, or not at all.
   const crtEntries = await readdir(crt)
   const missingCrt = missingCrtFiles(crtEntries, arch)
+  if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "${vsCppComponentName(arch)}" in the Visual Studio Installer.`)
   // Only those an `arch` process loads: the ARM64 redist also has an ARM64EC vcruntime140_1.dll (see crtFilesFor).
   const crtFiles: string[] = []
   for (const file of crtDlls(crtEntries)) if (peLoadsAs(new Uint8Array(await readFile(join(crt, file))), arch)) crtFiles.push(file)
-  if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "${vsCppComponentName(arch)}" in the Visual Studio Installer.`)
   return {
     crtDirectory: crt,
     crtFiles: crtFiles,

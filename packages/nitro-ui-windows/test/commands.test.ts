@@ -15,13 +15,11 @@ import { WINDOWS_APP_SDK_VERSION } from '../src/windowsAppSdk'
 const packageRoot = join(import.meta.dir, '..')
 
 describe('build options', () => {
-  test('take x64 and positive job counts only', () => {
-    expect(parseArch(undefined, 'x64')).toBe('x64')
-    expect(parseArch(undefined, 'arm64')).toBe('arm64')
-    expect(parseArch('arm64', 'x64')).toBe('arm64')
-    expect(parseArch('ARM64', 'x64')).toBe('arm64')
-    expect(parseArch('x64', 'arm64')).toBe('x64')
-    expect(() => parseArch('x86', 'x64')).toThrow(/x64 and arm64/)
+  test('take x64 or arm64, and positive job counts only', () => {
+    expect(parseArch('arm64')).toBe('arm64')
+    expect(parseArch('ARM64')).toBe('arm64')
+    expect(parseArch('x64')).toBe('x64')
+    expect(() => parseArch('x86')).toThrow(/x64 and arm64/)
     expect(parseJobs('6')).toBe(6)
     expect(() => parseJobs('0')).toThrow(/--jobs/)
     expect(() => parseJobs('two')).toThrow(/--jobs/)
@@ -80,6 +78,7 @@ describe('build options', () => {
       python: 'C:\\Program Files\\Python314\\python.exe',
       outputDirectory: join('C:', 'My App', 'windows', 'build', 'Debug'),
       bundleFile: join(stageRoot, 'bundle', 'main.js'),
+      arch: 'x64',
     } as const
     const command = configureCommand(options)
     expect(command.slice(0, 7)).toEqual(['cmake.exe', '-S', stageRoot, '-B', join(stageRoot, 'build', 'debug'), '-G', 'Ninja'])
@@ -90,7 +89,7 @@ describe('build options', () => {
     // A Release build's PDB elsewhere (build --symbols), passed as one argument.
     const symbols = join('C:', 'My Symbols')
     expect(configureCommand({ ...options, symbolsDirectory: symbols })).toContain(`-DNITRO_SYMBOLS_DIRECTORY=${symbols}`)
-    expect(executablePath(join('C:', 'My App'), { name: 'My App' }, 'Release')).toBe(join('C:', 'My App', 'windows', 'build', 'Release', 'My App.exe'))
+    expect(executablePath(join('C:', 'My App'), { name: 'My App' }, 'Release', 'x64')).toBe(join('C:', 'My App', 'windows', 'build', 'Release', 'My App.exe'))
   })
 
   test('--symbols takes a Release build only, and a directory outside the output directory', () => {

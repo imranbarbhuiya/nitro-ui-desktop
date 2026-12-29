@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { WindowsArch } from './arch'
 import { compareVersions, parseVersion } from './toolchain'
 
 // Paths are joined with the platform's own path module: on Windows, where this runs, that is win32; elsewhere the unit
@@ -21,7 +22,7 @@ export function pickCrtFolder(entries: readonly string[]): string | undefined {
 }
 
 /** The C++ runtime DLL folder for `arch` under a redist directory (`VCToolsRedistDir`), or undefined when it has none. */
-export async function crtDirectory(redistDirectory: string, arch: 'x64' | 'arm64' = 'x64'): Promise<string | undefined> {
+export async function crtDirectory(redistDirectory: string, arch: WindowsArch): Promise<string | undefined> {
   const archDirectory = join(redistDirectory, arch)
   const entries = await readdir(archDirectory).catch(() => [] as string[])
   const folder = pickCrtFolder(entries)

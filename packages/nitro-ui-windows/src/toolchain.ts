@@ -88,7 +88,7 @@ export function vswhereArguments(components: readonly string[]): string[] {
   return ['-products', '*', ...components.flatMap((component) => ['-requires', component]), '-format', 'json', '-utf8']
 }
 
-export async function findVisualStudio(components: readonly string[] = [VS_CPP_COMPONENT]): Promise<VisualStudioInstance | undefined> {
+export async function findVisualStudio(components: readonly string[]): Promise<VisualStudioInstance | undefined> {
   const vswhere = vswherePath()
   if ((await fileExists(vswhere)) === false) return undefined
   const result = await runCapture([vswhere, ...vswhereArguments(components)], { cwd: tmpdir() })
@@ -100,7 +100,7 @@ export async function findVisualStudio(components: readonly string[] = [VS_CPP_C
  Visual Studio's LLVM for a PC of `host`: `VC\Tools\Llvm\x64\bin`, or on an ARM64 PC its native `Llvm\ARM64\bin` when
  installed (the x64 one runs there too, emulated). The same clang builds for either architecture.
  */
-export async function llvmBinDirectory(instance: VisualStudioInstance, host: WindowsArch = 'x64'): Promise<string> {
+export async function llvmBinDirectory(instance: VisualStudioInstance, host: WindowsArch): Promise<string> {
   const x64 = win32.join(instance.installationPath, 'VC', 'Tools', 'Llvm', 'x64', 'bin')
   if (host !== 'arm64') return x64
   const arm64 = win32.join(instance.installationPath, 'VC', 'Tools', 'Llvm', 'ARM64', 'bin')
@@ -111,7 +111,7 @@ export interface ClangVersion extends Version {
   major: number
 }
 
-/** `clang version 19.1.5` (and the `Target:` line) from `clang --version`. */
+/** `clang version 19.1.5` from `clang --version`. */
 export function parseClangVersion(output: string): ClangVersion | undefined {
   const match = /clang version (\d+\.\d+\.\d+)/.exec(output)
   if (match?.[1] === undefined) return undefined
@@ -154,7 +154,7 @@ export async function readRegistryValue(key: string, name: string): Promise<stri
  The installed Windows SDK versions (`10.0.x.y`) that have headers, the libraries for `arch`, union metadata and midl
  (its x64 build, which ARM64 Windows runs too), newest first.
  */
-export async function installedWindowsSdks(kitsRoot: string, arch: WindowsArch = 'x64'): Promise<string[]> {
+export async function installedWindowsSdks(kitsRoot: string, arch: WindowsArch): Promise<string[]> {
   let entries: string[]
   try {
     entries = await readdir(win32.join(kitsRoot, 'Include'))
@@ -257,8 +257,8 @@ const DEVENV_CACHE_FORMAT = 4
 export function developerEnvironmentKey(
   visualStudio: Pick<VisualStudioInstance, 'installationPath' | 'installationVersion'>,
   path: string,
-  arch: WindowsArch = 'x64',
-  host: WindowsArch = 'x64',
+  arch: WindowsArch,
+  host: WindowsArch,
 ): string {
   return JSON.stringify({ format: DEVENV_CACHE_FORMAT, path: visualStudio.installationPath, version: visualStudio.installationVersion, PATH: path, arch: arch, host: host })
 }
@@ -287,7 +287,7 @@ export function cachedEnvironment(contents: string, key: string): Record<string,
  * or PATH changes, so nothing else of the environment (a secret, say) is written to disk. VsDevCmd runs without
  * secret-like variables, and the build gets no signing certificate password. A cache in an older format is deleted.
  */
-export async function developerEnvironment(cachePath: string, arch: WindowsArch = 'x64', host: WindowsArch = 'x64'): Promise<DevEnvironment> {
+export async function developerEnvironment(cachePath: string, arch: WindowsArch, host: WindowsArch): Promise<DevEnvironment> {
   if (process.platform !== 'win32') {
     throw new Error('nitro-ui-windows native builds need Windows 10 or 11 (x64 or ARM64) with Visual Studio 2022 or 2026 (or their Build Tools). Run `nitro-ui-windows doctor` on the Windows machine.')
   }

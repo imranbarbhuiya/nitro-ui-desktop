@@ -5,9 +5,7 @@ import { readRegistryValue } from './toolchain'
 export const WINDOWS_ARCHES = ['x64', 'arm64'] as const
 export type WindowsArch = (typeof WINDOWS_ARCHES)[number]
 
-/** `--arch`: the host's own architecture when left out. */
-export function parseArch(value: string | undefined, host: WindowsArch): WindowsArch {
-  if (value === undefined) return host
+export function parseArch(value: string): WindowsArch {
   const arch = value.toLowerCase()
   if (arch === 'x64' || arch === 'arm64') return arch
   throw new Error(`Unsupported architecture "${value}". nitro-ui-windows builds x64 and arm64.`)

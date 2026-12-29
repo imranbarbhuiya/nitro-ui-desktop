@@ -53,7 +53,7 @@ export function toolchainFileName(arch: WindowsArch): string {
  * lld, and llvm-rc from one LLVM, plus the Windows SDK whose midl compiles the renderer's IDL. The same LLVM builds
  * either: the MSVC and Windows SDK libraries it links come from the developer environment the build runs in (LIB).
  */
-export function toolchainFile(llvmBin: string, sdk: WindowsSdk, arch: WindowsArch = 'x64'): string {
+export function toolchainFile(llvmBin: string, sdk: WindowsSdk, arch: WindowsArch): string {
   const tool = (name: string) => cmakeQuote(`${toCMakePath(llvmBin)}/${name}.exe`)
   // ARM64 says so to CMake too: a cross-compile when this PC is x64, where Hermes' build then imports its host
   // compilers (as it does anyway) rather than build them.

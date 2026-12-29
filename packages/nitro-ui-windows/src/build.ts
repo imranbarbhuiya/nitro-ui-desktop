@@ -62,12 +62,12 @@ export function configurationName(release: boolean): BuildConfiguration {
 }
 
 /** Where `build` puts the executable: `windows/build/<Debug|Release>/<name>.exe` for x64, `windows/build/arm64/<...>` for ARM64. */
-export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration, arch: BuildArch): string {
   return join(outputDirectoryFor(root, configuration, arch), `${config.name}.exe`)
 }
 
 /** A configuration's CMake build directory in the stage: `build/<debug|release>` for x64, `build/<debug|release>-arm64`. */
-export function buildDirectoryName(configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+export function buildDirectoryName(configuration: BuildConfiguration, arch: BuildArch): string {
   return `${configuration.toLowerCase()}${stageSuffix(arch)}`
 }
 
@@ -101,7 +101,7 @@ export interface OutputStamp {
 }
 
 /** Where `build` records the output stamp of a configuration (in the stage, so nothing extra lands next to the exe). */
-export function outputStampPath(root: string, configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+export function outputStampPath(root: string, configuration: BuildConfiguration, arch: BuildArch): string {
   return join(root, STAGE_DIRECTORY, 'build', buildDirectoryName(configuration, arch), 'nitro-output.json')
 }
 
@@ -195,7 +195,7 @@ export function configureCommand(options: {
   bundleFile: string
   frameworkSource?: string
   symbolsDirectory?: string
-  arch?: BuildArch
+  arch: BuildArch
 }): string[] {
   return [
     options.cmake,
@@ -206,7 +206,7 @@ export function configureCommand(options: {
     '-G',
     'Ninja',
     `-DCMAKE_BUILD_TYPE=${options.configuration}`,
-    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, toolchainFileName(options.arch ?? 'x64'))}`,
+    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, toolchainFileName(options.arch))}`,
     `-DCMAKE_MAKE_PROGRAM=${options.ninja}`,
     `-DPython_EXECUTABLE=${options.python}`,
     `-DNITRO_APP_OUTPUT_DIRECTORY=${options.outputDirectory}`,

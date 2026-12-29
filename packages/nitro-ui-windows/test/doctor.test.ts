@@ -44,7 +44,7 @@ describe('toolchain output parsing', () => {
     ])
     const instances = parseVswhere(output)
     expect(instances.map((instance) => instance.installationVersion)).toEqual(['17.14.37906.3', '16.11.5'])
-    expect(await llvmBinDirectory(instances[0]!)).toBe('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin')
+    expect(await llvmBinDirectory(instances[0]!, 'x64')).toBe('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin')
     expect(parseVswhere('')).toEqual([])
     expect(vswhereArguments(['A', 'B'])).toEqual(['-products', '*', '-requires', 'A', '-requires', 'B', '-format', 'json', '-utf8'])
   })
@@ -121,9 +121,9 @@ describe('checks', () => {
     expect(packages).toHaveLength(2)
     expect(windowsAppRuntimePackageName('2.7.2')).toBe('Microsoft.WindowsAppRuntime.2')
     expect(windowsAppRuntimePackageName('1.6.3')).toBe('Microsoft.WindowsAppRuntime.1.6')
-    expect(checkWindowsAppRuntime(packages, '2.7.2').status).toBe('pass')
-    expect(checkWindowsAppRuntime(packages, '2.8.0').status).toBe('warn')
-    expect(checkWindowsAppRuntime(packages.filter((item) => item.architecture === 'X86'), '2.7.2').status).toBe('warn')
+    expect(checkWindowsAppRuntime(packages, '2.7.2', 'x64').status).toBe('pass')
+    expect(checkWindowsAppRuntime(packages, '2.8.0', 'x64').status).toBe('warn')
+    expect(checkWindowsAppRuntime(packages.filter((item) => item.architecture === 'X86'), '2.7.2', 'x64').status).toBe('warn')
   })
 
   test('warns, without failing, when a Windows SDK packaging tool is missing', () => {
@@ -136,9 +136,9 @@ describe('checks', () => {
 
   test('warns, without failing, when Visual Studio has no C++ runtime redist to package', () => {
     const redist = 'C:\\VS\\VC\\Redist\\MSVC\\14.50.35710'
-    expect(checkCrtRedist(redist, `${redist}\\x64\\Microsoft.VC145.CRT`)).toMatchObject({ status: 'pass', detail: `${redist}\\x64\\Microsoft.VC145.CRT` })
-    expect(checkCrtRedist(redist, undefined)).toMatchObject({ status: 'warn', detail: `no Microsoft.VC*.CRT folder in ${redist}\\x64` })
-    expect(checkCrtRedist(undefined, undefined).status).toBe('warn')
+    expect(checkCrtRedist(redist, `${redist}\\x64\\Microsoft.VC145.CRT`, 'x64')).toMatchObject({ status: 'pass', detail: `${redist}\\x64\\Microsoft.VC145.CRT` })
+    expect(checkCrtRedist(redist, undefined, 'x64')).toMatchObject({ status: 'warn', detail: `no Microsoft.VC*.CRT folder in ${redist}\\x64` })
+    expect(checkCrtRedist(undefined, undefined, 'x64').status).toBe('warn')
   })
 
   test('warn about settings that bite later', () => {

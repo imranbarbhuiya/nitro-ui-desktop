@@ -88,7 +88,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
 
 /** `--arch`, checked; undefined (the PC's own architecture) when left out. */
 function archOption(value: string | undefined): WindowsArch | undefined {
-  return value === undefined ? undefined : parseArch(value, 'x64')
+  return value === undefined ? undefined : parseArch(value)
 }
 
 function appRoot(path: string): string {
