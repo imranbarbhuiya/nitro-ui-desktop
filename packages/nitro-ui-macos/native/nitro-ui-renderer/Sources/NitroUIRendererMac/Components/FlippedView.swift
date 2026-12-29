@@ -16,13 +16,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
   var nitroBackgroundColor: NSColor? {
     didSet {
       layerBackgroundColor = nitroBackgroundColor
-      guard nitroBackgroundColor != nil || hasAppliedLayerColors else { return }
-      hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
-      effectiveAppearance.performAsCurrentDrawingAppearance {
-        NitroAnimationContext.performWithoutImplicitAnimations {
-          self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
-        }
-      }
+      refreshLayerColors()
     }
   }
 
@@ -31,15 +25,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
   }
 
   var nitroBorderColor: NSColor? {
-    didSet {
-      guard nitroBorderColor != nil || hasAppliedLayerColors else { return }
-      hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
-      effectiveAppearance.performAsCurrentDrawingAppearance {
-        NitroAnimationContext.performWithoutImplicitAnimations {
-          self.ensureLayer().borderColor = self.nitroBorderColor?.cgColor
-        }
-      }
-    }
+    didSet { refreshLayerColors() }
   }
 
   public override init(frame frameRect: NSRect) {
