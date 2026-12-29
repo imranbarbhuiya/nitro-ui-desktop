@@ -17773,6 +17773,15 @@ private:
           });
         };
       };
+      /** Types "Q" into an empty text box and takes it back with `key` at once: JS must hear of both, and the box stay empty. */
+      const auto typeAndUndo = [=, this](std::string name, const wchar_t* box, UINT key, std::string value) -> Step {
+        return [=, this](Done next) {
+          keys(name, [=] { focus(box); }, [=] {
+            postText(inputSite(window), L"Q");
+            postKey(inputSite(window), key);
+          }, value + "=\"Q\"|" + value + "=\"\"|")([=, this] { same(name + ", and the box stays empty", [=] { return text(box); }, "")(next); });
+        };
+      };
       /** Types into a text box and presses `key` at once: JS must be sent what it makes of the text, once. */
       const auto typeAndPress = [=, this](std::string name, const wchar_t* box, std::wstring typed, UINT key, std::string submitted) -> Step {
         return [=, this](Done next) {
@@ -17859,10 +17868,14 @@ private:
           types("a combo box takes text again after Tab", L"Tag combo", L"ab", "AB", "tagged=AB|"),
           typeAndPress("Enter right after typing submits the text JS made of it", L"Tag combo", L"cd,", VK_RETURN, "tagged=|"),
           typeAndPress("Enter right after typing submits an edit that JS refuses as it was typed", L"Tag combo", L"!", VK_RETURN, "tagged=!|"),
+          typeAndUndo("Backspace right after typing in a combo box is reported", L"Tag combo", VK_BACK, "tag"),
+          typeAndUndo("Escape right after typing in a combo box is reported", L"Tag combo", VK_ESCAPE, "tag"),
           keys("a choice from the list is submitted though JS removes the combo box for it", [] {},
                [=] { test::named<Controls::ComboBox>(window, L"Once combo").SelectedIndex(1); }, "once=\"Two\"|tagged=Two|"),
           typeInto(L"Tag search", L"ab", "query=\"AB\"|", "AB"),
           typeAndPress("Enter right after typing in a search field submits the text JS made of it", L"Tag search", L"cd,", VK_RETURN, "tagged=|"),
+          typeAndUndo("Backspace right after typing in a search field is reported", L"Tag search", VK_BACK, "query"),
+          typeAndUndo("Escape right after typing in a search field is reported", L"Tag search", VK_ESCAPE, "query"),
           typeAndPress("and in a toolbar's search field, though its text decides which items the toolbar has", L"Edge find", L"cd,", VK_RETURN, "tagged=|"),
           keys("a combo box's list is used with the arrow keys and Enter", [=] {
             focus(L"Free combo");
@@ -17876,6 +17889,12 @@ private:
             return text(L"Free combo") + (combo.IsDropDownOpen() ? " open" : " closed");
           }, "Calendar closed"),
           keys("and submits the item no second time when the focus leaves", [] {}, [=] { postKey(inputSite(window), VK_TAB); }, ""),
+          keys("a choice from the list right after another one is reported, though it is still the value", [] {}, [=] {
+            const auto combo = test::named<Controls::ComboBox>(window, L"Free combo");
+            combo.SelectedIndex(1);
+            combo.SelectedIndex(0);
+          }, "free=\"Notes\"|sent=Notes|free=\"Calendar\"|sent=Calendar|"),
+          same("and shows", [=] { return text(L"Free combo"); }, "Calendar"),
           keys("Enter submits a combo box's text", [=] {
             focus(L"Free combo");
             postText(inputSite(window), L"Later");

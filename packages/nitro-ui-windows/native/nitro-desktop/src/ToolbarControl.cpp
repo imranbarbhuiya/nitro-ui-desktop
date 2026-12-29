@@ -407,7 +407,7 @@ void HybridDesktopToolbar::searchChanged(const std::string& id, const std::strin
     if (found == items.end()) return send();
     // Held here: JS may replace the items meanwhile.
     const auto field = (*found)->search->text;
-    field->ask(send);
+    field->ask(text, send);
   }, [&] {
     for (const auto& item : partsOf<ToolbarParts>(*this).items) {
       if (item->id == id && item->search && !item->search->text->isEditing()) item->search->text->showValue();

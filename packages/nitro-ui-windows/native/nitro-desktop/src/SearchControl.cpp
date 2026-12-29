@@ -93,10 +93,11 @@ void HybridDesktopSearchField::applyAccessibilityLabel() {
 }
 
 void HybridDesktopSearchField::change(const std::string& text) {
-  if (_disabled || text == _value) return;
+  const auto field = partsOf<SearchParts>(*this).search.text;
+  if (_disabled || text == field->latest()) return;
   // A rejected edit stays until editing ends (ControlledText).
-  propose([&] { if (const auto listener = _onValueChange) partsOf<SearchParts>(*this).search.text->ask([&] { listener->callSync(text); }); },
-          [&] { if (const auto field = partsOf<SearchParts>(*this).search.text; !field->isEditing()) field->showValue(); });
+  propose([&] { if (const auto listener = _onValueChange) field->ask(text, [&] { listener->callSync(text); }); },
+          [&] { if (!field->isEditing()) field->showValue(); });
 }
 
 void HybridDesktopSearchField::submit() {

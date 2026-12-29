@@ -59,8 +59,12 @@ public:
   const std::string& known() const {
     return _known;
   }
-  /** Tells JS of an edit with `send`, which JS may answer with a value. */
-  void ask(const std::function<void()>& send);
+  /** Tells JS of `text` with `send`, which JS may answer with a value. */
+  void ask(const std::string& text, const std::function<void()>& send);
+  /** What JS has last: the text it was told of and has not answered yet, or the value it set. */
+  std::string latest() const {
+    return _asked ? _sent : _value.value_or("");
+  }
   /**
    Calls `run` with the text to submit: with `text` at once, or, while the last edit has no answer, once it has one. That
    is then the value JS set, or `text` if JS sets none in time. A call while another is held back adds nothing.
@@ -84,8 +88,9 @@ private:
   std::string _known;
   bool _composing = false;
   bool _deferred = false;
-  /** JS has not answered the last edit, number `_edit`. */
+  /** JS has not answered the last edit, number `_edit`, which told it of `_sent`. */
   bool _asked = false;
+  std::string _sent;
   uint64_t _edit = 0;
   /** What `afterAnswer` holds back, and the text it was called with. */
   std::function<void(const std::string&)> _held;

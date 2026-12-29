@@ -94,10 +94,11 @@ std::string ControlledText::text() const {
   return _box ? renderer::toUtf8(_box.Text()) : _value.value_or("");
 }
 
-void ControlledText::ask(const std::function<void()>& send) {
+void ControlledText::ask(const std::string& text, const std::function<void()>& send) {
   settle();
   // Text without a value is the user's alone.
   _asked = _value.has_value();
+  _sent = text;
   ++_edit;
   try {
     send();
