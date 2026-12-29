@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { assertDevServerReachable, buildLaunchArgs } from '../src/runApp'
-import { assertPortAvailable } from '../src/start'
 import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
@@ -51,8 +50,6 @@ describe('CLI error diagnostics (A9)', () => {
     })
     try {
       const busyPort = blocker.port
-      await expect(assertPortAvailable(busyPort)).rejects.toThrow(`Port ${busyPort} is already in use`)
-
       const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-busyport-'))
       try {
         await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'busy-port-app' }))

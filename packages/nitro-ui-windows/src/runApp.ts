@@ -4,6 +4,7 @@ import { mkdir, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { isDesktopDevServer } from '#tooling/devServerMarker'
+import { DEFAULT_DEV_SERVER_PORT } from '#tooling/devServerPort'
 import { displayPath, fileExists } from '#tooling/files'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { hostArch, runsOn } from './arch'
@@ -11,7 +12,7 @@ import { buildWindows, configurationName, executablePath, type BuildArch, type B
 import { readWindowsConfig } from './config'
 import { sameWindowsPath } from './paths'
 import { STAGE_DIRECTORY } from './prepare'
-import { DEFAULT_DEV_SERVER_PORT, devServerURL } from './startKeys'
+import { devServerURL } from './startKeys'
 
 export interface RunOptions {
   root: string

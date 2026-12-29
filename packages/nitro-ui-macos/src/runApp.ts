@@ -28,7 +28,8 @@ interface RunAppOptions {
   verbose?: boolean
 }
 
-function parseServerURL(serverURL: string): URL {
+/** An http or https dev server URL, as `run` takes it. */
+export function parseServerURL(serverURL: string): URL {
   let url: URL | undefined
   try {
     url = new URL(serverURL)
@@ -245,7 +246,7 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
     return
   }
 
-  const effectiveServerURL = serverURL ?? process.env.NITRO_DEV_SERVER_URL ?? 'http://localhost:8081'
+  const effectiveServerURL = serverURL ?? (process.env.NITRO_DEV_SERVER_URL || 'http://localhost:8081')
   const usesDevServer = release === false && noDevServer !== true
   if (usesDevServer) {
     await assertDevServerReachable(effectiveServerURL)
