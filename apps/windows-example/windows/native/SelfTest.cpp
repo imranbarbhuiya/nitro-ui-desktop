@@ -12713,6 +12713,11 @@ private:
     return dynamic_cast<HybridContainerView*>(column->children().front().get());
   }
 
+  /** The fixtures the Shadows screen mounts and unmounts together. */
+  static constexpr std::array kShadowTags = {
+      "sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap",
+      "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus", "sh:drop"};
+
   /** How many times a fixture's shadows were drawn, 0 without the fixture. */
   static size_t shadowDraws(const std::string& tag) {
     auto* view = shadowFixture(tag);
@@ -12823,7 +12828,7 @@ private:
                                     frame.width, frame.height));
       }
     };
-    for (const char* tag : {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap", "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus", "sh:drop"}) {
+    for (const char* tag : kShadowTags) {
       auto* view = shadowFixture(tag);
       if (view == nullptr) {
         mismatches.push_back(std::string(tag) + " missing");
@@ -13755,20 +13760,33 @@ private:
   }
 
   void checkShadowRelease(Done done) {
-    const size_t before = HybridContainerView::liveShadowContents();
-    const auto unmountError = actInJs("shadowsUnmount", {});
-    // The fixtures that had shadows: all fourteen, sh:offset's cleared one and those added later (sh:late, sh:press,
-    // sh:focus) included.
+    // What the cards hidden before this held is released first, so the count falls by the fixtures' shadow XAML alone.
+    auto settle = std::make_shared<Settle>(-1);
     waitUntil(
-        [before] {
+        [settle] {
           collectGarbage();
-          return shadowFixture("sh:blur") == nullptr && HybridContainerView::liveShadowContents() + 14 <= before;
+          return settle->settled(static_cast<double>(HybridContainerView::liveShadowContents()));
         },
-        [this, done, before, unmountError](bool met) {
-          const size_t after = HybridContainerView::liveShadowContents();
-          record("box shadows: unmounted views release their shadow XAML", met && unmountError.empty(),
-                 unmountError.empty() ? format("live %zu -> %zu", before, after) + waited(met) : unmountError);
-          done();
+        [this, done](bool settled) {
+          const size_t before = HybridContainerView::liveShadowContents();
+          // Every fixture that has had a shadow: sh:offset's cleared one and those added later (sh:late, sh:press,
+          // sh:focus) included.
+          const auto held = static_cast<size_t>(std::count_if(kShadowTags.begin(), kShadowTags.end(), [](const char* tag) {
+            auto* view = shadowFixture(tag);
+            return view != nullptr && view->hasShadowContent();
+          }));
+          const auto unmountError = actInJs("shadowsUnmount", {});
+          waitUntil(
+              [before, held] {
+                collectGarbage();
+                return shadowFixture("sh:blur") == nullptr && HybridContainerView::liveShadowContents() + held == before;
+              },
+              [this, done, before, held, settled, unmountError](bool met) {
+                const size_t after = HybridContainerView::liveShadowContents();
+                record("box shadows: unmounted views release their shadow XAML", settled && held > 0 && met && unmountError.empty(),
+                       unmountError.empty() ? format("live %zu -> %zu, %zu in the unmounted fixtures", before, after, held) + waited(settled && met) : unmountError);
+                done();
+              });
         });
   }
 
