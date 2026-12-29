@@ -291,7 +291,6 @@ public extension View {
         NitroAnimationContext.performWithoutImplicitAnimations {
           layer.cornerRadius = radius
         }
-        (self.view as? NativeContainerView)?.updateBackgroundGradientCorners()
         (self.view as? NitroImageView)?.updateImageCornerRadius()
       }
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
@@ -303,8 +302,7 @@ public extension View {
         NitroAnimationContext.performApplyingModel {
           layer.cornerRadius = radius
         }
-        // Outside the block above, so that these record the changes of their own layers.
-        (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+        // Outside the block above, so that this records the change of its own layer.
         (view as? NitroImageView)?.updateImageCornerRadius()
         session.recordLayerChange(
           layer: layer,
@@ -314,7 +312,6 @@ public extension View {
           syncModel: { [weak view = self.view, weak layer] value in
             guard let number = value as? NSNumber else { return }
             layer?.cornerRadius = CGFloat(number.doubleValue)
-            (view as? NativeContainerView)?.updateBackgroundGradientCorners()
             (view as? NitroImageView)?.updateImageCornerRadius()
           }
         )
