@@ -1551,6 +1551,7 @@ final class SelfTestRunner {
       passed: !canUndoAfterControlled && editor1.string == "CONTROLLED",
       detail: "canUndo=\(canUndoAfterControlled) afterUndo='\(editor1.string)'"
     )
+    await runControlledTextAcrossCompositionsCheck(editor: editor1, contentView: contentView, window: window)
     if editor1.string != "CONTROLLED" { editor1.string = "CONTROLLED" }
 
     // Standard Edit menu: Cmd+A, Cmd+C, Cmd+X, Cmd+V, Cmd+Z (Undo).
@@ -1632,6 +1633,28 @@ final class SelfTestRunner {
     )
 
     captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-inputs.png")
+  }
+
+  /// A `setText` that waits for a composition still applies when the next composition starts right after that one ends.
+  private func runControlledTextAcrossCompositionsCheck(editor: NSTextView, contentView: NSView, window: NSWindow) async {
+    let anywhere = NSRange(location: NSNotFound, length: 0)
+    editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+    await sleepMs(40)
+    if let controlledButton = findViewContainingText(in: contentView, exact: "Apply Controlled") {
+      sendClick(in: window, view: controlledButton)
+      await sleepMs(80)
+    }
+    editor.insertText("日", replacementRange: anywhere)
+    editor.setMarkedText("ほ", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+    await sleepMs(80)
+    let duringSecond = editor.string
+    editor.insertText("本", replacementRange: anywhere)
+    await sleepMs(80)
+    record(
+      "partB.textInput.controlledTextAcrossCompositions",
+      passed: duringSecond.contains("日ほ") && editor.string == "CONTROLLED",
+      detail: "duringSecond='\(duringSecond)' afterSecond='\(editor.string)'"
+    )
   }
 
   /// The run gives back every item and type the user had copied, not only plain text.

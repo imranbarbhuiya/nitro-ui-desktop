@@ -225,10 +225,10 @@ final class HybridTextInput: HybridTextInputSpec {
     if change.text != previousChange.text {
       contentSizeChanged()
     }
-    if view.currentMarkedRange == nil, let pendingText {
-      self.pendingText = nil
+    if view.currentMarkedRange == nil, pendingText != nil {
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.view.currentMarkedRange == nil else { return }
+        // The next composition may have started, and then the text waits for its end. A `setText` since then replaced it.
+        guard let self, let pendingText = self.pendingText, self.view.currentMarkedRange == nil else { return }
         do {
           try self.setText(text: pendingText)
         } catch {
