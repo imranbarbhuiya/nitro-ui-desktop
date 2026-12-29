@@ -14414,13 +14414,10 @@ private:
               30000, [bigError] { return !bigError.empty() || loaded("img:big"); },
               [this, done, before, sampler, statsBefore, bigError](bool met) {
                 sampler->finish();
-                if (!bigError.empty()) {
-                  record("images: a 9000x6000 remote image decodes at its view's pixel size", false, bigError);
-                }
                 const auto shown = shownSize("img:big");
                 const auto expected = decodedSize(9000, 6000, 60, 40, false);
                 record("images: a 9000x6000 remote image decodes at its view's pixel size", met && shown == expected,
-                       format("bitmap %s, expected %s", sizeText(shown).c_str(), sizeText(expected).c_str()) + waited(met));
+                       format("bitmap %s, expected %s", sizeText(shown).c_str(), sizeText(expected).c_str()) + bigError + waited(met));
                 const double privateGrowth = (static_cast<double>(sampler->maxPrivateBytes.load()) - static_cast<double>(before.privateBytes)) / 1048576.0;
                 const double workingSetGrowth = (static_cast<double>(sampler->maxWorkingSet.load()) - static_cast<double>(before.workingSet)) / 1048576.0;
                 // Private bytes decide; the working set (noisy on a shared runner) is only reported.
