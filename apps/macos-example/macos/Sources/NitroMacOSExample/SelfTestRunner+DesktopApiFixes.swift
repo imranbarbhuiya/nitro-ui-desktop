@@ -29,6 +29,7 @@ extension SelfTestRunner {
     runNamedPasteboardCheck()
     runAcceleratorCheck()
     runMenuUpdateCheck()
+    runMenuShortcutCheck()
     runForeignHotKeyCheck()
     await runPopUpSelectionCheck()
     await runOpenEventsBeforeListenerCheck()
@@ -627,6 +628,35 @@ extension SelfTestRunner {
       detail: "offAtFirst=\(offAtFirst) specialOff=\(specialOff) allOn=\(allOn) autoenablesItems=\(automatic)"
     )
     record("desktopApi.menu.updateRenamesSubmenu", passed: titles == ["Note", "Note"], detail: "titles=\(titles)")
+  }
+
+  /// Shortcuts in the application menu run custom items, also in nested submenus, and role items, but nothing inside a
+  /// disabled submenu.
+  private func runMenuShortcutCheck() {
+    // Cmd+Q reaches this handler, which keeps the app running.
+    var quits = 0
+    let previousHandler = delegate.shouldTerminateHandler
+    delegate.shouldTerminateHandler = {
+      quits += 1
+      return false
+    }
+    defer { delegate.shouldTerminateHandler = previousHandler }
+    _ = apiFixBridge("installShortcutMenu()")
+    var handled = ""
+    for (key, keyCode) in [("5", 23), ("6", 22), ("7", 26), ("8", 28), ("q", 12)] as [(String, UInt16)] {
+      guard let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode
+      ) else { continue }
+      if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { handled += key }
+    }
+    let clicks = apiFixBridge("getShortcutMenuClicks()") ?? "nil"
+    _ = apiFixBridge("resetAcceleratorMenu()")
+    record(
+      "desktopApi.menu.shortcutsRun",
+      passed: clicks == "direct nested inside" && quits == 1,
+      detail: "clicks=\(clicks) quits=\(quits) handled=\(handled)"
+    )
   }
 
   /// A hot key that other code in the app registered, with an id that a global shortcut also has, is left to that code.

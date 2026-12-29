@@ -326,6 +326,8 @@ export interface DesktopApiFixBridge {
   resetAcceleratorMenu: () => string
   installUpdatableMenu: () => string
   updateMenuItem: (id: string, patch: { label?: string; enabled?: boolean }) => string
+  installShortcutMenu: () => string
+  getShortcutMenuClicks: () => string
   registerCountedShortcut: () => string
   unregisterCountedShortcut: () => string
   openPopUpSelectionWindow: () => string
@@ -357,6 +359,7 @@ export function installDesktopApiFixBridge(): void {
   let sheetWindows: DesktopWindow[] = []
   let sheetResults: Record<string, string> = {}
   let openSubscriptions: DesktopSubscription[] = []
+  let menuClicks: string[] = []
   let countedShortcutId = ''
   let shortcutPresses = 0
   const openEvents: { files: string[]; urls: string[]; clicks: string[] } = { files: [], urls: [], clicks: [] }
@@ -685,6 +688,33 @@ export function installDesktopApiFixBridge(): void {
     },
 
     updateMenuItem: (id, patch) => String(DesktopMenu.updateMenuItem(id, patch)),
+
+    installShortcutMenu: () => {
+      menuClicks = []
+      const item = (label: string, shortcut?: string) => ({
+        label: label,
+        shortcut: shortcut,
+        onClick: () => {
+          menuClicks.push(label)
+        },
+      })
+      DesktopMenu.setApplicationMenu([
+        {
+          label: 'Shortcuts',
+          submenu: [
+            item('direct', 'Cmd+5'),
+            { label: 'Quit', role: 'quit' },
+            { label: 'More', submenu: [item('nested', 'Cmd+6')] },
+            // A parent with a type, and so an action, of its own.
+            { ...item('parent'), type: 'normal', submenu: [item('inside', 'Cmd+7')] },
+            { label: 'Off', enabled: false, submenu: [item('off', 'Cmd+8')] },
+          ],
+        },
+      ])
+      return 'ok'
+    },
+
+    getShortcutMenuClicks: () => menuClicks.join(' '),
 
     registerCountedShortcut: () => {
       shortcutPresses = 0

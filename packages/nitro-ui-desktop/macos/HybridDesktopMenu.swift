@@ -118,18 +118,22 @@ enum DesktopMenuBuilder {
           target: target,
           trackedItems: &trackedItems
         )
-        nsItem.submenu = submenu
-        nsItem.action = nil
-        nsItem.target = nil
+        setSubmenu(submenu, of: nsItem)
       } else if item.type == .submenu {
-        nsItem.submenu = NSMenu(title: item.label ?? "")
-        nsItem.action = nil
-        nsItem.target = nil
+        setSubmenu(NSMenu(title: item.label ?? ""), of: nsItem)
       }
 
       trackedItems?[item.id] = nsItem
       menu.addItem(nsItem)
     }
+  }
+
+  private static func setSubmenu(_ submenu: NSMenu, of nsItem: NSMenuItem) {
+    // An item that opens a submenu runs nothing itself. This has to come first: AppKit then gives the item an action of
+    // its own, and without that one no shortcut inside the submenu runs.
+    nsItem.action = nil
+    nsItem.target = nil
+    nsItem.submenu = submenu
   }
 
   private static func makeMenuItem(item: FlatMenuItem, target: DesktopMenuTarget) throws -> NSMenuItem {

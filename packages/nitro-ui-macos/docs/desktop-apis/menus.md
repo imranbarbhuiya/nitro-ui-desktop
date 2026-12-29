@@ -82,7 +82,7 @@ const items: MenuItem[] = [
 ]
 ```
 
-- `enabled: false` disables an item. On Windows, disabling a submenu also disables shortcuts for its children.
+- `enabled: false` disables an item. Disabling a submenu also disables shortcuts for its children.
 - `checked: true` shows a checkmark. Update it yourself when the state changes.
 - Set `id` on each item you plan to update. Other items get generated IDs. Windows requires IDs to be unique across the whole menu, including submenus.
 
