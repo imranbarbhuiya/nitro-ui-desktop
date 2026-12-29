@@ -307,9 +307,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   func removeFromParent() throws {
-    sidebarCollapsedObserver?.invalidate()
     sidebarCollapsedObserver = nil
-    inspectorCollapsedObserver?.invalidate()
     inspectorCollapsedObserver = nil
 
     dismissInspectorSheetIfNeeded()

@@ -21,10 +21,6 @@ final class HybridAppearance: HybridAppearanceSpec {
     }
   }
 
-  deinit {
-    observation?.invalidate()
-  }
-
   func getColorScheme() throws -> ColorSchemeName {
     guard let app = NSApp else {
       throw RuntimeError("The color scheme is unknown until NSApplication is initialized.")
