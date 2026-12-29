@@ -17,6 +17,13 @@ import type { DemoTheme } from '../theme'
 import { getProceduralAvatarPool } from '../utils/avatars'
 
 const TOTAL_ROWS = 100_000
+/** A search stops at this many matches, to stay responsive while typing. */
+const MAX_MATCHES = 2_000
+
+/** A count at the cap gets a plus, as there can be more matches than the search looked for. */
+export function formatMatchCount(count: number): string {
+  return count >= MAX_MATCHES ? `${MAX_MATCHES.toLocaleString()}+` : count.toLocaleString()
+}
 
 type InboxListTypes = {
   section: { title: string; subtitle: string }
@@ -117,9 +124,8 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
     return items
   }
 
-  // Filter across messages for toolbar search; cap at 2,000 matches for instant responsiveness.
   let matches = 0
-  for (let i = 0; i < TOTAL_ROWS && matches < 2000; i += 1) {
+  for (let i = 0; i < TOTAL_ROWS && matches < MAX_MATCHES; i += 1) {
     if (i % 50 === 0) {
       continue
     }
@@ -319,7 +325,7 @@ export function ListScreen({
         title="Inbox"
         subtitle={
           isFiltered
-            ? `Showing ${itemCount.toLocaleString()} matching messages for "${searchQuery.trim()}".`
+            ? `Showing ${itemCount >= MAX_MATCHES ? 'the first ' : ''}${itemCount.toLocaleString()} matching messages for "${searchQuery.trim()}".`
             : `Sample mail inbox with 100,000 rows. Use the ${isMacOS() ? 'toolbar' : 'sidebar'} search field to filter.`
         }
         theme={theme}

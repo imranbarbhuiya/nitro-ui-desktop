@@ -29,7 +29,7 @@ import { DesktopScreen } from './screens/DesktopScreen'
 import { HomeScreen } from './screens/HomeScreen'
 import { InputScreen } from './screens/InputScreen'
 import { LiquidGlassScreen } from './screens/LiquidGlassScreen'
-import { ListScreen } from './screens/ListScreen'
+import { formatMatchCount, ListScreen } from './screens/ListScreen'
 import { getDemoTheme, type DemoTheme } from './theme'
 
 /** `'captures'` is the capture run's control stage. It has no sidebar item, menu item or shortcut in a normal run. */
@@ -188,7 +188,7 @@ function InspectorPanel({
         <Text fontSize={12} color={theme.textSecondary}>
           {searchQuery.trim() === ''
             ? `Inbox rows: ${matchCount.toLocaleString()}`
-            : `Filtered matches: ${matchCount.toLocaleString()}`}
+            : `Filtered matches: ${formatMatchCount(matchCount)}`}
         </Text>
       </View>
       <Text fontSize={11} color={theme.textTertiary}>
@@ -488,11 +488,11 @@ export function App() {
     toolbarSubtitle =
       searchQuery.trim() === ''
         ? '100,000 rows'
-        : `${inboxMatchCount.toLocaleString()} matches`
+        : `${formatMatchCount(inboxMatchCount)} matches`
   }
 
   const inboxBadge =
-    searchQuery.trim() === '' ? '100k' : String(inboxMatchCount)
+    searchQuery.trim() === '' ? '100k' : formatMatchCount(inboxMatchCount)
 
   return (
     <View layout={{ flex: 1 }}>
