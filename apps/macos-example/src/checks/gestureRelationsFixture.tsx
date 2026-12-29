@@ -86,6 +86,17 @@ export function GestureRelationsFixture() {
     const pressWaitingTap = countingTap('pressWaitingTap')
     pressWaitingTap.shouldRequireFailureOf = (_, other) => other === tapThenPress
 
+    const runDouble = countingTap('runDouble', 2)
+    const runPress = new LongPressGestureRecognizer()
+    runPress.numberOfTapsRequired = 1
+    runPress.minimumPressDuration = 0.05
+    runPress.onLongPress = (recognizer) => {
+      if (recognizer.state === GestureRecognizerState.Began) count('runPress')
+    }
+    const endlessPress = new LongPressGestureRecognizer()
+    endlessPress.numberOfTapsRequired = Infinity
+    endlessPress.onLongPress = () => count('endlessPress')
+
     const innerTap = countingTap('innerTap')
     innerTap.onTap = (recognizer, view) => {
       const location = recognizer.location(view)
@@ -104,6 +115,9 @@ export function GestureRelationsFixture() {
       doubleOuter: [countingTap('outerDouble', 2)],
       singleInner: [countingTap('innerSingle')],
       press: [pressWaitingTap, tapThenPress],
+      runTaps: [runDouble],
+      runPresses: [runPress],
+      endlessPress: [endlessPress],
       outer: [countingTap('outerTap'), countingPan('outerPan')],
       inner: [innerTap, countingPan('innerPan')],
       togetherOuter: [countingTap('togetherOuterTap'), countingPan('togetherOuterPan')],
@@ -124,7 +138,12 @@ export function GestureRelationsFixture() {
       <Nested label="GR Waiting" outer={[]} inner={gestures.waiting} />
       <Nested label="GR Required" outer={[]} inner={gestures.required} />
       <Nested label="GR Around" outer={gestures.doubleOuter} inner={gestures.singleInner} />
-      <Nested label="GR Press" outer={[]} inner={gestures.press} />
+      <View layout={{ flexDirection: 'row', gap: 10 }}>
+        <Nested label="GR Press" outer={[]} inner={gestures.press} />
+        <Nested label="GR Run Taps" outer={[]} inner={gestures.runTaps} />
+        <Nested label="GR Run Presses" outer={[]} inner={gestures.runPresses} />
+        <Nested label="GR Endless Press" outer={[]} inner={gestures.endlessPress} />
+      </View>
       <Nested label="GR Exclusive" outer={gestures.outer} inner={gestures.inner} />
       <Nested label="GR Together" outer={gestures.togetherOuter} inner={gestures.togetherInner} />
       <ScrollView ref={scrollRef} layout={{ height: 60 }}>

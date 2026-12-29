@@ -24,6 +24,7 @@ extension SelfTestRunner {
     await runSameViewTapChecks(window: window, contentView: contentView)
     await runDoubleClickAroundCheck(window: window, contentView: contentView)
     await runTapThenPressCheck(window: window, contentView: contentView)
+    await runClickRunChecks(window: window, contentView: contentView)
     await runNestedGestureChecks(window: window, contentView: contentView)
     await runScrollPanChecks(window: window, contentView: contentView)
 
@@ -148,6 +149,55 @@ extension SelfTestRunner {
     let rightAfterClick = snapshot()["pressWaitingTap"]
     let fired = await waitUntil { snapshot()["pressWaitingTap"] == 1 }
     record(name, passed: rightAfterClick == 0 && fired, detail: "rightAfterClick=\(rightAfterClick) later=\(snapshot()["pressWaitingTap"])")
+  }
+
+  /// In a run of quick clicks, a gesture that takes several of them recognizes once per group, not on every click
+  /// after the first group, and a click held for too long for AppKit to count is none.
+  private func runClickRunChecks(window: NSWindow, contentView: NSView) async {
+    let tapName = "gestureRelations.doubleClickOncePerPair"
+    if let point = target("GR Run Taps", in: contentView) {
+      var fired: [Int] = []
+      for number in 1 ... 5 {
+        let before = snapshot()["runDouble"]
+        send(.leftMouseDown, at: point, clickCount: number, in: window)
+        send(.leftMouseUp, at: point, clickCount: number, in: window)
+        await sleepMs(40)
+        if snapshot()["runDouble"] > before { fired.append(number) }
+      }
+      let beforeHeld = snapshot()["runDouble"]
+      send(.leftMouseDown, at: point, clickCount: 1, in: window)
+      send(.leftMouseUp, at: point, clickCount: 0, in: window)
+      await sleepMs(40)
+      let heldFired = snapshot()["runDouble"] > beforeHeld
+      record(tapName, passed: fired == [2, 4] && !heldFired, detail: "firedOnClicks=\(fired) heldFired=\(heldFired)")
+    } else {
+      record(tapName, passed: false, detail: "Missing fixture")
+    }
+
+    let pressName = "gestureRelations.pressAfterClickOncePerPair"
+    if let point = target("GR Run Presses", in: contentView) {
+      var fired: [Int] = []
+      for number in 1 ... 4 {
+        let before = snapshot()["runPress"]
+        send(.leftMouseDown, at: point, clickCount: number, in: window)
+        await sleepMs(200)
+        send(.leftMouseUp, at: point, clickCount: number, in: window)
+        await sleepMs(20)
+        if snapshot()["runPress"] > before { fired.append(number) }
+      }
+      record(pressName, passed: fired == [2, 4], detail: "firedOnPresses=\(fired)")
+    } else {
+      record(pressName, passed: false, detail: "Missing fixture")
+    }
+
+    // The counts from JS are not checked before they get here, and adding one to the largest integer would trap.
+    let endlessName = "gestureRelations.endlessTapsBeforePress"
+    if let point = target("GR Endless Press", in: contentView) {
+      await click(at: point, in: window)
+      record(endlessName, passed: snapshot()["endlessPress"] == 0, detail: "presses=\(snapshot()["endlessPress"])")
+    } else {
+      record(endlessName, passed: false, detail: "Missing fixture")
+    }
   }
 
   private func runNestedGestureChecks(window: NSWindow, contentView: NSView) async {

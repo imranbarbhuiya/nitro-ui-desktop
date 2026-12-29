@@ -260,7 +260,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `PanGestureRecognizer` | `shouldBeRequiredToFailBy` | `works` | `true` makes the other recognizer wait until this one fails |
 | `PanGestureRecognizer` | `onPan` | `works` | Fires state transitions |
 | `TapGestureRecognizer` | `constructor` | `Mac equivalent` | Click recognizer with transform-aware hit testing, AXPress, and Space/Return keyboard activation |
-| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count; NaN reports an error and keeps the previous value |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count; fires on every Nth click of a run; NaN reports an error and keeps the previous value |
 | `TapGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse click; NaN reports an error and keeps the previous value |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, on release; the deepest tap that agrees fires and an ancestor gets the click when it declines |
 | `TapGestureRecognizer` | `shouldRecognizeSimultaneouslyWith` | `works` | Asked when another recognizer could run at the same time; both run when either side agrees, as in UIKit |
