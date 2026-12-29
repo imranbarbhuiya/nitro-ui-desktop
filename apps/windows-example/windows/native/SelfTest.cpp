@@ -8766,13 +8766,7 @@ private:
       return;
     }
     // Without waiting for the motion of a notch to end: back-to-back notches, as a user spinning the wheel.
-    const POINT point = pointIn(*list, 0.5, 0.5);
-    std::vector<MouseFrame> frames{{point, 0, {}}};
-    for (int notch = 0; notch < 40; ++notch) {
-      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA});
-      frames.push_back({point, 0, {}});
-    }
-    sendMouse(std::move(frames), [this, name, count, rounds, then](Injection injection) {
+    wheelNotches(count, 40, WHEEL_DELTA, [this, name, count, rounds, then](Injection injection) {
       if (!injected(name, injection)) {
         then(Wheeled::NotSent);
         return;
