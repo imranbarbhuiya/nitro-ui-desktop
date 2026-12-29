@@ -3,8 +3,6 @@ internal import Foundation
 internal import NitroModules
 
 private struct RegisteredHotKey {
-  let id: String
-  let numericID: UInt32
   let normalizedAccelerator: String
   let hotKeyRef: EventHotKeyRef
   let onTrigger: any Callback<(), Void>
@@ -62,8 +60,6 @@ private final class DesktopShortcutsManager {
 
     let id = UUID().uuidString
     let entry = RegisteredHotKey(
-      id: id,
-      numericID: numericID,
       normalizedAccelerator: normalized,
       hotKeyRef: hotKeyRef,
       onTrigger: onTrigger
