@@ -18,12 +18,12 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
    bun scripts/macos/check-upstream.ts 0.5.0 --from 0.4.0
    ```
 
-   The script downloads the official npm tarballs for each tracked NitroUI package (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-mmkv`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, `nitro-ui-renderer`, `nitro-ui-bundler`, `nitro-hermes`, `nitro-ui-layout`, `nitro-ui-layout-starlight`, `nitro-ui-harness`, `nitro-ui-swiftui`, and `nitro-ui-widgets`) and reports:
+   The script downloads the official npm tarballs for each tracked NitroUI package (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-mmkv`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, `nitro-ui-renderer`, `nitro-ui-bundler`, `nitro-hermes`, `nitro-ui-layout`, `nitro-ui-layout-starlight`, `nitro-ui-layout-yoga`, `nitro-ui-harness`, `nitro-ui-swiftui`, and `nitro-ui-widgets`) and reports:
    - Added, removed, or changed `.nitro.ts` spec members across those packages
    - Changes in shared Swift or C++ files linked by `packages/nitro-ui-macos/src/prepare.ts`
-   - Changes in iOS Swift files alongside their macOS counterparts in `packages/nitro-ui-macos/native/`
+   - Changes in iOS Swift and Objective-C++ files alongside their macOS counterparts in `packages/nitro-ui-macos/native/`
    - Changes in upstream `Package.swift` manifests
-   - Changes in bundler files overridden by `nitro-ui-macos` (`inlinePlatform.ts`, `dev.ts`, `release.ts`)
+   - Changes in the bundler files we replace or call (`bundle.ts`, `inlinePlatform.ts`, `dev.ts`, `release.ts`, `resolveOptions.ts`)
    - Changes in the `nitro-ui-harness` files `nitro-ui-macos test` depends on (the host's options and file search, and the in-app runner)
    - Any `nitro-core` version bump across the packages
 
