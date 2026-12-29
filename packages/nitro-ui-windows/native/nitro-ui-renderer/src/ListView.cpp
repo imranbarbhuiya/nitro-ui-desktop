@@ -2080,8 +2080,8 @@ void HybridListView::armTurn() {
   }
   _bindBudget = kMaxBindsPerTurn;
   _bindsThisTurn = 0;
-  // The budget comes back once this turn of the UI thread is over (before a fill, which runs at low priority). If the
-  // queue refuses (shutting down), each sync has its own budget.
+  // The budget comes back once this turn of the UI thread is over (before a fill, which is queued at normal
+  // priority at most). If the queue refuses (shutting down), each sync has its own budget.
   std::weak_ptr<WinView> weak = sharedView();
   _turnArmed = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
       winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::High, [weak] {
