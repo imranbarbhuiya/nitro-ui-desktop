@@ -561,7 +561,7 @@ extension SelfTestRunner {
     }
     func setEffect(_ effect: String) async {
       _ = evalJS("\(bridge).setEffect('\(effect)'); 'ok'")
-      expect("rendered:\(effect)", await waitForText("Effect: \(effect)", in: contentView))
+      expect("rendered:\(effect)", await waitUntil(attempts: 20) { self.findText(in: contentView, prefix: "Effect: \(effect)") != nil })
     }
 
     let initialCount = glassViews().count
@@ -660,14 +660,6 @@ extension SelfTestRunner {
         && abs(resetReport - 1) < 0.001 && resetIdentity,
       detail: "scaled report=\(scaledReport) drawn=\(scaledDrawn) alpha=\(alpha) | reset report=\(resetReport) identity=\(resetIdentity)"
     )
-  }
-
-  private func waitForText(_ text: String, in contentView: NSView) async -> Bool {
-    for _ in 0 ..< 100 {
-      if findText(in: contentView, prefix: text) != nil { return true }
-      await sleepMs(5)
-    }
-    return false
   }
 
   // MARK: - Helpers

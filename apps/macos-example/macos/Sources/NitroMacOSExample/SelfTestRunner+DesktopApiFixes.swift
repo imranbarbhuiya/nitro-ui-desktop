@@ -7,12 +7,8 @@ extension SelfTestRunner {
   /// Desktop API regression checks. Runs after the first runtime reload, on the reloaded runtime.
   func runDesktopApiFixChecks() async {
     // The reloaded app installs the bridge from an effect after its first render.
-    var bridgeReady = false
-    for _ in 0 ..< 100 where !bridgeReady {
-      bridgeReady = evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
-      if !bridgeReady {
-        await sleepMs(50)
-      }
+    let bridgeReady = await waitUntil(attempts: 200) {
+      self.evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
     }
     guard bridgeReady else {
       record("desktopApi.bridge", passed: false, detail: "desktop API fixture bridge not installed after reload")
@@ -221,7 +217,7 @@ extension SelfTestRunner {
       editor.insertText("!", replacementRange: NSRange(location: toolbarField.stringValue.utf16.count, length: 0))
       let subtitleBefore = window.subtitle
       _ = apiFixBridge("rerenderControlledText()")
-      _ = await waitFor { window.subtitle != subtitleBefore ? true : nil }
+      _ = await waitUntil { window.subtitle != subtitleBefore }
       toolbarAfterRerender = toolbarField.stringValue
     }
     text.endEditing()
@@ -241,7 +237,7 @@ extension SelfTestRunner {
       await sleepMs(80)
       let uncontrolled = toolbarField.stringValue
       _ = apiFixBridge("setControlledToolbar('x', true)")
-      _ = await waitFor { toolbarField.stringValue == "x" ? true : nil }
+      _ = await waitUntil { toolbarField.stringValue == "x" }
       modeSwitch = (uncontrolled, toolbarField.stringValue)
     }
     text.endEditing()
@@ -439,14 +435,14 @@ extension SelfTestRunner {
     outline.expandItem(group)
     // The fixture installs its setter from an effect, which can run after the outline first shows its rows: the call
     // is repeated until the setter was there to take it. React then adds the row some time after the call.
-    let added = await waitFor { self.apiFixBridge("addSourceListItem()") == "true" ? true : nil } ?? false
-    _ = await waitFor { outline.numberOfRows == 5 ? true : nil }
+    let added = await waitUntil { self.apiFixBridge("addSourceListItem()") == "true" }
+    _ = await waitUntil { outline.numberOfRows == 5 }
     let newGroup = outline.numberOfRows > 1 ? outline.item(atRow: 1) : nil
     let expandedAfterUpdate = newGroup.map { outline.isItemExpanded($0) } ?? false
     let rowsAfterUpdate = outline.numberOfRows
     // A re-render passes an equal `expandedIds` array, which must not collapse the group.
-    let rerendered = await waitFor { self.apiFixBridge("rerenderSourceList()") == "true" ? true : nil } ?? false
-    _ = await waitFor { outline.toolTip == "renders 1" ? true : nil }
+    let rerendered = await waitUntil { self.apiFixBridge("rerenderSourceList()") == "true" }
+    _ = await waitUntil { outline.toolTip == "renders 1" }
     let expandedAfterRerender = outline.numberOfRows > 1 && outline.item(atRow: 1).map { outline.isItemExpanded($0) } == true
     record(
       "desktopApi.sourceList.keepsUserExpansion",
@@ -650,7 +646,7 @@ extension SelfTestRunner {
     _ = apiFixBridge("openSheetsToClose()")
     let panelHost = await waitForWindow(titled: "Sheet Host Panel")
     let alertHost = await waitForWindow(titled: "Sheet Host Alert")
-    let sheetsShown = await waitFor { panelHost?.attachedSheet != nil && alertHost?.attachedSheet != nil ? true : nil } ?? false
+    let sheetsShown = await waitUntil { panelHost?.attachedSheet != nil && alertHost?.attachedSheet != nil }
     _ = apiFixBridge("closeSheetWindows()")
     let results = await waitFor { () -> [String: String]? in
       let current = self.apiFixJSON("getSheetResults()") as? [String: String] ?? [:]
@@ -713,11 +709,11 @@ extension SelfTestRunner {
     }
     // React applies a selection some time after the call, so each step waits for what it expects to show.
     func shows(_ expected: String) async -> Bool {
-      await waitFor { shown() == expected ? true : nil } ?? false
+      await waitUntil { shown() == expected }
     }
     // The fixture installs its setter from an effect, which can run after the controls are on screen.
     func select(_ id: String) async -> Bool {
-      await waitFor { self.apiFixBridge("setPopUpSelection(\(id))") == "true" ? true : nil } ?? false
+      await waitUntil { self.apiFixBridge("setPopUpSelection(\(id))") == "true" }
     }
     var steps: [String] = []
     var passed = true
@@ -872,11 +868,10 @@ extension SelfTestRunner {
   private func runNonFiniteNumbersCheck() async {
     let result = apiFixJSON("openNonFiniteNumbersWindow()") as? [String: Bool] ?? [:]
     let window = await waitForWindow(titled: "Non-finite Numbers")
-    _ = await waitFor { () -> Bool? in
-      guard let contentView = window?.contentView else { return nil }
-      let ready = window?.toolbar?.items.isEmpty == false
+    _ = await waitUntil {
+      guard let contentView = window?.contentView else { return false }
+      return window?.toolbar?.items.isEmpty == false
         && self.allSubviews(in: contentView).contains { $0 is NSSlider }
-      return ready ? true : nil
     }
     let segmentedControls = window?.contentView.map { allSubviews(in: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
     let toolbarSegmented = window?.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
@@ -926,14 +921,9 @@ extension SelfTestRunner {
     DesktopDiagnostics.dispatchNotificationClick(id: "stale-click")
     let oldWindow = delegate.window
     delegate.reloadRuntime()
-    var reloaded = false
-    for _ in 0 ..< 80 {
-      await sleepMs(50)
-      if delegate.window != nil, delegate.window !== oldWindow,
-         evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true" {
-        reloaded = true
-        break
-      }
+    let reloaded = await waitUntil(attempts: 160) {
+      self.delegate.window != nil && self.delegate.window !== oldWindow
+        && self.evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
     }
     let state = reloaded ? apiFixJSON("getReloadCleanupState()") as? [String: Any] ?? [:] : [:]
     _ = apiFixBridge("listenForOpenEvents()")

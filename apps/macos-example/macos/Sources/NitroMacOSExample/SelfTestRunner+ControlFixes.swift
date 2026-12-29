@@ -10,9 +10,9 @@ extension SelfTestRunner {
       return
     }
     _ = controlFixBridge("openControlFixesWindow()")
-    if let window = await controlFixWait({ NSApp.windows.first { $0.title == "Control Fixes" && $0.isVisible } }),
+    if let window = await waitFor({ NSApp.windows.first { $0.title == "Control Fixes" && $0.isVisible } }),
        let contentView = window.contentView,
-       await controlFixWait({ self.allSubviews(in: contentView).contains { $0 is NSOutlineView } ? true : nil }) != nil {
+       await waitUntil({ self.allSubviews(in: contentView).contains { $0 is NSOutlineView } }) {
       window.makeKeyAndOrderFront(nil)
       await sleepMs(80)
       // First, before anything re-renders the fixture and updates the toolbar items.
@@ -37,16 +37,6 @@ extension SelfTestRunner {
 
   private func controlFixReports() -> [String: Any] {
     return decodeJSONDict(controlFixBridge("getControlFixReports()"))
-  }
-
-  private func controlFixWait<T>(_ probe: () -> T?) async -> T? {
-    for _ in 0 ..< 80 {
-      if let value = probe() {
-        return value
-      }
-      await sleepMs(25)
-    }
-    return nil
   }
 
   private func controlFixMouseEvent(
@@ -249,21 +239,21 @@ extension SelfTestRunner {
     let isFixtureWindow = { (window: NSWindow) in
       window.isVisible && (window.title == "Navigator Toolbar" || window.title == "Navigator Home")
     }
-    guard let window = await controlFixWait({ NSApp.windows.first(where: isFixtureWindow) }),
-          let navigatorToolbar = await controlFixWait({ window.toolbar }) else {
+    guard let window = await waitFor({ NSApp.windows.first(where: isFixtureWindow) }),
+          let navigatorToolbar = await waitFor({ window.toolbar }) else {
       record(name, passed: false, detail: "navigator window or its toolbar missing")
       _ = controlFixBridge("closeNavigatorToolbarWindow()")
       return
     }
     let hasCompose = { window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "NitroToolbarItem.compose" } == true }
-    _ = await controlFixWait({ self.controlFixBridge("setNavigatorWindowToolbarMounted(true)") == "true" ? true : nil })
-    let replaced = await controlFixWait({ hasCompose() ? true : nil }) == true
+    _ = await waitUntil { self.controlFixBridge("setNavigatorWindowToolbarMounted(true)") == "true" }
+    let replaced = await waitUntil { hasCompose() }
     _ = controlFixBridge("setNavigatorWindowToolbarMounted(false)")
-    let restored = await controlFixWait({ window.toolbar === navigatorToolbar ? true : nil }) == true
+    let restored = await waitUntil { window.toolbar === navigatorToolbar }
     let titleWhileRestored = window.title
     // Once the navigator goes, the window gets back the title it had before any toolbar.
     _ = controlFixBridge("setNavigatorMounted(false)")
-    let released = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    let released = await waitUntil { window.toolbar == nil }
     await sleepMs(60)
     record(
       name,
@@ -291,15 +281,15 @@ extension SelfTestRunner {
   private func runNavigatorToolbarWhileHiddenCheck(window: NSWindow) async {
     let name = "desktopApi.toolbar.navigatorToolbarReturnsWhileWindowHidden"
     _ = controlFixBridge("setNavigatorMounted(true)")
-    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let navigatorShown = await waitUntil { self.hasNavigatorToolbar(window) }
     _ = controlFixBridge("setOuterToolbarMounted(true)")
-    let replaced = await controlFixWait({ self.hasToolbarItem(window, "share") ? true : nil }) == true
+    let replaced = await waitUntil { self.hasToolbarItem(window, "share") }
     window.orderOut(nil)
     let hidden = !window.isVisible
     _ = controlFixBridge("setOuterToolbarMounted(false)")
     await sleepMs(200)
     window.orderFront(nil)
-    let restored = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let restored = await waitUntil { self.hasNavigatorToolbar(window) }
     record(
       name,
       passed: navigatorShown && replaced && hidden && restored,
@@ -311,13 +301,13 @@ extension SelfTestRunner {
   /// toolbar leaves too.
   private func runNavigatorLeavesUnderWindowToolbarCheck(window: NSWindow) async {
     let name = "desktopApi.toolbar.titleRestoredWhenNavigatorLeftUnderWindowToolbar"
-    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let navigatorShown = await waitUntil { self.hasNavigatorToolbar(window) }
     _ = controlFixBridge("setOuterToolbarMounted(true)")
-    let replaced = await controlFixWait({ self.hasToolbarItem(window, "share") ? true : nil }) == true
+    let replaced = await waitUntil { self.hasToolbarItem(window, "share") }
     _ = controlFixBridge("setNavigatorMounted(false)")
     await sleepMs(150)
     _ = controlFixBridge("setOuterToolbarMounted(false)")
-    let removed = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    let removed = await waitUntil { window.toolbar == nil }
     await sleepMs(60)
     record(
       name,
@@ -330,10 +320,10 @@ extension SelfTestRunner {
   private func runTitleSetUnderNavigatorCheck(window: NSWindow) async {
     let name = "desktopApi.toolbar.titleSetUnderNavigatorStays"
     _ = controlFixBridge("setNavigatorMounted(true)")
-    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let navigatorShown = await waitUntil { self.hasNavigatorToolbar(window) }
     window.title = "Renamed Window"
     _ = controlFixBridge("setNavigatorMounted(false)")
-    let removed = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    let removed = await waitUntil { window.toolbar == nil }
     await sleepMs(60)
     record(
       name,
@@ -346,9 +336,9 @@ extension SelfTestRunner {
   private func runAccessibilityFixtureChecks() async {
     let name = "accessibility.buttonsDisabledNestedAndBounded"
     _ = controlFixBridge("openAccessibilityWindow()")
-    guard let window = await controlFixWait({ NSApp.windows.first { $0.title == "Accessibility Fixtures" && $0.isVisible } }),
+    guard let window = await waitFor({ NSApp.windows.first { $0.title == "Accessibility Fixtures" && $0.isVisible } }),
           let contentView = window.contentView,
-          await controlFixWait({ self.accessibilityText("Tap Text", in: contentView) }) != nil else {
+          await waitFor({ self.accessibilityText("Tap Text", in: contentView) }) != nil else {
       record(name, passed: false, detail: "accessibility fixture window missing")
       _ = controlFixBridge("closeAccessibilityWindow()")
       return
