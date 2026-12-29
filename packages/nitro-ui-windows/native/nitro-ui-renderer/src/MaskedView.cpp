@@ -16,8 +16,6 @@ namespace {
 
   /** The XAML and Composition objects of a masked view besides its panel. Released with the element, on the UI thread. */
   struct MaskLayers {
-    /** Holds the content panel and the mask panel; its Composition visual is transparent. */
-    mux::Controls::Grid holder{nullptr};
     /** Arranges the first child, the mask element. */
     winrt::NitroWin::NitroPanel mask{nullptr};
     comp::CompositionVisualSurface contentSurface{nullptr};
@@ -104,7 +102,6 @@ HybridMaskedView::HybridMaskedView() : WinView(Kind::Container) {
   state->sprite.Brush(brush);
   ElementCompositionPreview::SetElementChildVisual(root, state->sprite);
 
-  state->holder = holder;
   state->mask = mask;
   native.extension = state;
 }
