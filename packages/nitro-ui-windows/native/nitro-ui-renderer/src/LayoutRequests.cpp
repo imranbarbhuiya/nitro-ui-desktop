@@ -19,17 +19,12 @@ namespace margelo::nitro::renderer {
 
 namespace {
 
-// Edits and updates do not add up to this many passes from layout before a queued task runs. A view that calls
-// `invalidateLayout()` every time it receives a frame, in `frameChanged`, does, and would otherwise keep XAML's layout
-// pass from finishing (XAML gives up on it as a layout cycle).
-constexpr int kLayoutPassLimit = LayoutRequests::kPassLimit;
-
 // The passes up to the limit are a runaway when this many of their requests came from views that had asked already
 // since the last queued task ran, and one view asked at least kRunawayAsks times: views that keep resizing themselves or
 // each other from `frameChanged`. Many views that each ask once (every multiline input in a window resized) reach the
 // limit too, and are not a runaway, nor are self-sizing inputs that each ask twice (for a new width, then the height it
 // gives their text).
-constexpr int kRunawayRepeats = kLayoutPassLimit / 2;
+constexpr int kRunawayRepeats = LayoutRequests::kPassLimit / 2;
 constexpr int kRunawayAsks = 3;
 
 // How long a request that the queued task's own passes caused waits for a layout to pick it up before a pass runs for it
@@ -135,7 +130,7 @@ bool judgeRunaway() {
   if (current.reportedTypes.insert(key).second) {
     ++current.reported;
     try {
-      throw std::runtime_error("Layout runaway: views kept asking for layout in the " + std::to_string(kLayoutPassLimit) +
+      throw std::runtime_error("Layout runaway: views kept asking for layout in the " + std::to_string(LayoutRequests::kPassLimit) +
                                " layout passes before the UI thread's queue ran (" + views +
                                "). The rest of their requests wait for a queued task, and the runaway goes on every frame. A view that changes "
                                "its own size or another view's every time it receives a frame in frameChanged causes this: call invalidateLayout() "
@@ -168,7 +163,7 @@ void runPending() {
   }
   // The follow-ups are part of the pass: they can run inside a React commit too. One that asks for another follow-up
   // (a row it moved resized again) gets it in this pass, up to the limit; the rest wait for the next pass.
-  for (int round = 0; round < kLayoutPassLimit && !current.followUps.empty(); ++round) {
+  for (int round = 0; round < LayoutRequests::kPassLimit && !current.followUps.empty(); ++round) {
     auto work = std::move(current.followUps);
     current.followUps.clear();
     for (auto& item : work) {
@@ -252,7 +247,7 @@ void add(WinView& view) {
     ++asks.count;
     asks.type = view.typeName();
   }
-  if (current.layoutPasses < kLayoutPassLimit) {
+  if (current.layoutPasses < kPassLimit) {
     if (auto panel = panelAbove(view)) {
       panel.InvalidateMeasure();
     }
@@ -292,7 +287,7 @@ void runFromLayout() {
   // Past the limit the requests wait for the queued task, even when XAML measures a panel again for another reason (a
   // frame a pass applied invalidates its panel): otherwise views that keep resizing each other keep the layout pass
   // going until XAML gives up on it as a layout cycle.
-  if (current.requests.empty() || current.running || current.layoutPasses >= kLayoutPassLimit) {
+  if (current.requests.empty() || current.running || current.layoutPasses >= kPassLimit) {
     return;
   }
   ++current.layoutPasses;
