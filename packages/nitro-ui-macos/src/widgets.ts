@@ -22,7 +22,7 @@ const macFamilies: Partial<Record<WidgetFamily, string>> = {
   extraLarge: 'extraLargeFamily',
 }
 
-/** What the widget extension links besides `nitro-ui-widgets` itself. */
+/** The app's widgets, and the native modules (including `nitro-ui-widgets`) their extension links. */
 export interface MacWidgets {
   files: string[]
   declarations: WidgetDeclaration[]
