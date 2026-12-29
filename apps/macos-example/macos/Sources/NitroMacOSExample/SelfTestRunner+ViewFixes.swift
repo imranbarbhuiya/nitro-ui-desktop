@@ -19,6 +19,8 @@ extension SelfTestRunner {
 
     await runTapInsidePanChecks(window: window, contentView: contentView)
     await runMaskTextChecks(window: window, contentView: contentView)
+    await runMaskGeometryChecks(contentView: contentView)
+    await runMaskedContentOrderCheck(contentView: contentView)
     await runGestureCountChecks()
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
@@ -193,6 +195,104 @@ extension SelfTestRunner {
       "viewFixes.maskTextUpdates",
       passed: !before.isEmpty && !after.isEmpty && Set(before).isDisjoint(with: after),
       detail: "bitmapsBefore=\(before.count) bitmapsAfter=\(after.count) reused=\(Set(before).intersection(after).count)"
+    )
+  }
+
+  /// Runs `script` with the renderer's native classes and `stage`, the fixture's empty view, in scope, and returns the
+  /// views it added to the stage. What it puts in `keep` stays alive until the next call.
+  private func buildOnStage(_ script: String, in contentView: NSView) async -> [NSView] {
+    guard let stage = findTextView(in: contentView, prefix: "VF Stage")?.superview else { return [] }
+    let before = stage.subviews
+    let result = evalJS("""
+    (function() {
+      const native = (name) => NitroModulesProxy.getHybridClass('renderer.' + name);
+      const Application = native('Application');
+      const stage = globalThis.__nitroViewFixes.stage;
+      const keep = globalThis.__vfKeep = {};
+      const box = (x, y, width, height, color) => {
+        const view = Application.createView();
+        view.setFrame({ x, y, width, height });
+        if (color !== undefined) view.setBackgroundColor(color);
+        return view;
+      };
+      \(script)
+      return 'ok';
+    })();
+    """)
+    guard result == "ok" else { return [] }
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    return stage.subviews.filter { !before.contains($0) }
+  }
+
+  private func clearStage(_ views: [NSView]) {
+    for view in views {
+      view.removeFromSuperview()
+    }
+    _ = evalJS("globalThis.__vfKeep = undefined; 'ok'")
+  }
+
+  /// Scaled, turned and moved views inside a mask element keep their size and transform in the mask.
+  private func runMaskGeometryChecks(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const masked = new (native('MaskedView'))();
+      masked.setFrame({ x: 0, y: 0, width: 200, height: 200 });
+      const mask = box(0, 0, 200, 200);
+      const scaled = box(50, 50, 100, 100, 0x000000ff);
+      scaled.setScale(0.5, 0.5, 1);
+      const turned = box(10, 10, 40, 20, 0x000000ff);
+      turned.setRotation(90);
+      const moved = box(150, 150, 20, 20, 0x000000ff);
+      moved.setTranslation(10, -20, 0);
+      for (const shape of [scaled, turned, moved]) mask.appendChild(shape);
+      masked.appendChild(mask);
+      masked.appendChild(box(0, 0, 200, 200, 0xff0000ff));
+      stage.appendChild(masked);
+      Object.assign(keep, { masked, mask, scaled, turned, moved });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let shapes = views.first?.layer?.mask?.sublayers ?? []
+    func rounded(_ rect: CGRect) -> [Int] {
+      [rect.minX, rect.minY, rect.width, rect.height].map { Int($0.rounded()) }
+    }
+    let shown = shapes.map { rounded($0.frame) }
+    let sizes = shapes.map { rounded($0.bounds) }
+    record(
+      "viewFixes.maskKeepsTransforms",
+      passed: shown == [[75, 75, 50, 50], [20, 0, 20, 40], [160, 130, 20, 20]]
+        && sizes == [[0, 0, 100, 100], [0, 0, 40, 20], [0, 0, 20, 20]],
+      detail: "shown=\(shown) bounds=\(sizes)"
+    )
+  }
+
+  /// Content children of a MaskedView are drawn in their React order after inserts and moves.
+  private func runMaskedContentOrderCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const masked = new (native('MaskedView'))();
+      masked.setFrame({ x: 0, y: 0, width: 100, height: 100 });
+      // The widths tell the children apart.
+      const [a, b, c] = [10, 20, 30].map((width) => box(0, 0, width, 10, 0xff0000ff));
+      const mask = box(0, 0, 100, 100, 0x000000ff);
+      masked.appendChild(mask);
+      masked.appendChild(a);
+      masked.appendChild(b);
+      stage.appendChild(masked);
+      Object.assign(keep, { masked, mask, a, b, c });
+      """, in: contentView)
+    defer { clearStage(views) }
+    func order(after script: String) -> [Int] {
+      _ = evalJS("(function() { const { masked, mask, a, b, c } = globalThis.__vfKeep; \(script); return 'ok'; })()")
+      return (views.first?.subviews ?? []).map { Int($0.frame.width) }
+    }
+    let orders = [
+      order(after: "masked.insertBefore(c, b)"),
+      order(after: "masked.insertBefore(b, a)"),
+      order(after: "masked.appendChild(b)"),
+    ]
+    record(
+      "viewFixes.maskedContentOrder",
+      passed: orders == [[10, 30, 20], [20, 10, 30], [10, 30, 20]],
+      detail: "insertC=\(orders[0]) moveBFirst=\(orders[1]) moveBLast=\(orders[2])"
     )
   }
 
