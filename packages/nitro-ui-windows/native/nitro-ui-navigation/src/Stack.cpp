@@ -554,11 +554,7 @@ void HybridNavigationStack::updateCards(bool animated) {
       }
     } else {
       // From a sheet, when its presentation changed from modal. The sheet set its size.
-      if (auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<controls::Panel>()) {
-        uint32_t at = 0;
-        if (parent.Children().IndexOf(element, at)) {
-          parent.Children().RemoveAt(at);
-        }
+      if (renderer::detachFromPanel(element)) {
         element.Width(std::numeric_limits<double>::quiet_NaN());
         element.Height(std::numeric_limits<double>::quiet_NaN());
       }

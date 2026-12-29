@@ -592,12 +592,7 @@ void SheetHost::show(const mux::FrameworkElement& content, SizeHandler onSize, b
   if (_open) {
     throw std::logic_error("The sheet is already open.");
   }
-  if (auto parent = mux::Media::VisualTreeHelper::GetParent(content).try_as<controls::Panel>()) {
-    uint32_t index = 0;
-    if (parent.Children().IndexOf(content, index)) {
-      parent.Children().RemoveAt(index);
-    }
-  }
+  detachFromPanel(content);
   _content = content;
   _onSize = std::move(onSize);
   _lastWidth = -1;

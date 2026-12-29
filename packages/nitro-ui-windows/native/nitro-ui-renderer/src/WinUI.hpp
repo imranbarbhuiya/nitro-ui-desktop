@@ -90,4 +90,15 @@ inline bool within(mux::DependencyObject node, const mux::DependencyObject& ance
   return false;
 }
 
+/** Takes `element` out of the panel it is in; false when it is in none. */
+inline bool detachFromPanel(const mux::FrameworkElement& element) {
+  const auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<mux::Controls::Panel>();
+  uint32_t index = 0;
+  if (parent == nullptr || !parent.Children().IndexOf(element, index)) {
+    return false;
+  }
+  parent.Children().RemoveAt(index);
+  return true;
+}
+
 } // namespace margelo::nitro::renderer
