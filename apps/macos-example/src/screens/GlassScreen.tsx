@@ -45,24 +45,12 @@ export function GlassScreen() {
   useEffect(() => {
     globalThis.__nitroGlassBridge = {
       isSupported: () => isLiquidGlassSupported,
-      setEffect: (next) => {
-        setEffect(next)
-      },
-      setInteractive: (next) => {
-        setInteractive(next)
-      },
-      setTint: (next) => {
-        setTint(next)
-      },
-      setColorScheme: (next) => {
-        setColorScheme(next)
-      },
-      setSpacing: (next) => {
-        setSpacing(next)
-      },
-      setCornerRadius: (next) => {
-        setCornerRadius(next)
-      },
+      setEffect: setEffect,
+      setInteractive: setInteractive,
+      setTint: setTint,
+      setColorScheme: setColorScheme,
+      setSpacing: setSpacing,
+      setCornerRadius: setCornerRadius,
       setAnimated: (next, durationMs) => {
         setAnimation({ animated: next, durationMs })
       },

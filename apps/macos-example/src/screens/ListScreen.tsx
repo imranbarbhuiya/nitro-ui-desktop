@@ -15,7 +15,7 @@ import { useExampleTheme } from '../theme'
 
 type SampleRowTypes = {
   header: { title: string }
-  card: { title: string; subtitle: string; badge: string; lines: number }
+  card: { title: string; subtitle: string; badge: string }
 }
 
 type ListRowTypes = SampleRowTypes & {
@@ -53,7 +53,6 @@ function makeSampleItems(count: number): ListItem<SampleRowTypes>[] {
           title: `Row ${index}`,
           subtitle: subtitle,
           badge: `#${index}`,
-          lines: lines,
         },
       })
     }
@@ -83,7 +82,7 @@ function makeUnmeasuredItems(count: number): ListItem<ListRowTypes>[] {
     items.push({
       key: `u-${unmeasuredBatch}-${index}`,
       type: 'card',
-      data: { title: `Unmeasured ${index}`, subtitle: `Row #${index}`, badge: `#${index}`, lines: 1 },
+      data: { title: `Unmeasured ${index}`, subtitle: `Row #${index}`, badge: `#${index}` },
     })
   }
   return items
@@ -227,7 +226,6 @@ export function ListScreen() {
         title: `Inserted ${seq}`,
         subtitle: `Animated insert at top (#${seq})`,
         badge: 'NEW',
-        lines: 1,
       },
     })
     setStatus(`Items: ${dataSource.itemCount} (inserted ins-${seq})`)
@@ -246,7 +244,6 @@ export function ListScreen() {
           title: `${existing.data.title} [Updated]`,
           subtitle: 'Updated in place with extra height for self-sizing verification.',
           badge: 'UPD',
-          lines: 2,
         },
       })
     } else if (existing.type === 'header') {
@@ -312,9 +309,7 @@ export function ListScreen() {
           setAnchorItem({ type: type, key: key, alignment: alignment })
         }
       },
-      setRefreshing: (next) => {
-        setRefreshing(next)
-      },
+      setRefreshing: setRefreshing,
       loadBulk: loadBulk,
       loadFixedRows: loadFixedRows,
       loadShrinkingRows: loadShrinkingRows,

@@ -51,8 +51,6 @@ export function TextInputScreen() {
   const labelColor = isDark ? '#e2e8f0' : '#334155'
   const headingColor = isDark ? '#f8fafc' : '#111827'
   const firstRef = useRef<TextInputRef | null>(null)
-  const secondRef = useRef<TextInputRef | null>(null)
-  const multiRef = useRef<TextInputRef | null>(null)
 
   const [firstText, setFirstText] = useState('')
   const [firstSelection, setFirstSelection] = useState('none')
@@ -200,7 +198,6 @@ export function TextInputScreen() {
           {`Input 2 (Tab target): "${secondText}"`}
         </Text>
         <TextInput
-          ref={secondRef}
           placeholder="Second single-line input"
           onTextChanged={(change) => {
             setSecondText(change.text)
@@ -213,7 +210,6 @@ export function TextInputScreen() {
           {`Multiline Input (${multiText.split('\n').length} lines): "${multiText.replace(/\n/g, '\\n')}"`}
         </Text>
         <TextInput
-          ref={multiRef}
           multiline={true}
           placeholder="Multiline editor (Enter inserts newline)"
           onTextChanged={(change) => {
