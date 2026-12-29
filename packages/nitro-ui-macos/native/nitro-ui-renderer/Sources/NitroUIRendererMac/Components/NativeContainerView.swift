@@ -16,32 +16,26 @@ final class NativeContainerView: FlippedView, ShadowContentHost, BoundsFollowing
   }
 
   func setRequestedCornerRadius(_ radius: CGFloat) {
-    let shortestSide = min(bounds.width, bounds.height)
-    let maximumRadius = shortestSide / 2
-    let effectiveRadius = shortestSide > 0 ? min(radius, maximumRadius) : radius
-    let content = styledContent.ensureLayer()
-
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let content = styledContent.ensureLayer()
       let fromValue = session.currentPresentedValue(
         for: content,
         keyPath: "cornerRadius",
         fallback: { content.cornerRadius }
       )
-      NitroAnimationContext.performApplyingModel {
-        content.cornerRadius = effectiveRadius
-      }
-      // Outside the block above, so that the gradient and the shadows record their changes too.
-      updateBackgroundGradientCorners()
       requestedCornerRadius = radius
+      // Also when the radius stays the same, so that the gradient and the shadows follow this animation.
+      updateBackgroundGradientCorners()
       session.recordLayerChange(
         layer: content,
         keyPath: "cornerRadius",
         fromValue: fromValue,
-        readToValue: { [weak content] in content?.cornerRadius ?? effectiveRadius },
+        readToValue: { [weak content] in content?.cornerRadius ?? radius },
         syncModel: { [weak self, weak content] value in
           guard let self, let content, let number = value as? NSNumber else { return }
           let frozen = CGFloat(number.doubleValue)
           self.requestedCornerRadius = frozen
+          // As shown, even past the largest radius that fits the view, which is where a spring can stop.
           content.cornerRadius = frozen
           self.updateBackgroundGradientCorners()
         }
