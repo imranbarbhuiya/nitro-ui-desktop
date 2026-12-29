@@ -81,11 +81,7 @@ final class ImageShadowChain {
         fromValue: fromColor,
         readToValue: { [weak stageLayer] in stageLayer?.shadowColor ?? nextColor },
         syncModel: { [weak stageLayer] value in
-          guard let stageLayer, let value else { return }
-          let cfObject = value as AnyObject
-          if CFGetTypeID(cfObject) == CGColor.typeID {
-            stageLayer.shadowColor = (cfObject as! CGColor)
-          }
+          if let color = extractCGColor(value) { stageLayer?.shadowColor = color }
         }
       )
       session.recordLayerChange(

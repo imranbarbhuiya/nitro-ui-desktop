@@ -367,14 +367,10 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
         fromValue: fromColor ?? startColor,
         readToValue: { [weak tintAnimationLayer] in tintAnimationLayer?.backgroundColor ?? targetColor },
         syncModel: { [weak self, weak tintAnimationLayer] value in
-          guard let tintAnimationLayer, let value else { return }
-          let cfObject = value as AnyObject
-          if CFGetTypeID(cfObject) == CGColor.typeID {
-            let frozen = (cfObject as! CGColor)
-            tintAnimationLayer.backgroundColor = frozen
-            if let frozenColor = NSColor(cgColor: frozen) {
-              self?.imageContentLayer.contents = self?.image?.tintedCGImage(with: frozenColor)
-            }
+          guard let tintAnimationLayer, let frozen = extractCGColor(value) else { return }
+          tintAnimationLayer.backgroundColor = frozen
+          if let frozenColor = NSColor(cgColor: frozen) {
+            self?.imageContentLayer.contents = self?.image?.tintedCGImage(with: frozenColor)
           }
         }
       )

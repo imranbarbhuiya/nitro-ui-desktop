@@ -204,11 +204,7 @@ final class NativeBoxShadow {
       fromValue: fromColor,
       readToValue: { [weak layer] in layer?.shadowColor ?? targetColor },
       syncModel: { [weak layer] value in
-        guard let layer, let value else { return }
-        let cfObject = value as AnyObject
-        if CFGetTypeID(cfObject) == CGColor.typeID {
-          layer.shadowColor = (cfObject as! CGColor)
-        }
+        if let color = extractCGColor(value) { layer?.shadowColor = color }
       }
     )
     session.recordLayerChange(
