@@ -573,6 +573,11 @@ export function installDesktopApiFixBridge(): void {
         createElement(View, { layout: { flex: 1 } }),
       )
       const created = win.getFrame()
+      const centered = createDesktopWindow({ title: 'Geometry Centered', width: 320, height: 300 }, () =>
+        createElement(View, { layout: { flex: 1 } }),
+      )
+      const centeredY = centered.getFrame().y
+      centered.destroy()
       let resized = { width: 0, height: 0 }
       const subscription = win.onResize((size) => {
         resized = size
@@ -581,6 +586,7 @@ export function installDesktopApiFixBridge(): void {
       const afterSetSize = win.getFrame()
       win.setFrame({ x: 60, y: 120, width: 380, height: 240 })
       const afterSetFrame = win.getFrame()
+      win.setMaxSize(500, 500)
       let maxSizeCleared = true
       try {
         win.setMaxSize(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)
@@ -595,7 +601,7 @@ export function installDesktopApiFixBridge(): void {
       )
       const insetCreated = inset.getFrame()
       inset.destroy()
-      return JSON.stringify({ created, afterSetSize, afterSetFrame, resized, maxSizeCleared, insetCreated })
+      return JSON.stringify({ created, centeredY, afterSetSize, afterSetFrame, resized, maxSizeCleared, insetCreated })
     },
 
     checkCloseListenerOrder: () => {

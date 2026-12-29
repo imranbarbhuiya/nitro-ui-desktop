@@ -596,7 +596,7 @@ extension SelfTestRunner {
     let insetCreated = frame("insetCreated")
     let passed = insetCreated["width"] == 420 && insetCreated["height"] == 300
       && created["width"] == 320 && created["height"] == 300 && created["x"] == 40
-      && (created["y"] ?? 0) > 0
+      && created["y"] == result["centeredY"] as? Double
       && afterSetSize["width"] == 400 && afterSetSize["height"] == 250
       && afterSetFrame == ["x": 60, "y": 120, "width": 380, "height": 240]
       && resized == ["width": 380, "height": 240]
