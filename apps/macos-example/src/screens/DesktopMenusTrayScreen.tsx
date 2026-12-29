@@ -25,9 +25,6 @@ export function DesktopMenusTrayScreen() {
   const [trayClicks, setTrayClicks] = useState(0)
   const [shortcutId, setShortcutId] = useState<string | undefined>(undefined)
   const [shortcutHits, setShortcutHits] = useState(0)
-  const appMenuInstalledRef = useRef(persistedAppMenuInstalled)
-  const dockMenuInstalledRef = useRef(persistedDockMenuInstalled)
-  const checkedItemRef = useRef(persistedCheckedItem)
   const trayRef = useRef<DesktopTray | null>(null)
   const shortcutIdRef = useRef<string | undefined>(undefined)
   const contextAnchorRef = useRef<ViewRef | null>(null)
@@ -46,9 +43,8 @@ export function DesktopMenusTrayScreen() {
   const toggleAppMenuTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      if (appMenuInstalledRef.current) {
+      if (persistedAppMenuInstalled) {
         DesktopMenu.resetApplicationMenu()
-        appMenuInstalledRef.current = false
         persistedAppMenuInstalled = false
         setAppMenuInstalled(false)
         setMenuEvents('Restored default App Menu')
@@ -80,10 +76,9 @@ export function DesktopMenusTrayScreen() {
                 {
                   id: 'actions.toggle',
                   label: 'Toggle Checkmark',
-                  checked: checkedItemRef.current,
+                  checked: persistedCheckedItem,
                   onClick: () => {
-                    const next = !checkedItemRef.current
-                    checkedItemRef.current = next
+                    const next = !persistedCheckedItem
                     persistedCheckedItem = next
                     DesktopMenu.updateMenuItem('actions.toggle', { checked: next })
                     setMenuEvents(`Toggled check -> ${String(next)}`)
@@ -104,7 +99,6 @@ export function DesktopMenusTrayScreen() {
           ],
           { mergeDefaultEditMenu: true },
         )
-        appMenuInstalledRef.current = true
         persistedAppMenuInstalled = true
         setAppMenuInstalled(true)
         setMenuEvents('Installed App Menu (Edit menu merged)')
@@ -116,9 +110,8 @@ export function DesktopMenusTrayScreen() {
   const toggleDockMenuTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      if (dockMenuInstalledRef.current) {
+      if (persistedDockMenuInstalled) {
         DesktopMenu.clearDockMenu()
-        dockMenuInstalledRef.current = false
         persistedDockMenuInstalled = false
         setDockMenuInstalled(false)
         setMenuEvents('Cleared Dock menu')
@@ -132,7 +125,6 @@ export function DesktopMenusTrayScreen() {
             },
           },
         ])
-        dockMenuInstalledRef.current = true
         persistedDockMenuInstalled = true
         setDockMenuInstalled(true)
         setMenuEvents('Dock menu installed')
