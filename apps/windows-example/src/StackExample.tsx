@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createStackNavigator, SharedElement, useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation'
 import { renderRoot, TapGestureRecognizer, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
 import { messageOf } from './checkRunner'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 type StackParams = {
@@ -97,12 +97,10 @@ function PresentedContent({ controller, depth }: { controller: ViewController; d
     })
     return () => subscription.remove()
   }, [controller])
-  useEffect(() => {
-    probeActions[`stackPresentedNote${depth}`] = (shown = 1) => setNoteShown(shown !== 0)
-    return () => {
-      delete probeActions[`stackPresentedNote${depth}`]
-    }
-  }, [depth])
+  useEffect(
+    () => registerProbeActions({ [`stackPresentedNote${depth}`]: (shown = 1) => setNoteShown(shown !== 0) }),
+    [depth],
+  )
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
       <Text fontSize={20} fontWeight="bold" color={theme.textStrong}>
@@ -158,107 +156,107 @@ function StackHome() {
       probeState.stack.screenJ++
     })
     let presented: ViewController | undefined
-    probeActions.stackPush = () => navigation.push('Detail', { n: nextDetail++ })
-    // The top screen, not this one: without a source, a replace acts on the focused route.
-    probeActions.stackReplace = () => navigation.dispatch({ type: 'REPLACE', payload: { name: 'Detail', params: { n: nextDetail++ } }, source: undefined })
-    probeActions.stackPop = () => navigation.goBack()
-    probeActions.stackPopToTop = () => navigation.dispatch({ type: 'POP_TO_TOP' })
-    probeActions.stackSheet = () => navigation.navigate('Sheet')
-    probeActions.stackSmallSheet = () => navigation.navigate('SmallSheet')
-    probeActions.stackHero = () => navigation.navigate('Hero')
-    probeActions.stackNested = () => navigation.navigate('Nested')
-    probeActions.stackPresent = (animated = 1) => {
-      presented = present(controller, animated !== 0)
-    }
-    // From the presenting side, and from the presented side (UIKit's two ways); with nothing presented, at once.
-    probeActions.stackDismissFromPresenter = (animated = 1) => dismissFrom(controller, animated !== 0)
-    probeActions.stackDismissFromPresented = (animated = 1) => {
-      if (presented !== undefined) dismissFrom(presented, animated !== 0)
-    }
-    probeActions.stackPresentShown = () => {
-      // A controller whose view is shown already (this screen's) presented over another: it must throw.
-      const other = present(controller, false)
-      if (other === undefined) return
-      tryPresent(other, controller, false, 'presented a shown controller')
-      presented = other
-    }
-    probeActions.stackPresentAgain = () => {
-      // Dismissed with its animation and presented again at once: the closing sheet finishes first, so this must not throw.
-      if (presented === undefined) return
-      dismissFrom(presented, true)
-      tryPresent(controller, presented, true)
-    }
     // Controllers presented by stackPresentReentrant, all dismissed by stackDismissReentrant whatever state they ended in.
     let reentrant: ViewController[] = []
-    probeActions.stackPresentReentrant = (sequence = 0) => {
-      probeState.stack.reentrantErrors = ''
-      const attempt = (action: () => void) => {
-        try {
-          action()
-        } catch (error) {
-          probeState.stack.reentrantErrors += `${probeState.stack.reentrantErrors === '' ? '' : '; '}${messageOf(error)}`
+    const unregister = registerProbeActions({
+      stackPush: () => navigation.push('Detail', { n: nextDetail++ }),
+      // The top screen, not this one: without a source, a replace acts on the focused route.
+      stackReplace: () => navigation.dispatch({ type: 'REPLACE', payload: { name: 'Detail', params: { n: nextDetail++ } }, source: undefined }),
+      stackPop: () => navigation.goBack(),
+      stackPopToTop: () => navigation.dispatch({ type: 'POP_TO_TOP' }),
+      stackSheet: () => navigation.navigate('Sheet'),
+      stackSmallSheet: () => navigation.navigate('SmallSheet'),
+      stackHero: () => navigation.navigate('Hero'),
+      stackNested: () => navigation.navigate('Nested'),
+      stackPresent: (animated = 1) => {
+        presented = present(controller, animated !== 0)
+      },
+      // From the presenting side, and from the presented side (UIKit's two ways); with nothing presented, at once.
+      stackDismissFromPresenter: (animated = 1) => dismissFrom(controller, animated !== 0),
+      stackDismissFromPresented: (animated = 1) => {
+        if (presented !== undefined) dismissFrom(presented, animated !== 0)
+      },
+      stackPresentShown: () => {
+        // A controller whose view is shown already (this screen's) presented over another: it must throw.
+        const other = present(controller, false)
+        if (other === undefined) return
+        tryPresent(other, controller, false, 'presented a shown controller')
+        presented = other
+      },
+      stackPresentAgain: () => {
+        // Dismissed with its animation and presented again at once: the closing sheet finishes first, so this must not throw.
+        if (presented === undefined) return
+        dismissFrom(presented, true)
+        tryPresent(controller, presented, true)
+      },
+      stackPresentReentrant: (sequence = 0) => {
+        probeState.stack.reentrantErrors = ''
+        const attempt = (action: () => void) => {
+          try {
+            action()
+          } catch (error) {
+            probeState.stack.reentrantErrors += `${probeState.stack.reentrantErrors === '' ? '' : '; '}${messageOf(error)}`
+          }
         }
-      }
-      const count = () => {
-        probeState.stack.presentCompletions++
-      }
-      const content = (depth: number) => {
-        const other = new ViewController()
-        renderRoot(<PresentedContent controller={other} depth={depth} />, other)
-        reentrant.push(other)
-        return other
-      }
-      if (sequence === 0) {
-        // b presented; b dismissed with its animation, its completion presenting c; b presented again at once. The close
-        // finishes first (its completion presents c), then b goes over c.
-        const b = content(1)
-        const c = content(5)
-        attempt(() => controller.present(b, false, count))
-        attempt(() => b.dismiss(true, () => attempt(() => controller.present(c, false, count))))
-        attempt(() => controller.present(b, false, count))
-      } else if (sequence === 1) {
-        // p2 presented and b over it; b dismissed with its animation, its completion dismissing p2 at once; b presented
-        // again from this controller at once. The close finishes first (p2 goes), then b is presented from here.
-        const p2 = content(2)
-        const b = content(3)
-        attempt(() => controller.present(p2, false, count))
-        attempt(() => p2.present(b, false, count))
-        attempt(() => b.dismiss(true, () => attempt(() => controller.dismiss(false, () => {}))))
-        attempt(() => controller.present(b, false, count))
-      } else {
-        // p2 presented, then dismissed with its animation; x presented from p2 while p2's sheet closes, which must throw
-        // (p2 is on its way out of the window); x presented from this controller then, as nothing links it to p2.
-        const p2 = content(6)
-        const x = content(7)
-        attempt(() => controller.present(p2, false, count))
-        attempt(() => p2.dismiss(true, count))
-        attempt(() => p2.present(x, false, count))
-        attempt(() => controller.present(x, false, count))
-      }
-    }
-    probeActions.stackDismissReentrant = () => {
-      for (const other of reentrant.reverse()) {
-        try {
-          other.dismiss(false, () => {})
-        } catch {
-          // Nothing presented.
+        const count = () => {
+          probeState.stack.presentCompletions++
         }
-      }
-      reentrant = []
-      controller.dismiss(false, () => {})
-    }
-    probeActions.stackPresentTwice = () => {
-      // The same controller twice: the second present must throw, and complete nothing.
-      const other = present(controller, false)
-      if (other === undefined) return
-      tryPresent(controller, other, false, 'presented twice')
-      presented = other
-    }
+        const content = (depth: number) => {
+          const other = new ViewController()
+          renderRoot(<PresentedContent controller={other} depth={depth} />, other)
+          reentrant.push(other)
+          return other
+        }
+        if (sequence === 0) {
+          // b presented; b dismissed with its animation, its completion presenting c; b presented again at once. The close
+          // finishes first (its completion presents c), then b goes over c.
+          const b = content(1)
+          const c = content(5)
+          attempt(() => controller.present(b, false, count))
+          attempt(() => b.dismiss(true, () => attempt(() => controller.present(c, false, count))))
+          attempt(() => controller.present(b, false, count))
+        } else if (sequence === 1) {
+          // p2 presented and b over it; b dismissed with its animation, its completion dismissing p2 at once; b presented
+          // again from this controller at once. The close finishes first (p2 goes), then b is presented from here.
+          const p2 = content(2)
+          const b = content(3)
+          attempt(() => controller.present(p2, false, count))
+          attempt(() => p2.present(b, false, count))
+          attempt(() => b.dismiss(true, () => attempt(() => controller.dismiss(false, () => {}))))
+          attempt(() => controller.present(b, false, count))
+        } else {
+          // p2 presented, then dismissed with its animation; x presented from p2 while p2's sheet closes, which must throw
+          // (p2 is on its way out of the window); x presented from this controller then, as nothing links it to p2.
+          const p2 = content(6)
+          const x = content(7)
+          attempt(() => controller.present(p2, false, count))
+          attempt(() => p2.dismiss(true, count))
+          attempt(() => p2.present(x, false, count))
+          attempt(() => controller.present(x, false, count))
+        }
+      },
+      stackDismissReentrant: () => {
+        for (const other of reentrant.reverse()) {
+          try {
+            other.dismiss(false, () => {})
+          } catch {
+            // Nothing presented.
+          }
+        }
+        reentrant = []
+        controller.dismiss(false, () => {})
+      },
+      stackPresentTwice: () => {
+        // The same controller twice: the second present must throw, and complete nothing.
+        const other = present(controller, false)
+        if (other === undefined) return
+        tryPresent(controller, other, false, 'presented twice')
+        presented = other
+      },
+    })
     return () => {
       subscription.remove()
-      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackNested', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentShown', 'stackPresentTwice', 'stackPresentAgain', 'stackPresentReentrant', 'stackDismissReentrant']) {
-        delete probeActions[name]
-      }
+      unregister()
     }
   }, [controller, navigation])
   return (
@@ -321,12 +319,7 @@ function SheetScreen() {
   const theme = useExampleTheme()
   const navigation = useNavigation<Navigation>()
   useRecordRoutes()
-  useEffect(() => {
-    probeActions.stackSheetAsCard = () => navigation.setOptions({ presentation: 'card' })
-    return () => {
-      delete probeActions.stackSheetAsCard
-    }
-  }, [navigation])
+  useEffect(() => registerProbeActions({ stackSheetAsCard: () => navigation.setOptions({ presentation: 'card' }) }), [navigation])
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
       <Text fontSize={16} color={theme.textStrong}>Sheet content</Text>
@@ -379,9 +372,9 @@ function InnerHome() {
   const theme = useExampleTheme()
   const navigation = useRecordInnerRoutes()
   useEffect(() => {
-    probeActions.stackInnerPush = () => navigation.push('InnerDetail')
+    const unregister = registerProbeActions({ stackInnerPush: () => navigation.push('InnerDetail') })
     return () => {
-      delete probeActions.stackInnerPush
+      unregister()
       probeState.stack.innerRoutes = ''
     }
   }, [navigation])

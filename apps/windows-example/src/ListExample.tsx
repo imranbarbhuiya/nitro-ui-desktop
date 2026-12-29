@@ -15,7 +15,7 @@ import {
 } from 'nitro-ui-renderer'
 import { ImageFactory } from 'nitro-ui-renderer/hybrids'
 import { withState } from './gestureStates'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 // Upstream's list-scroll-offset harness scene: 1000 rows of 64 points in a 320-point viewport, jumped around by anchors.
@@ -156,28 +156,24 @@ export function ListExample() {
     // A new source for each scene, as the harness's createScene makes one.
   }, [scene.key, scene.kind])
   useEffect(() => {
-    // A new version of a scene row that renders `size` points high (64 by default).
-    probeActions.listSceneRowSize = (index = 0, size = itemSize) => {
-      const item = sceneSource.getItem(index)
-      sceneSource.updateItem(index, { ...item, data: { ...item.data, size: size } })
-    }
-    // A new row at `index`, `size` points high.
-    probeActions.listSceneInsert = (index = 0, size = itemSize) => {
-      sceneSource.insertItem(index, { key: `n${nextSceneRow++}`, type: 'row', data: { index: -1, size: size } })
-    }
-    // The row at `index` of the other type (rendered the same).
-    probeActions.listSceneType = (index = 0) => {
-      const item = sceneSource.getItem(index)
-      sceneSource.updateItem(index, item.type === 'row' ? { key: item.key, type: 'alt', data: item.data } : { key: item.key, type: 'row', data: item.data })
-    }
-    // The scene's rows replaced by `count` short ones (shortItemsOf) in one snapshot.
-    probeActions.listSceneReplace = (count = 10) => sceneSource.replaceData(shortItemsOf(count))
-    return () => {
-      delete probeActions.listSceneRowSize
-      delete probeActions.listSceneInsert
-      delete probeActions.listSceneType
-      delete probeActions.listSceneReplace
-    }
+    return registerProbeActions({
+      // A new version of a scene row that renders `size` points high (64 by default).
+      listSceneRowSize: (index = 0, size = itemSize) => {
+        const item = sceneSource.getItem(index)
+        sceneSource.updateItem(index, { ...item, data: { ...item.data, size: size } })
+      },
+      // A new row at `index`, `size` points high.
+      listSceneInsert: (index = 0, size = itemSize) => {
+        sceneSource.insertItem(index, { key: `n${nextSceneRow++}`, type: 'row', data: { index: -1, size: size } })
+      },
+      // The row at `index` of the other type (rendered the same).
+      listSceneType: (index = 0) => {
+        const item = sceneSource.getItem(index)
+        sceneSource.updateItem(index, item.type === 'row' ? { key: item.key, type: 'alt', data: item.data } : { key: item.key, type: 'row', data: item.data })
+      },
+      // The scene's rows replaced by `count` short ones (shortItemsOf) in one snapshot.
+      listSceneReplace: (count = 10) => sceneSource.replaceData(shortItemsOf(count)),
+    })
   }, [sceneSource])
   const hideScene = useMemo(
     () => () => {
@@ -210,68 +206,50 @@ export function ListExample() {
   const [bigRefresh, setBigRefresh] = useState(true)
 
   useEffect(() => {
-    probeActions.listScene = (horizontal = 0, anchor = 0) => {
-      probeState.list.offsets = 0
-      probeState.list.minX = 0
-      probeState.list.minY = 0
-      probeState.list.x = 0
-      probeState.list.y = 0
-      setScene((current) => ({ key: current.key + 1, horizontal: horizontal !== 0, anchor: anchors[anchor], shown: true, kind: 'harness', refresh: false }))
-    }
-    probeActions.listSceneKind = (kind = 0) => {
-      const sceneKind = sceneKinds[kind] ?? 'harness'
-      probeState.list.sceneHidden = false
-      const last = sceneItemsOf(sceneKind).length - 1
-      const anchor: Anchor | undefined = longKinds.includes(sceneKind) ? { type: 'row', key: `${last}`, alignment: 1 } : undefined
-      setScene((current) => ({ key: current.key + 1, horizontal: false, anchor: anchor, shown: true, kind: sceneKind, refresh: false }))
-    }
-    probeActions.listBigAnchor = (on = 1) => {
-      const last = bigSource.getItem(bigSource.itemCount - 1)
-      setBigAnchor(on !== 0 ? { type: last.type, key: last.key, alignment: 1 } : undefined)
-    }
-    probeActions.listBigRefresh = (on = 1) => setBigRefresh(on !== 0)
-    probeActions.listTypedReset = () => {
-      probeState.list.typed = ''
-    }
-    probeActions.listAnchor = (anchor = 0) => setScene((current) => ({ ...current, anchor: anchors[anchor] }))
-    probeActions.listSceneShown = (shown = 1) => setScene((current) => ({ ...current, shown: shown !== 0 }))
-    probeActions.listSceneRefresh = (on = 1) => setScene((current) => ({ ...current, refresh: on !== 0 }))
-    probeActions.listSceneWidth = (width = viewportSize) => setSceneWidth(width)
-    // The data source changes without a render, so the count the self-test reads is set here too, not only after one.
-    probeActions.listInsert = (index = 0) => {
-      bigSource.insertItem(index, { key: `i${nextInserted}`, type: 'row', data: { n: nextInserted++ } })
-      probeState.list.count = bigSource.itemCount
-    }
-    probeActions.listRemove = (index = 0) => {
-      bigSource.removeItem(index)
-      probeState.list.count = bigSource.itemCount
-    }
-    probeActions.listMove = (from = 0, to = 1) => bigSource.moveItem(from, to)
-    probeActions.listUpdate = (index = 0) => {
-      const item = bigSource.getItem(index)
-      if (item.type === 'row') bigSource.updateItem(index, { ...item, data: { n: item.data.n + 1_000_000 } })
-    }
-    probeActions.listRefreshDone = () => setRefreshing(false)
-    return () => {
-      for (const name of [
-        'listScene',
-        'listSceneKind',
-        'listBigAnchor',
-        'listBigRefresh',
-        'listTypedReset',
-        'listAnchor',
-        'listSceneShown',
-        'listSceneRefresh',
-        'listSceneWidth',
-        'listInsert',
-        'listRemove',
-        'listMove',
-        'listUpdate',
-        'listRefreshDone',
-      ]) {
-        delete probeActions[name]
-      }
-    }
+    return registerProbeActions({
+      listScene: (horizontal = 0, anchor = 0) => {
+        probeState.list.offsets = 0
+        probeState.list.minX = 0
+        probeState.list.minY = 0
+        probeState.list.x = 0
+        probeState.list.y = 0
+        setScene((current) => ({ key: current.key + 1, horizontal: horizontal !== 0, anchor: anchors[anchor], shown: true, kind: 'harness', refresh: false }))
+      },
+      listSceneKind: (kind = 0) => {
+        const sceneKind = sceneKinds[kind] ?? 'harness'
+        probeState.list.sceneHidden = false
+        const last = sceneItemsOf(sceneKind).length - 1
+        const anchor: Anchor | undefined = longKinds.includes(sceneKind) ? { type: 'row', key: `${last}`, alignment: 1 } : undefined
+        setScene((current) => ({ key: current.key + 1, horizontal: false, anchor: anchor, shown: true, kind: sceneKind, refresh: false }))
+      },
+      listBigAnchor: (on = 1) => {
+        const last = bigSource.getItem(bigSource.itemCount - 1)
+        setBigAnchor(on !== 0 ? { type: last.type, key: last.key, alignment: 1 } : undefined)
+      },
+      listBigRefresh: (on = 1) => setBigRefresh(on !== 0),
+      listTypedReset: () => {
+        probeState.list.typed = ''
+      },
+      listAnchor: (anchor = 0) => setScene((current) => ({ ...current, anchor: anchors[anchor] })),
+      listSceneShown: (shown = 1) => setScene((current) => ({ ...current, shown: shown !== 0 })),
+      listSceneRefresh: (on = 1) => setScene((current) => ({ ...current, refresh: on !== 0 })),
+      listSceneWidth: (width = viewportSize) => setSceneWidth(width),
+      // The data source changes without a render, so the count the self-test reads is set here too, not only after one.
+      listInsert: (index = 0) => {
+        bigSource.insertItem(index, { key: `i${nextInserted}`, type: 'row', data: { n: nextInserted++ } })
+        probeState.list.count = bigSource.itemCount
+      },
+      listRemove: (index = 0) => {
+        bigSource.removeItem(index)
+        probeState.list.count = bigSource.itemCount
+      },
+      listMove: (from = 0, to = 1) => bigSource.moveItem(from, to),
+      listUpdate: (index = 0) => {
+        const item = bigSource.getItem(index)
+        if (item.type === 'row') bigSource.updateItem(index, { ...item, data: { n: item.data.n + 1_000_000 } })
+      },
+      listRefreshDone: () => setRefreshing(false),
+    })
   }, [bigSource])
   useEffect(() => {
     probeState.list.count = bigSource.itemCount

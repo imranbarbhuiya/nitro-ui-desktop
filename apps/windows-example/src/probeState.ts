@@ -249,3 +249,11 @@ export const probeState = {
  screens while they are shown: what a button does, without the latency of pressing it through UI Automation.
  */
 export const probeActions: Record<string, (...args: number[]) => void> = {}
+
+/** Registers `actions` for a screen, which calls what this returns to take them away again. */
+export function registerProbeActions(actions: typeof probeActions): () => void {
+  Object.assign(probeActions, actions)
+  return () => {
+    for (const name of Object.keys(actions)) delete probeActions[name]
+  }
+}

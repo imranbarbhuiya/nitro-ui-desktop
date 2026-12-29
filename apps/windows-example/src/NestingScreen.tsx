@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GestureRecognizerState, PanGestureRecognizer, ScrollView, ScrollViewContent, TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
 import { withState } from './gestureStates'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 function record(list: 'listPan' | 'outerPan' | 'inputAreaPan', state: GestureRecognizerState) {
@@ -50,12 +50,11 @@ export function NestingScreen() {
     return [tap]
   }, [])
   useEffect(() => {
-    probeActions.nestingReorderOnPan = () => {
-      reorder.current = true
-    }
-    return () => {
-      delete probeActions.nestingReorderOnPan
-    }
+    return registerProbeActions({
+      nestingReorderOnPan: () => {
+        reorder.current = true
+      },
+    })
   }, [])
   useEffect(() => {
     probeState.nesting.order = items.join('')

@@ -14,7 +14,7 @@ import {
   type TextInputEdit,
   type TextInputRef,
 } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 import { useTap } from './useTap'
 
@@ -161,27 +161,19 @@ export function InputScreen() {
     [theme],
   )
   useEffect(() => {
-    probeActions.inputSelfSizingSetText = (lines = 0) => selfSizingRef.current?.setText(linesOf(lines))
-    probeActions.inputSelfSizingRowSetText = (lines = 0) => rowInputRef.current?.setText(linesOf(lines))
-    probeActions.inputSelfSizingEndSetText = (lines = 0) => endRowInputRef.current?.setText(linesOf(lines))
-    probeActions.inputSelfSizingEndClear = (mode = 0) => setEndClear((current) => ({ count: current.count + 1, mode: mode }))
-    probeActions.inputFitSetText = (words = 0) => fitInputRef.current?.setText(wordsOf(words))
-    probeActions.inputFitWidth = (width = 400) => setFitWidth(width)
-    probeActions.inputFitBorder = (width = 1) => setFitBorder(width)
-    probeActions.inputMany = (count = 0, selfSizing = 0) => {
-      setManySelfSizing(selfSizing !== 0)
-      setManyInputs(count)
-    }
-    return () => {
-      delete probeActions.inputSelfSizingSetText
-      delete probeActions.inputSelfSizingRowSetText
-      delete probeActions.inputSelfSizingEndSetText
-      delete probeActions.inputSelfSizingEndClear
-      delete probeActions.inputFitSetText
-      delete probeActions.inputFitWidth
-      delete probeActions.inputFitBorder
-      delete probeActions.inputMany
-    }
+    return registerProbeActions({
+      inputSelfSizingSetText: (lines = 0) => selfSizingRef.current?.setText(linesOf(lines)),
+      inputSelfSizingRowSetText: (lines = 0) => rowInputRef.current?.setText(linesOf(lines)),
+      inputSelfSizingEndSetText: (lines = 0) => endRowInputRef.current?.setText(linesOf(lines)),
+      inputSelfSizingEndClear: (mode = 0) => setEndClear((current) => ({ count: current.count + 1, mode: mode })),
+      inputFitSetText: (words = 0) => fitInputRef.current?.setText(wordsOf(words)),
+      inputFitWidth: (width = 400) => setFitWidth(width),
+      inputFitBorder: (width = 1) => setFitBorder(width),
+      inputMany: (count = 0, selfSizing = 0) => {
+        setManySelfSizing(selfSizing !== 0)
+        setManyInputs(count)
+      },
+    })
   }, [])
   // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.
   const clearAndPresent = useMemo(
