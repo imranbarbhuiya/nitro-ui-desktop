@@ -1,5 +1,3 @@
-import type { FlatMenuItem } from './DesktopTypes'
-
 /** Platform-neutral native control size. Maps to `NSControl.ControlSize` on macOS. */
 export type ControlSize = 'mini' | 'small' | 'regular' | 'large'
 
@@ -140,5 +138,3 @@ export type ToolbarItemConfig = {
   /** Draws the button with a border (the glass bezel on macOS). Defaults to `true` on macOS and `false` on Windows. */
   bordered?: boolean
 }
-
-export type { FlatMenuItem }

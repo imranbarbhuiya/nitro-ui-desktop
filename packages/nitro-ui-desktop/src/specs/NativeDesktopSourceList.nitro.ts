@@ -2,11 +2,11 @@ import { iOS } from 'nitro-core'
 import type { View } from 'nitro-ui-renderer/hybrids'
 import type {
   ControlSize,
-  FlatMenuItem,
   SourceListContextMenuEvent,
   SourceListItem,
   SourceListReorderEvent,
 } from './DesktopControlTypes'
+import type { FlatMenuItem } from './DesktopTypes'
 
 export * from '#nitro/NativeDesktopSourceList'
 

@@ -8,11 +8,11 @@ import {
 } from 'nitro-ui-renderer'
 import type {
   ControlSize,
-  FlatMenuItem,
   SourceListContextMenuEvent,
   SourceListItem,
   SourceListReorderEvent,
 } from '../specs/DesktopControlTypes'
+import type { FlatMenuItem } from '../specs/DesktopTypes'
 import { NativeDesktopSourceList } from '../specs/NativeDesktopSourceList.nitro'
 
 interface NativeDesktopSourceListHostProps extends Omit<SharedViewProps, 'children'> {
