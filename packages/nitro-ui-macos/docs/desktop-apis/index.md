@@ -4,7 +4,7 @@
 
 macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md), [tray icons](tray.md), [dialogs](dialogs.md), [local notifications](notifications.md) and [view interactions](interactions.md). The Dock badge and bounce methods use the taskbar on Windows.
 
-Use `isDesktopSupported()` for shared calls and `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and AppKit controls. See [platform coverage by method](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
+Use `isDesktopSupported()` for shared calls and native controls, and `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols and the `'copy'` cursor. See [platform coverage by method](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
 
 On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 
@@ -75,7 +75,7 @@ To try these APIs on Windows, open the [Windows example's Desktop tab](https://g
 > [!WARNING]
 > Importing `nitro-ui-desktop` is safe in code shared with iOS and Android. Native calls there throw or return a rejected promise.
 
-Check the platform before each call, and render [native controls](../controls/index.md) only on macOS.
+Check the platform before each call, and before rendering [native controls](../controls/index.md), which work on macOS and Windows.
 
 ```ts
 import { DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
@@ -105,7 +105,7 @@ Each page lists which calls need `isMacOS()`. See [Guard `nitro-ui-desktop`](../
 | [App and system](app.md) | `DesktopApp` | Dock or taskbar badge, activation policy, launch at login, single instance, opened files, system paths, displays and power events. |
 | [Global shortcuts](shortcuts.md) | `DesktopShortcuts` | React to a key combination while another app is in front. |
 | [Interactions and drag and drop](interactions.md) | `useDesktopInteraction`, `attachDesktopInteraction`, `DesktopViewAttachment` | Add hover, cursors, tooltips, right-click, keyboard focus, and drag and drop to any `View`. |
-| [Native controls](../controls/index.md) | `Button`, `Slider`, `SourceList`, `WindowToolbar`, and more | Use AppKit controls as React components on macOS. |
+| [Native controls](../controls/index.md) | `Button`, `Slider`, `SourceList`, `WindowToolbar`, and more | Use AppKit controls on macOS and WinUI 3 controls on Windows as React components. |
 
 ## Subscriptions
 

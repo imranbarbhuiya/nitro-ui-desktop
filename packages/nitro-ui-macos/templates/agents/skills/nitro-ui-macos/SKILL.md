@@ -1,6 +1,6 @@
 ---
 name: nitro-ui-macos
-description: Add, configure, run, build, package, or debug macOS support in a NitroUI app, write macOS-only code, autolink macOS native modules, or use nitro-ui-desktop APIs and AppKit controls.
+description: Add, configure, run, build, package, or debug macOS support in a NitroUI app, write macOS-only code, autolink macOS native modules, or use nitro-ui-desktop APIs and native controls.
 ---
 
 # NitroUI on macOS
@@ -17,7 +17,7 @@ Read the relevant guide in `node_modules/nitro-ui-macos/docs/` before making cha
 - `node_modules/nitro-ui-macos/docs/macos-only-code.md` — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
 - `node_modules/nitro-ui-macos/docs/widgets.md` — WidgetKit widgets from `widgets/*.widget.tsx`, their sizes, data and links
 - `node_modules/nitro-ui-macos/docs/desktop-apis/index.md` — overview of `nitro-ui-desktop`, with one page per API in `docs/desktop-apis/` (windows, menus, tray, dialogs, clipboard, notifications, shell, app, shortcuts, interactions)
-- `node_modules/nitro-ui-macos/docs/controls/index.md` — native AppKit controls, with one page per control in `docs/controls/` and its exact props
+- `node_modules/nitro-ui-macos/docs/controls/index.md` — native controls (AppKit on macOS, WinUI 3 on Windows), with one page per control in `docs/controls/` and its exact props
 - `node_modules/nitro-ui-macos/docs/native-modules.md` — autolinking rules, overrides, tested libraries, writing macOS modules
 - `node_modules/nitro-ui-macos/docs/building-and-distributing.md` — Release builds, icons, `Info.plist`, signing, `.dmg`, notarization
 - `node_modules/nitro-ui-macos/docs/troubleshooting.md` — error messages and fixes
@@ -42,7 +42,7 @@ Read `docs/` and `PARITY.md` next to that `package.json`.
 
 - Create a new app: `bunx nitro-ui-macos create MyApp`
 - Add macOS to an existing app: `bun add nitro-ui-macos && bunx nitro-ui-macos init` (never overwrites existing files or scripts)
-- Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop@<installed nitro-ui-macos version> && bun run macos:prepare` (`prepare` rejects a mismatched pair)
+- Add desktop APIs and native controls: `bun add nitro-ui-desktop@<installed nitro-ui-macos version> && bun run macos:prepare` (`prepare` rejects a mismatched pair)
 - Stage native overlays and run local module codegen: `bun run macos:prepare` (pass `--clean` to clear `.nitro/macos/build` and force codegen)
 - Start dev server: `bun run macos:start` (default port `8081`; override with `--port <port>` or `NITRO_DEV_SERVER_URL`). Leave it running; it reads single keys from its terminal, including `d` (build and launch the Debug app) and `shift+d` (launch the last build).
 - `macos:start` and `nitro-ui start` both default to `8081` but serve different platforms' bundles. To run iOS and macOS at once, give the macOS server its own port (`bunx nitro-ui-macos start --port 8082`, then `bunx nitro-ui-macos run --server http://localhost:8082`). If `run` warns that the dev server wasn't started by `nitro-ui-macos start`, the Mac app is about to load the iOS bundle.
@@ -59,7 +59,7 @@ Debug shortcuts inside the running app: `Cmd+R` reloads JS, `Cmd+D` (or `m` in t
 - For a larger difference, add a platform file: a macOS bundle takes `Header.macos.tsx`, then `Header.desktop.tsx`, then `Header.ios.tsx`, then `Header.tsx`. Import `./Header`, and keep a file that iOS and Android bundles can use.
 - Import `Platform` from `nitro-ui-macos` (not `nitro-ui-core`) when checking `'macos'` so TypeScript accepts `'macos'`. On macOS, `Platform.select` falls back to `ios` if `macos` is omitted. On iOS and Android it delegates to `nitro-ui-core`.
 - Do not put `Platform.OS` inside `Platform.select(...)` and do not nest `Platform.select(...)` calls; the `inlinePlatform` plugin rejects both at bundle time.
-- Importing `nitro-ui-desktop` is safe on iOS and Android. Guard AppKit controls and macOS-only calls with `isMacOS()`. `isDesktopSupported()` also returns true on Windows.
+- Importing `nitro-ui-desktop` is safe on iOS and Android. Guard shared desktop calls and native controls with `isDesktopSupported()`, which is true on macOS and Windows, and macOS-only calls with `isMacOS()`.
 - Guard JS imports/calls to native modules that `prepare` skips on macOS using `Platform.OS`.
 - Check `isLiquidGlassSupported` from `nitro-ui-glass` before assuming Liquid Glass rendering (macOS 26+, interactive on macOS 27+).
 - `widgets/*.widget.tsx` files (`nitro-ui-widgets`) become a WidgetKit extension in the `.app`; no Xcode target is needed. Call `Widgets.setData` in the app and `Widgets.getData` in the widget. Rebuild with `bun run macos` after changing a widget. Set `appGroup` in `macos/config.json` only for a sandboxed app.

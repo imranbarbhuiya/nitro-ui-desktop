@@ -95,7 +95,7 @@ bunx nitro-ui-macos init --name "Field Notes" --bundle-id com.example.fieldnotes
 
 ## Add desktop APIs
 
-Install `nitro-ui-desktop` for windows, menus, a menu bar icon, dialogs, clipboard, notifications, global shortcuts, drag and drop, and native AppKit controls. Use the release with the same version as `nitro-ui-macos`, then run `prepare` so the macOS project links it:
+Install `nitro-ui-desktop` for windows, menus, a menu bar icon, dialogs, clipboard, notifications, global shortcuts, drag and drop, and native controls. Use the release with the same version as `nitro-ui-macos`, then run `prepare` so the macOS project links it:
 
 ```sh
 bun add nitro-ui-desktop@<nitro-ui-macos version>
@@ -104,7 +104,7 @@ bun run macos:prepare
 
 `nitro-ui-macos`, `nitro-ui-windows` and `nitro-ui-desktop` ship at the same version. Each target's `prepare` checks its version against `nitro-ui-desktop`. If your app also targets Windows, run `bunx nitro-ui-windows prepare` on Windows.
 
-Both targets support the [desktop APIs](desktop-apis/index.md). The [AppKit controls](controls/index.md) require macOS.
+Both targets support the [desktop APIs](desktop-apis/index.md) and the [native controls](controls/index.md).
 
 ## What `init` creates
 

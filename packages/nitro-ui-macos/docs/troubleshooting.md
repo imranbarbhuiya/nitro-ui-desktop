@@ -280,7 +280,7 @@ DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'an
 DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'windows').
 ```
 
-`isDesktopSupported()` returns `true` on both macOS and Windows. Use it for shared desktop calls. For macOS-only features such as activation policy and AppKit controls, use `isMacOS()`. See [Guard `nitro-ui-desktop`](macos-only-code.md#guard-nitro-ui-desktop).
+`isDesktopSupported()` returns `true` on both macOS and Windows. Use it for shared desktop calls and native controls. For macOS-only features such as activation policy, use `isMacOS()`. See [Guard `nitro-ui-desktop`](macos-only-code.md#guard-nitro-ui-desktop).
 
 ### A view stops receiving pointer or keyboard events on Windows
 
