@@ -33,19 +33,12 @@ export const glassScreenTitle = isMacOS() ? 'Liquid Glass' : 'Glass'
 /** Glass shapes that come close merge on macOS only: Windows has no material that does. */
 const canMerge = isMacOS()
 
-interface TintOption {
-  id: string
-  label: string
-  value: string | undefined
+const tintColors: Record<string, string | undefined> = {
+  ocean: '#2563eb44',
+  rose: '#ec489944',
+  emerald: '#10b98144',
+  amber: '#f59e0b44',
 }
-
-const tintOptions: readonly TintOption[] = [
-  { id: 'none', label: 'No Tint', value: undefined },
-  { id: 'ocean', label: 'Ocean', value: '#2563eb44' },
-  { id: 'rose', label: 'Rose', value: '#ec489944' },
-  { id: 'emerald', label: 'Emerald', value: '#10b98144' },
-  { id: 'amber', label: 'Amber', value: '#f59e0b44' },
-]
 
 const tintSelectOptions: SelectOption[] = [
   { id: 'none', label: 'No Tint', symbolName: 'circle.slash' },
@@ -210,12 +203,7 @@ export function LiquidGlassScreen({
     return [tap]
   }, [])
 
-  let activeTint: string | undefined
-  for (const option of tintOptions) {
-    if (option.id === tintId) {
-      activeTint = option.value
-    }
-  }
+  const activeTint = tintColors[tintId]
 
   // Shape morphing geometry for the draggable lens and target lens.
   let lensWidth = 176
