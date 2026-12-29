@@ -10214,7 +10214,6 @@ private:
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
         bool out = false;
-        bool back = false;
         int started[2]{};
         int completed[2]{};
         int released[2]{};
@@ -10323,7 +10322,6 @@ private:
               seen->checksBeforeBack = outList == nullptr ? seen->checksAtOut : outList->metrics().restChecksInMotion;
               seen->allChecksBeforeBack = ListView::stats().restChecksInMotion;
               seen->taken.putBack();
-              seen->back = true;
               waitUntil(
                   [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
                   [this, done, name, shown, error, seen](bool loaded) {
