@@ -4807,8 +4807,7 @@ private:
   /** Whether keyboard focus is inside an open sheet (its layer among the window's sheets), or 0. */
   static int focusedSheetLayer() {
     namespace xaml = winrt::Microsoft::UI::Xaml;
-    auto root = AppHost::rootView()->native().element.XamlRoot();
-    auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root).try_as<xaml::UIElement>();
+    const auto focused = focusedElement().try_as<xaml::UIElement>();
     return focused == nullptr ? 0 : SheetHost::sheetLayer(focused);
   }
 
@@ -5622,6 +5621,16 @@ private:
   static winrt::Windows::Foundation::IInspectable focusedElement() {
     auto root = AppHost::rootView()->native().element.XamlRoot();
     return root == nullptr ? nullptr : winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root);
+  }
+
+  /** Whether `node` is `ancestor` or inside it. */
+  static bool isInside(winrt::Microsoft::UI::Xaml::DependencyObject node, const winrt::Microsoft::UI::Xaml::DependencyObject& ancestor) {
+    for (; node != nullptr; node = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(node)) {
+      if (node == ancestor) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Presses Tab `remaining` times, each once focus moved; `then` hears whether it stayed in a sheet each time. */
@@ -7038,14 +7047,7 @@ private:
     namespace xaml = winrt::Microsoft::UI::Xaml;
     auto root = splitRoot();
     auto part = root == nullptr ? nullptr : root.FindName(name).try_as<xaml::DependencyObject>();
-    auto xamlRoot = root == nullptr ? nullptr : root.XamlRoot();
-    auto focused = xamlRoot == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(xamlRoot).try_as<xaml::DependencyObject>();
-    for (auto node = focused; part != nullptr && node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-      if (node == part) {
-        return true;
-      }
-    }
-    return false;
+    return part != nullptr && isInside(focusedElement().try_as<xaml::DependencyObject>(), part);
   }
 
   /**
@@ -11638,11 +11640,7 @@ private:
   /** Whether the keyboard focus is on the long list's ScrollViewer. */
   static bool focusOnList() {
     auto* list = bigList();
-    if (list == nullptr) {
-      return false;
-    }
-    auto root = list->native().scroller.XamlRoot();
-    return root != nullptr && winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root) == list->native().scroller;
+    return list != nullptr && focusedElement() == list->native().scroller;
   }
 
   /** Wheel notches down over the long list, one at a time, until row `index` has no cell (at most `left`). */
@@ -13796,17 +13794,7 @@ private:
         auto* parent = shadowFixture("sh:focus");
         auto* input = parent == nullptr || parent->children().empty() ? nullptr : dynamic_cast<margelo::nitro::renderer::HybridTextInput*>(parent->children().front().get());
         const bool focused = input != nullptr && input->getIsFocused();
-        bool xamlFocusInside = false;
-        if (input != nullptr && input->native().element.XamlRoot() != nullptr) {
-          namespace xaml = winrt::Microsoft::UI::Xaml;
-          const auto element = xaml::Input::FocusManager::GetFocusedElement(input->native().element.XamlRoot()).try_as<xaml::DependencyObject>();
-          for (auto node = element; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-            if (node == input->native().element) {
-              xamlFocusInside = true;
-              break;
-            }
-          }
-        }
+        const bool xamlFocusInside = input != nullptr && isInside(focusedElement().try_as<winrt::Microsoft::UI::Xaml::DependencyObject>(), input->native().element);
         record("box shadows: a focused text input whose parent gets its first shadow keeps the focus",
                met && addError.empty() && focusedBefore && focused && xamlFocusInside,
                addError.empty() ? format("focused before %s, after %s, XAML focus in the input %s", focusedBefore ? "yes" : "no", focused ? "yes" : "no",
@@ -14822,13 +14810,8 @@ private:
     auto element = view.native().element;
     const auto size = element.ActualSize();
     const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
-    for (auto hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
-      for (xaml::DependencyObject node = hit; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-        if (node == element) {
-          return true;
-        }
-      }
-      return false;
+    for (const auto& hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
+      return isInside(hit, element);
     }
     return false;
   }
@@ -15798,8 +15781,7 @@ private:
     namespace xaml = winrt::Microsoft::UI::Xaml;
     std::string where = "nothing";
     try {
-      auto root = AppHost::rootView()->native().element.XamlRoot();
-      auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root);
+      const auto focused = focusedElement();
       if (focused != nullptr) {
         where = winrt::to_string(winrt::get_class_name(focused));
         std::wstring label;
