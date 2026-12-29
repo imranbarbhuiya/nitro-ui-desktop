@@ -13,7 +13,7 @@ public protocol View: AnyObject {
   var cornerCurve: CornerCurve { get set }
 }
 
-private func backingLayer(of view: NSView) -> CALayer {
+func backingLayer(of view: NSView) -> CALayer {
   if let flipped = view as? FlippedView {
     return flipped.ensureLayer()
   }
@@ -28,7 +28,7 @@ private func backingLayer(of view: NSView) -> CALayer {
   return created
 }
 
-private func extractCGColor(_ value: Any?) -> CGColor? {
+func extractCGColor(_ value: Any?) -> CGColor? {
   guard let value else { return nil }
   let cfObject = value as AnyObject
   guard CFGetTypeID(cfObject) == CGColor.typeID else { return nil }

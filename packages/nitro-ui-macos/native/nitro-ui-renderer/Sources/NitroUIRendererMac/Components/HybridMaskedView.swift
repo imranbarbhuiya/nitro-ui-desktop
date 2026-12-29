@@ -83,20 +83,7 @@ final class NitroMaskedView: FlippedView {
   }
 
   private func buildSyncedLayerTree(for view: NSView, scale: CGFloat) -> CALayer {
-    if !view.wantsLayer {
-      view.wantsLayer = true
-    }
-    let layer: CALayer
-    if let flipped = view as? FlippedView {
-      layer = flipped.ensureLayer()
-    } else if let existing = view.layer {
-      layer = existing
-    } else {
-      let created = view.makeBackingLayer()
-      view.layer = created
-      layer = created
-    }
-
+    let layer = backingLayer(of: view)
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.contentsScale = scale
       // Not `layer.frame`: with a scale or rotation, that is the frame of the transformed box.
