@@ -54,7 +54,7 @@ export function Sidebar({ unread, onNavigate }: { unread: number; onNavigate: (i
 
 `selectedId` is controlled. Clicking a row or moving with the arrow keys calls `onSelect` with the row's `id`; if you don't update `selectedId`, the selection goes back. Disabled rows and sections can't be selected.
 
-People can't clear the selection, so give `selectedId` a starting value. While `selectedId` is missing, or its row is inside a collapsed row, no row is highlighted.
+People can't clear the selection, so give `selectedId` a starting value. While `selectedId` is missing, or its row is inside a collapsed row, no row is highlighted. Without `selectedId`, clicked rows don't stay highlighted and the arrow keys can't move past the first row.
 
 ## Expanded rows
 
