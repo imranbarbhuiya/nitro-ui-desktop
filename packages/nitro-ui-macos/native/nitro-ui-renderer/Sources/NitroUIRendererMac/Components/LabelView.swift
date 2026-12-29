@@ -144,8 +144,6 @@ final class LabelView: FlippedView {
   private var cachedTruncatedWidth: CGFloat = -1
   private var cachedTruncatedDrawWidth: CGFloat = 0
 
-  private var appliedParagraphAlignment: NSTextAlignment = .natural
-  private var appliedLayoutDirection: NSUserInterfaceLayoutDirection = .leftToRight
   private var contentVersion: UInt64 = 0
   private var uploadedVersion: UInt64 = UInt64.max
   private var uploadedBoundsSize: CGSize = CGSize(width: -1, height: -1)
@@ -207,8 +205,6 @@ final class LabelView: FlippedView {
     self.style = style
     self.numberOfLines = numberOfLines
     self.lineBreakMode = lineBreakMode
-    self.appliedParagraphAlignment = resolvedParagraphAlignment
-    self.appliedLayoutDirection = userInterfaceLayoutDirection
     self.isSingleLineFastPath = numberOfLines == 1 && !containsLineBreak(content)
     self.multilineAttributedText = nil
     self.cachedCTLine = nil
@@ -332,8 +328,6 @@ final class LabelView: FlippedView {
       let previous = super.userInterfaceLayoutDirection
       super.userInterfaceLayoutDirection = newValue
       if newValue != previous {
-        appliedParagraphAlignment = resolvedParagraphAlignment
-        appliedLayoutDirection = newValue
         if !renderedText.isEmpty {
           markContentDirty()
         }
@@ -343,14 +337,9 @@ final class LabelView: FlippedView {
 
   override func layout() {
     super.layout()
-    let alignment = resolvedParagraphAlignment
-    let direction = userInterfaceLayoutDirection
-    if alignment != appliedParagraphAlignment || direction != appliedLayoutDirection {
-      appliedParagraphAlignment = alignment
-      appliedLayoutDirection = direction
-      if !renderedText.isEmpty {
-        markContentDirty()
-      }
+    if !renderedText.isEmpty,
+       uploadedAlignment != resolvedParagraphAlignment || uploadedLayoutDirection != userInterfaceLayoutDirection {
+      needsDisplay = true
     }
   }
 
@@ -602,8 +591,6 @@ final class LabelView: FlippedView {
     deferredScrollView?.unregisterDeferredLabel(self)
 
     let layer = ensureLayer()
-    appliedParagraphAlignment = alignment
-    appliedLayoutDirection = layoutDirection
 
     // Single-line fast path: rasterize only the tight glyph width instead of the full view width
     // when there are no content insets, and position via layer.contentsGravity at native scale.
@@ -755,7 +742,6 @@ final class LabelView: FlippedView {
     let contentRect = currentContentRect()
     guard contentRect.width > 0, contentRect.height > 0 else { return }
     let alignment = resolvedParagraphAlignment
-    appliedParagraphAlignment = alignment
 
     if isSingleLineFastPath, let style, let baseLine = ensureSingleLineCTLine() {
       guard let cgContext = NSGraphicsContext.current?.cgContext,
