@@ -48,7 +48,6 @@
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.System.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <crtdbg.h>

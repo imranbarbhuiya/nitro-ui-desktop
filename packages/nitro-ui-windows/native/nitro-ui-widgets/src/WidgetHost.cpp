@@ -10,7 +10,6 @@
 #include <NitroWidgets/WidgetHost.hpp>
 #include <NitroWindows/ShellLauncher.hpp>
 #include <algorithm>
-#include <appmodel.h>
 #include <chrono>
 #include <cstdio>
 #include <d2d1_3.h>
@@ -19,7 +18,6 @@
 #include <map>
 #include <optional>
 #include <share.h>
-#include <shellapi.h>
 #include <stdexcept>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.System.h>

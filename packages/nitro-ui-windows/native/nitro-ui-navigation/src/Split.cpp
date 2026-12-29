@@ -8,7 +8,6 @@
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
-#include <atomic>
 #include <limits>
 
 namespace margelo::nitro::navigation {

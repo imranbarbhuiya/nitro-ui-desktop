@@ -4,7 +4,6 @@
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>

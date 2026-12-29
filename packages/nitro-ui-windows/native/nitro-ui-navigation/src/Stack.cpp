@@ -2,14 +2,12 @@
 #include "BackInput.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
-#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <algorithm>
-#include <atomic>
 #include <limits>
 
 namespace margelo::nitro::navigation {

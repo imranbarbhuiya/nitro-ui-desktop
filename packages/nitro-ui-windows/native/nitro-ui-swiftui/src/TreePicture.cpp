@@ -5,14 +5,10 @@
 #include <NitroModules/NitroLogger.hpp>
 #include <NitroUISwiftUI/HybridSwiftUITree.hpp>
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <d2d1_3.h>
 #include <dwrite_3.h>
-#include <limits>
 #include <map>
-#include <stdexcept>
-#include <tuple>
 
 namespace margelo::nitro::swiftui {
 namespace {

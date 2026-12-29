@@ -12,7 +12,6 @@
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <optional>
