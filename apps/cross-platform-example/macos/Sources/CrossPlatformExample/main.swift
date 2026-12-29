@@ -3,12 +3,8 @@ import Foundation
 import NitroUIApp
 
 @MainActor
-private func countSubviews(in view: NSView) -> Int {
-  var total = 1
-  for child in view.subviews {
-    total += countSubviews(in: child)
-  }
-  return total
+private func allSubviews(in view: NSView) -> [NSView] {
+  [view] + view.subviews.flatMap { allSubviews(in: $0) }
 }
 
 @MainActor
@@ -82,9 +78,14 @@ final class AppDelegate: NitroUIAppDelegate {
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
     let size = contentView.bounds.size
-    let subviews = countSubviews(in: contentView)
-    guard size.width > 0, size.height > 0, subviews > 1 else {
-      fputs("SELF_TEST_FAILED: invalid layout width=\(size.width) height=\(size.height) subviews=\(subviews)\n", stderr)
+    let views = allSubviews(in: contentView)
+    let sidebarRows = views.compactMap { $0 as? NSOutlineView }.first?.numberOfRows ?? 0
+    let showsOverview = views.contains { $0.accessibilityValue() as? String == "Shared NitroUI App" }
+    guard size.width > 0, size.height > 0, sidebarRows == 4, showsOverview else {
+      fputs(
+        "SELF_TEST_FAILED: width=\(size.width) height=\(size.height) sidebarRows=\(sidebarRows) overview=\(showsOverview)\n",
+        stderr
+      )
       fflush(stderr)
       exit(1)
     }
@@ -101,7 +102,7 @@ final class AppDelegate: NitroUIAppDelegate {
       }
     }
 
-    print("SELF_TEST_OK config=\(configName) width=\(Int(size.width)) height=\(Int(size.height)) subviews=\(subviews)")
+    print("SELF_TEST_OK config=\(configName) width=\(Int(size.width)) height=\(Int(size.height)) sidebarRows=\(sidebarRows)")
     fflush(stdout)
     NSApp.dockTile.badgeLabel = nil
     exit(0)
