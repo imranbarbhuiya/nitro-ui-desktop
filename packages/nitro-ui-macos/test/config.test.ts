@@ -164,10 +164,8 @@ describe('initMacOS', () => {
         const plistCheck = await runCapture(['plutil', '-lint', plistPath], { cwd: dir })
         expect(plistCheck.exitCode).toBe(0)
 
-        const plistUpdate = await runCapture(['plutil', '-replace', 'CFBundleDisplayName', '-string', appName, plistPath], { cwd: dir })
-        expect(plistUpdate.exitCode).toBe(0)
-        const plistCheckAfter = await runCapture(['plutil', '-lint', plistPath], { cwd: dir })
-        expect(plistCheckAfter.exitCode).toBe(0)
+        const displayName = await runCapture(['plutil', '-extract', 'CFBundleDisplayName', 'raw', plistPath], { cwd: dir })
+        expect(displayName.stdout).toBe(`${appName}\n`)
 
         const swiftParse = await runCapture(['swiftc', '-parse', mainPath], { cwd: dir })
         expect(swiftParse.exitCode).toBe(0)

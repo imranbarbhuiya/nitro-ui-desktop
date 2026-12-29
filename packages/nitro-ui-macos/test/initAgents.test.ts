@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -12,23 +13,16 @@ const templateSkillPath = resolve(import.meta.dir, '../templates/agents/skills/n
 const installedSkillRel = '.agents/skills/nitro-ui-macos/SKILL.md'
 
 describe('agent skill and AGENTS.md installation', () => {
-  test('shipped SKILL.md template has name, description frontmatter, and guide references', async () => {
+  test('shipped SKILL.md template has name, description frontmatter, and links to guides that exist', async () => {
     const content = await readFile(templateSkillPath, 'utf8')
     const frontmatterMatch = /^---\n([\s\S]*?)\n---\n/.exec(content)
     expect(frontmatterMatch).not.toBeNull()
     const frontmatter = frontmatterMatch?.[1] ?? ''
     expect(frontmatter).toMatch(/^name:\s*nitro-ui-macos$/m)
     expect(frontmatter).toMatch(/^description:\s*\S+/m)
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/getting-started.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/macos-only-code.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/cli.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/configuration.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/widgets.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/desktop-apis/index.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/controls/index.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/native-modules.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/building-and-distributing.md')
-    expect(content).toContain('node_modules/nitro-ui-macos/docs/troubleshooting.md')
+    const guides = [...content.matchAll(/node_modules\/nitro-ui-macos\/([\w./-]+)/g)].map((match) => match[1] ?? '')
+    expect(guides.length).toBeGreaterThan(0)
+    expect(guides.filter((guide) => existsSync(resolve(import.meta.dir, '..', guide)) === false)).toEqual([])
   })
 
   test('init creates SKILL.md and AGENTS.md when missing, and is idempotent on re-run', async () => {

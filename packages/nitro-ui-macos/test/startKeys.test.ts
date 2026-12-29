@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
-import { launchCommand, launchKeys, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
+import { launchCommand, launchKeys, START_ENV_FILE_VARIABLE, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
 
 const target = { bun: '/usr/local/bin/bun', cli: '/pkg/src/cli.ts', root: '/Users/me/My App', port: '8082' }
 
@@ -46,11 +46,11 @@ describe('the preload', () => {
 
   test("removes start's variables from its own environment, so the processes the dev server starts don't get them", async () => {
     const result = await runCapture(
-      [process.execPath, '--preload', preload, '-e', `console.log(JSON.stringify([process.env.${START_ROOT_VARIABLE}, process.env.${START_PORT_VARIABLE}]))`],
-      { cwd: import.meta.dir, env: { ...process.env, [START_ROOT_VARIABLE]: '/app', [START_PORT_VARIABLE]: '8081' } },
+      [process.execPath, '--preload', preload, '-e', `console.log(JSON.stringify([process.env.${START_ROOT_VARIABLE}, process.env.${START_PORT_VARIABLE}, process.env.${START_ENV_FILE_VARIABLE}]))`],
+      { cwd: import.meta.dir, env: { ...process.env, [START_ROOT_VARIABLE]: '/app', [START_PORT_VARIABLE]: '8081', [START_ENV_FILE_VARIABLE]: '/app/.env.test' } },
     )
     expect(result.stderr).toBe('')
-    expect(JSON.parse(result.stdout)).toEqual([null, null])
+    expect(JSON.parse(result.stdout)).toEqual([null, null, null])
   })
 
   test('leaves the keyboard and the help alone without a terminal', async () => {
