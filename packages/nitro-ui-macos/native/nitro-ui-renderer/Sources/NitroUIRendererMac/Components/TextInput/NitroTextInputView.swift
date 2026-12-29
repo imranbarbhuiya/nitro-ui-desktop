@@ -5,7 +5,6 @@ internal import NitroModules
 
 final class NitroTextEditorView: NSTextView {
   let isMultiline: Bool
-  var onBeforeTextChange: ((NSRange, String) -> Bool)?
   var onStateChanged: (() -> Void)?
 
   init(frame frameRect: NSRect, textContainer: NSTextContainer?, multiline: Bool) {
@@ -159,10 +158,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
   let editorView: NitroTextEditorView
   private let placeholderField: NitroTextInputPlaceholderField
 
-  var onBeforeTextChange: ((NSRange, String) -> Bool)? {
-    get { editorView.onBeforeTextChange }
-    set { editorView.onBeforeTextChange = newValue }
-  }
+  var onBeforeTextChange: ((NSRange, String) -> Bool)?
 
   private var onChange: (() -> Void)?
   private let textUndoManager = UndoManager()
