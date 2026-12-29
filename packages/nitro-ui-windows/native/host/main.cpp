@@ -219,7 +219,12 @@ winrt::fire_and_forget savePng(mux::UIElement element, std::wstring path, std::f
     stream.Seek(0);
     co_await stream.ReadAsync(buffer, size, winrt::Windows::Storage::Streams::InputStreamOptions::None);
     std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-    std::ofstream(std::filesystem::path(path), std::ios::binary).write(reinterpret_cast<const char*>(buffer.data()), buffer.Length());
+    std::ofstream file(std::filesystem::path(path), std::ios::binary);
+    file.write(reinterpret_cast<const char*>(buffer.data()), buffer.Length());
+    file.close();
+    if (!file) {
+      throw std::runtime_error("could not write " + utf8(path));
+    }
     std::printf("NITRO_SHOT %s %dx%d%s\n", utf8(path).c_str(), bitmap.PixelWidth(), bitmap.PixelHeight(),
                 blank == 0 ? "" : (" (empty " + std::to_string(blank) + (blank == 1 ? " time" : " times") + " first)").c_str());
     succeeded = true;
