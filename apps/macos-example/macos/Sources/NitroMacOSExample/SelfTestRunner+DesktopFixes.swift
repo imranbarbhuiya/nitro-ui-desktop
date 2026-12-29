@@ -45,7 +45,7 @@ extension SelfTestRunner {
   /// closes a second open for 250 ms after a click; this is past that, so a late one is counted.
   static let trayLateOpenWaitMs: UInt64 = 300
 
-  private func driveTrayClickAndObserveMenu(
+  func driveTrayClickAndObserveMenu(
     trigger: () -> Bool,
     performItemAt itemIndex: Int? = nil
   ) -> (triggered: Bool, menuObserved: Bool, titles: [String], disabledStates: [Bool]) {

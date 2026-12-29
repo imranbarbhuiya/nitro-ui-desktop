@@ -2056,26 +2056,12 @@ final class SelfTestRunner {
     _ = evalJS("globalThis.__nitroDesktopBridge.createTestTray()")
     await sleepMs(40)
     let trayCountWhileActive = DesktopDiagnostics.activeTrayCount
-    final class TrayObservation: @unchecked Sendable {
-      var menuObserved = false
-      var disabledRespected = false
-    }
-    let trayObs = TrayObservation()
-    let trayDismissTimer = Timer(timeInterval: 0.05, repeats: false) { _ in
-      MainActor.assumeIsolated {
-        if let trayMenu = DesktopDiagnostics.activeTrayMenu {
-          trayObs.menuObserved = trayMenu.items.first?.title == "Tray Item"
-          trayObs.disabledRespected = trayMenu.items.first { $0.title == "Tray Disabled" }?.isEnabled == false
-          trayMenu.performActionForItem(at: 0)
-          trayMenu.cancelTrackingWithoutAnimation()
-        }
-      }
-    }
-    RunLoop.main.add(trayDismissTimer, forMode: .common)
-    let simulatedClick = DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest")
-    trayDismissTimer.invalidate()
-    let trayMenuObserved = trayObs.menuObserved
-    let trayDisabledRespected = trayObs.disabledRespected
+    let tray = driveTrayClickAndObserveMenu(
+      trigger: { DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest") },
+      performItemAt: 0
+    )
+    let trayMenuObserved = tray.titles.first == "Tray Item"
+    let trayDisabledRespected = zip(tray.titles, tray.disabledStates).contains { $0 == "Tray Disabled" && $1 }
     await sleepMs(Self.trayLateOpenWaitMs)
     let trayStateBeforeRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getTrayState()"))
     let trayClicks = (trayStateBeforeRemove["clicks"] as? Int) ?? 0
@@ -2086,9 +2072,9 @@ final class SelfTestRunner {
     let trayOpens = takeTrayMenuOpenReport(menuClicks: 1)
     record(
       "desktop.tray.createClickRemove",
-      passed: trayCountWhileActive == 1 && simulatedClick && trayMenuObserved && trayDisabledRespected
+      passed: trayCountWhileActive == 1 && tray.triggered && trayMenuObserved && trayDisabledRespected
         && trayClicks == 1 && trayMenuHits == 1 && trayRemovedFlag && trayCountAfterRemove == 0 && trayOpens.ok,
-      detail: "\(trayOpens.detail), active=\(trayCountWhileActive), clickSim=\(simulatedClick), menuObserved=\(trayMenuObserved), disabledOk=\(trayDisabledRespected), clicks=\(trayClicks), menuHits=\(trayMenuHits), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
+      detail: "\(trayOpens.detail), active=\(trayCountWhileActive), clickSim=\(tray.triggered), menuObserved=\(trayMenuObserved), disabledOk=\(trayDisabledRespected), clicks=\(trayClicks), menuHits=\(trayMenuHits), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
     )
 
     // 4. Dialogs (sheet-attached NSOpenPanel, NSSavePanel, NSAlert dismissed programmatically).
