@@ -14580,11 +14580,15 @@ private:
   }
 
   // ------------------------------------------------------------------------------------------- Nesting
+  /** The view around the shown label `text`. */
+  static WinView* labelled(const std::string& text) {
+    auto* label = findLabel(text);
+    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+  }
   /** The Nesting tab's list item showing `Item <name>` (it has a tap), the list around the items (a pan), its text
    field (a tap of its own), and the view with a tap and a pan around its scroll view. */
   static WinView* nestingItem(const std::string& name) {
-    auto* label = findLabel("Item " + name);
-    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+    return labelled("Item " + name);
   }
   static WinView* nestingList() {
     auto* item = nestingItem("A");
@@ -14594,8 +14598,7 @@ private:
     return findVisible("TextInput", 0);
   }
   static WinView* nestingLine() {
-    auto* label = findLabel("Line 2");
-    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+    return labelled("Line 2");
   }
   static WinView* nestingOuter() {
     auto* scroll = findVisible("ScrollView", 0);
@@ -14911,10 +14914,6 @@ private:
       }
     }
     return nullptr;
-  }
-  static WinView* labelled(const std::string& text) {
-    auto* label = findLabel(text);
-    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
   }
 
   struct ScrollPair {
