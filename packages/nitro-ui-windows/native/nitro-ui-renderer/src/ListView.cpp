@@ -1372,12 +1372,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
 }
 
 void HybridListView::finishAnimations(int generation) {
-  listNative(*_native).stopAnimations();
-  auto outgoing = std::move(_outgoing);
-  _outgoing.clear();
-  for (const auto& cell : outgoing) {
-    recycle(cell);
-  }
+  cancelOutgoing();
   snapshotApplied(generation);
 }
 
