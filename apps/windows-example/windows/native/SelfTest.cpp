@@ -8805,48 +8805,25 @@ private:
   /**
    What the list decided at each notch of foldNotches (HybridListView::setTrace): where the notch started (a scroll or a
    fold still on its way), what the snapshot at it did, the folds and scrolls that followed and the view's events.
-   NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame and
-   NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms> keeps it busy that long every 16 ms (a slower machine, as the hosted runner), and
    NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1 prints every line, with the list's state at each frame.
    */
   struct FoldLog {
     ListView* list = nullptr;
     bool print = false;
-    int slowFrames = 0;
-    int busyMs = 0;
     std::vector<std::vector<std::string>> notches;
     winrt::event_token frames{};
-    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer busy{nullptr};
     bool running = false;
 
     void start() {
       running = true;
-      if (busyMs > 0) {
-        // Work on the UI thread every 16 ms, as a busy app's: input and the view's events wait behind it.
-        busy = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
-        busy.Interval(std::chrono::milliseconds(16));
-        busy.IsRepeating(true);
-        busy.Tick([ms = busyMs](auto&&, auto&&) {
-          const auto until = GetTickCount64() + static_cast<ULONGLONG>(ms);
-          while (GetTickCount64() < until) {
-          }
-        });
-        busy.Start();
-      }
       ListView::setTrace([this](const ListView& from, const std::string& line) {
         if (&from == list && !notches.empty()) {
           notches.back().push_back(line);
         }
       });
-      if (print || slowFrames > 0) {
+      if (print) {
         frames = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([this](auto&&, auto&&) {
-          if (!running) {
-            return;
-          }
-          if (slowFrames > 0) {
-            Sleep(static_cast<DWORD>(slowFrames));
-          }
-          if (print && list != nullptr && !notches.empty() && listOfCount(302) == list) {
+          if (running && list != nullptr && !notches.empty() && listOfCount(302) == list) {
             const auto metrics = list->metrics();
             notches.back().push_back(format("frame: offset %.1f, shift %.1f, %s, pending %.1f, fold to %.1f", metrics.offset, metrics.shift,
                                             metrics.moving ? "moving" : "still", metrics.pendingOffset, metrics.foldTarget));
@@ -8860,10 +8837,6 @@ private:
         return;
       }
       running = false;
-      if (busy != nullptr) {
-        busy.Stop();
-        busy = nullptr;
-      }
       ListView::setTrace(nullptr);
       if (frames.value != 0) {
         winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames);
@@ -10868,11 +10841,12 @@ private:
           auto log = std::make_shared<FoldLog>();
           log->list = listOfCount(302);
           log->print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
-          log->slowFrames = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES").c_str());
-          log->busyMs = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_BUSY_MS").c_str());
+          const auto slowdown = Slowdown::fromEnv();
+          slowdown->start();
           log->start();
-          foldNotches(name, 302, 8, 200, snapshots, moves, log, [this, done, name, shown, error, middle, before, moves, log, snapshots](Wheeled wheeled) {
+          foldNotches(name, 302, 8, 200, snapshots, moves, log, [this, done, name, shown, error, middle, before, moves, log, slowdown, snapshots](Wheeled wheeled) {
             log->stop();
+            slowdown->stop();
             const auto after = ListView::stats();
             if (wheeled != Wheeled::NotSent) {
               double spread = 0;
@@ -10914,8 +10888,7 @@ private:
                          format("; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
                                 after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
                                 after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
-                         (log->slowFrames > 0 ? format("each frame slowed by %d ms; ", log->slowFrames) : std::string()) +
-                         (log->busyMs > 0 ? format("the UI thread busy %d ms of every 16; ", log->busyMs) : std::string()) + log->odd(*moves) +
+                         slowdown->text() + log->odd(*moves) +
                          listState(listOfCount(302)) + error + waited(middle));
             }
             done();
