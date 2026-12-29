@@ -38,13 +38,6 @@ extension SelfTestRunner {
     contentView.layoutSubtreeIfNeeded()
   }
 
-  private func moveClip(of scrollView: NSScrollView, toY y: CGFloat) {
-    let clip = scrollView.contentView
-    let origin = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: y), size: clip.bounds.size)).origin
-    clip.scroll(to: origin)
-    scrollView.reflectScrolledClipView(clip)
-  }
-
   // MARK: - ScrollView
 
   func runScrollViewScrollEventChecks(window: NSWindow, contentView: NSView) async {
@@ -56,17 +49,17 @@ extension SelfTestRunner {
       _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(false); globalThis.\(bridge).setMode('default'); 'ok'")
       return
     }
-    moveClip(of: scrollView, toY: 0)
+    scrollClip(of: scrollView, to: .zero)
     _ = takeScrollEvents(from: bridge)
 
     // The callback runs while the clip view moves, so the events are there before the run loop turns.
-    moveClip(of: scrollView, toY: 300)
+    scrollClip(of: scrollView, to: NSPoint(x: 0, y: 300))
     let down = takeScrollEvents(from: bridge)
     let downOrigin = scrollView.contentView.bounds.origin
-    moveClip(of: scrollView, toY: 0)
+    scrollClip(of: scrollView, to: .zero)
     let up = takeScrollEvents(from: bridge)
     // A scroll to where the view already is moves nothing and reports nothing.
-    moveClip(of: scrollView, toY: 0)
+    scrollClip(of: scrollView, to: .zero)
     let unmoved = takeScrollEvents(from: bridge)
     record(
       "scrollView.onScroll.programmatic",
@@ -82,11 +75,11 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(false); 'ok'")
     await settle(window: window, contentView: contentView)
     _ = takeScrollEvents(from: bridge)
-    moveClip(of: scrollView, toY: 200)
+    scrollClip(of: scrollView, to: NSPoint(x: 0, y: 200))
     await sleepMs(30)
     let afterRemoval = takeScrollEvents(from: bridge)
     let movedAfterRemoval = scrollView.contentView.bounds.origin.y
-    moveClip(of: scrollView, toY: 0)
+    scrollClip(of: scrollView, to: .zero)
     record(
       "scrollView.onScroll.removed",
       passed: afterRemoval?.isEmpty == true && abs(movedAfterRemoval - 200) < 0.5,
@@ -98,12 +91,12 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(true); 'ok'")
     await settle(window: window, contentView: contentView)
     _ = takeScrollEvents(from: bridge)
-    moveClip(of: scrollView, toY: 150)
+    scrollClip(of: scrollView, to: NSPoint(x: 0, y: 150))
     let reattached = takeScrollEvents(from: bridge)
     let postingAfterReattach = scrollView.contentView.postsBoundsChangedNotifications
     _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(false); 'ok'")
     await settle(window: window, contentView: contentView)
-    moveClip(of: scrollView, toY: 0)
+    scrollClip(of: scrollView, to: .zero)
     record(
       "scrollView.onScroll.reattachedAfterPostingOff",
       passed: postingAfterReattach && isClose(reattached?.last, to: CGPoint(x: 0, y: 150)),

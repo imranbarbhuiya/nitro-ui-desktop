@@ -191,7 +191,7 @@ extension SelfTestRunner {
     return clip.constrainBoundsRect(NSRect(origin: point, size: clip.bounds.size)).origin
   }
 
-  private func scrollClip(of scrollView: NSScrollView, to point: NSPoint) {
+  func scrollClip(of scrollView: NSScrollView, to point: NSPoint) {
     scrollView.contentView.scroll(to: restingOrigin(of: scrollView, near: point))
     scrollView.reflectScrolledClipView(scrollView.contentView)
   }
