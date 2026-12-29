@@ -8083,13 +8083,13 @@ private:
                       focusList();
                       postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_F5);
                       // Once the list saw the key (it asked to refresh, and was told one runs), the refresh ends.
-                      waitUntil([requests] { return ListView::stats().refreshRequests > requests; }, [this, done, pressedAgain](bool) {
+                      waitUntil([requests] { return ListView::stats().refreshRequests > requests; }, [this, done, pressedAgain](bool handled) {
                         actInJs("listRefreshDone", {});
                         waitUntil([] { return bigList() != nullptr && !bigList()->metrics().refreshShown && !probeBool("list.refreshing"); },
-                                  [this, done, pressedAgain](bool ended) {
+                                  [this, done, pressedAgain, handled](bool ended) {
                                     record("list: F5 while refreshing does not call onRefresh again; refreshing={false} hides the indicator",
-                                           ended && probeNumber("list.refreshes") == pressedAgain,
-                                           format("onRefresh %.0f -> %.0f", pressedAgain, probeNumber("list.refreshes")) + waited(ended));
+                                           handled && ended && probeNumber("list.refreshes") == pressedAgain,
+                                           format("onRefresh %.0f -> %.0f", pressedAgain, probeNumber("list.refreshes")) + waited(handled && ended));
                                     checkListPull(done);
                                   });
                       });
