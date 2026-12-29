@@ -390,7 +390,7 @@ void HybridImageLoader::dispose() {
 HybridImageLoader::Stats HybridImageLoader::stats() {
   const auto budget = images::budgetState();
   return {loadCount.load(),    decodeCount.load(),   decodeOnUIThreadCount.load(), failureCount.load(), runningCount.load(),
-          abandonedCount.load(), images::budgetWaits(), budget.reservedBytes,        budget.holding,       budget.waiting,
+          abandonedCount.load(), budget.waits,          budget.reservedBytes,        budget.holding,       budget.waiting,
           budget.abandoned,    budget.asked,         budget.made};
 }
 

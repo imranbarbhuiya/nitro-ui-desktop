@@ -56,9 +56,6 @@ struct Abandoned : std::runtime_error {
   Abandoned() : std::runtime_error("The image decode was abandoned: its JavaScript runtime was torn down.") {}
 };
 
-/** How many decodes waited for memory another decode held (for the self-test). */
-size_t budgetWaits();
-
 /** The decode budget now, for the self-test: bytes reserved, decodes holding a reservation, waiting, and abandoned while they waited. */
 struct BudgetState {
   uint64_t reservedBytes = 0;
@@ -67,6 +64,8 @@ struct BudgetState {
   size_t abandoned = 0;
   /** Decodes that asked the budget for memory so far. */
   size_t asked = 0;
+  /** Decodes that waited for memory another decode held so far. */
+  size_t waits = 0;
   /** Whether a decode (or a loader) made the budget yet, which registers its teardown hook; reading it does not. */
   bool made = false;
 };

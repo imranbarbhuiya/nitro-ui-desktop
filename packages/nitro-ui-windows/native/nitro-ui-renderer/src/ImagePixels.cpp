@@ -566,22 +566,13 @@ void nextGeneration() {
   shared.changed.notify_all();
 }
 
-size_t budgetWaits() {
-  auto* shared = madeBudget.load();
-  if (shared == nullptr) {
-    return 0;
-  }
-  std::scoped_lock lock(shared->mutex);
-  return shared->waits;
-}
-
 BudgetState budgetState() {
   auto* shared = madeBudget.load();
   if (shared == nullptr) {
     return {};
   }
   std::scoped_lock lock(shared->mutex);
-  return {shared->used, shared->holding, shared->queue.size() + shared->waitingAhead, shared->abandoned, shared->asked, true};
+  return {shared->used, shared->holding, shared->queue.size() + shared->waitingAhead, shared->abandoned, shared->asked, shared->waits, true};
 }
 
 uint16_t exifOrientation(const uint8_t* bytes, size_t size) {
