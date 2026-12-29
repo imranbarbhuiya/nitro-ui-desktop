@@ -2258,7 +2258,7 @@ final class SelfTestRunner {
 
   // MARK: - Section 9: Reload Lifecycle & Weak-Ref Release
 
-  private final class WeakBox<T: AnyObject> {
+  final class WeakBox<T: AnyObject> {
     weak var value: T?
     init(_ value: T?) { self.value = value }
   }

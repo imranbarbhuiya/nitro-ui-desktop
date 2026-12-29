@@ -5,11 +5,6 @@ import NitroDesktop
 import NitroUIRenderer
 
 extension SelfTestRunner {
-  private final class WeakRef<T: AnyObject> {
-    weak var value: T?
-    init(_ value: T?) { self.value = value }
-  }
-
   private func evalJSON(_ expression: String) -> [String: Any]? {
     guard let raw = evalJS("JSON.stringify(\(expression))"),
           let data = raw.data(using: .utf8),
@@ -71,7 +66,7 @@ extension SelfTestRunner {
   private func exerciseNativeControlsAndCaptureWeakRefs(
     window: NSWindow,
     contentView: NSView
-  ) async -> [(String, WeakRef<AnyObject>)] {
+  ) async -> [(String, WeakBox<AnyObject>)] {
 
     let views = allSubviews(in: contentView)
     let buttons = views.compactMap { $0 as? NSButton }
@@ -369,12 +364,12 @@ extension SelfTestRunner {
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-controls.png")
 
     return [
-      ("pushBtn", WeakRef(pushBtn)),
-      ("segmented", WeakRef(segmented)),
-      ("switch", WeakRef(switchCtrl)),
-      ("slider", WeakRef(slider)),
-      ("sourceListHost", WeakRef(outlineView?.enclosingScrollView?.superview)),
-      ("toolbar", WeakRef(toolbar)),
+      ("pushBtn", WeakBox(pushBtn)),
+      ("segmented", WeakBox(segmented)),
+      ("switch", WeakBox(switchCtrl)),
+      ("slider", WeakBox(slider)),
+      ("sourceListHost", WeakBox(outlineView?.enclosingScrollView?.superview)),
+      ("toolbar", WeakBox(toolbar)),
     ]
   }
 
@@ -506,7 +501,7 @@ extension SelfTestRunner {
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-split.png")
 
     // Unmount split and verify NSSplitViewController deallocates cleanly.
-    let splitViewWeak = WeakRef(allSubviews(in: contentView).first { $0 is NSSplitView })
+    let splitViewWeak = WeakBox(allSubviews(in: contentView).first { $0 is NSSplitView })
     _ = evalJS("globalThis.__nitroSplitBridge.setMounted(false); 'ok'")
     for _ in 0 ..< 8 {
       await sleepMs(60)
