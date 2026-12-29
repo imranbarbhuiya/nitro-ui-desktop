@@ -11,8 +11,6 @@ import type { CSSProperties, ReactNode } from 'react';
 
 export const colors = {
 	background: '#1d2027',
-	raised: '#262a33',
-	line: '#343a46',
 	ink: '#eceae4',
 	muted: '#a0a6b1',
 	faint: '#737a87',
@@ -30,7 +28,6 @@ const mac = {
 	sep: 'rgba(255, 255, 255, 0.09)',
 	control: '#3a3b42',
 	blue: '#2f7cf6',
-	row: 'rgba(255, 255, 255, 0.05)',
 };
 
 function svg(body: string, viewBox: string) {
@@ -888,7 +885,7 @@ const logoTile = svg(
 	'0 0 32 32',
 );
 
-const code = { key: '#c7b6ff', string: '#8fd8c4', number: '#f3c27c', comment: '#737a87', name: '#a3bcff' };
+const code = { key: '#c7b6ff', string: '#8fd8c4', number: '#f3c27c', name: '#a3bcff' };
 
 const pages: Partial<Record<string, () => ReactNode>> = {
 	'desktop-apis/windows': () => (
