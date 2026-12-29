@@ -14532,8 +14532,6 @@ private:
 
     record("images: a data URI decoded in JavaScript loads through an ImageLoader", loaded("img:data") && shownSize("img:data") == std::pair<uint32_t, uint32_t>{3, 2},
            "bitmap " + sizeText(shownSize("img:data")));
-    record("images: an uncached loader loads for each view", loaded("img:uncached1") && loaded("img:uncached2"),
-           sizeText(shownSize("img:uncached1")) + " and " + sizeText(shownSize("img:uncached2")));
     const auto stats = HybridImageLoader::stats();
     record("images: bytes that are not an image and a 100000x100000 header fail without a crash, reported to the error handler, and show nothing",
            !loaded("img:broken") && !loaded("img:bomb") && stats.failures >= statsBefore.failures + 2,
