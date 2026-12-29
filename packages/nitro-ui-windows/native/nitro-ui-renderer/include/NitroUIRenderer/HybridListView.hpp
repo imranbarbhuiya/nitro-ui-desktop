@@ -329,12 +329,10 @@ private:
   std::optional<Range> desiredRange() const;
   /** The rows in the viewport at `offset` along the scroll axis. */
   std::optional<Range> visibleRange(double offset) const;
-  /** Places `cell` for row `index`, whose leading edge is at `main` along the scroll axis. */
-  void placeCell(Cell& cell, size_t index, double main, const list::Snapshot& snapshot);
+  /** Places `cell`, whose row's leading edge is at `main` along the scroll axis. */
+  void placeCell(Cell& cell, double main);
   /** Moves the cells' window near `main` along the scroll axis, if it is far from it. */
   void moveWindow(double main);
-  /** The cell's place in the content: x, y, width, height. */
-  void cellFrame(size_t index, double main, double extent, double frame[4], const list::Snapshot& snapshot) const;
   /** Where row `index` starts along the scroll axis. */
   double rowStart(size_t index) const;
   /** Keeps the rows in view in place when row `index` above them changes its extent by `delta`. */

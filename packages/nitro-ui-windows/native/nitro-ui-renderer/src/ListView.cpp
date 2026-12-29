@@ -1269,7 +1269,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     moveWindow(rowStart(_active.begin()->first));
   }
   for (auto& [index, cell] : _active) {
-    placeCell(*cell, index, rowStart(index), target);
+    placeCell(*cell, rowStart(index));
   }
   const bool exhausted = _budgetExhausted;
   syncing.release();
@@ -1522,7 +1522,7 @@ void HybridListView::moveRowsInLayoutRequest() {
   trace("rows moved in a layout pass");
   for (auto& [index, cell] : _active) {
     if (index < _snapshot->count()) {
-      placeCell(*cell, index, rowStart(index), *_snapshot);
+      placeCell(*cell, rowStart(index));
     }
   }
   ++listStats.rowsMovedInLayoutRequests;
@@ -1951,14 +1951,14 @@ void HybridListView::syncVisibleCells(bool atRest) {
     if (range->second - range->first + 1 > 4 * std::max<size_t>(_active.size(), 16)) {
       // Far more rows than cells (a run of collapsed rows, the cap): a prefix sum for each cell.
       for (auto& [index, cell] : _active) {
-        placeCell(*cell, index, rowStart(index), *snapshot);
+        placeCell(*cell, rowStart(index));
       }
     } else {
       // One prefix sum for the range, then a running offset.
       double main = rowStart(range->first);
       for (size_t index = range->first; index <= range->second; ++index) {
         if (const auto found = _active.find(index); found != _active.end()) {
-          placeCell(*found->second, index, main, *snapshot);
+          placeCell(*found->second, main);
         }
         main += _extents->extent(index);
       }
@@ -2353,21 +2353,21 @@ void HybridListView::disposeCells() {
   _pools.clear();
 }
 
-void HybridListView::placeCell(Cell& cell, size_t index, double main, const list::Snapshot& snapshot) {
-  double place[4];
-  cellFrame(index, main, _extents->extent(index), place, snapshot);
+void HybridListView::placeCell(Cell& cell, double main) {
+  const double x = _horizontal ? main : _padding.left;
+  const double y = _horizontal ? _padding.top : main;
   const auto element = cell.element();
   const bool moved = cell.windowBase != _windowBase || !cell.shown;
   // In the window: its offset along the scroll axis from the window's place.
-  if (cell.x != place[0] || moved) {
-    controls::Canvas::SetLeft(element, _horizontal ? place[0] - _windowBase : place[0]);
+  if (cell.x != x || moved) {
+    controls::Canvas::SetLeft(element, _horizontal ? x - _windowBase : x);
   }
-  if (cell.y != place[1] || moved) {
-    controls::Canvas::SetTop(element, _horizontal ? place[1] : place[1] - _windowBase);
+  if (cell.y != y || moved) {
+    controls::Canvas::SetTop(element, _horizontal ? y : y - _windowBase);
   }
   cell.windowBase = _windowBase;
-  cell.x = place[0];
-  cell.y = place[1];
+  cell.x = x;
+  cell.y = y;
   if (!cell.shown) {
     element.Visibility(mux::Visibility::Visible);
     cell.shown = true;
@@ -2388,20 +2388,6 @@ void HybridListView::moveWindow(double main) {
     const double main = _horizontal ? cell->x : cell->y;
     _horizontal ? controls::Canvas::SetLeft(cell->element(), main - _windowBase) : controls::Canvas::SetTop(cell->element(), main - _windowBase);
     cell->windowBase = _windowBase;
-  }
-}
-
-void HybridListView::cellFrame(size_t index, double main, double extent, double place[4], const list::Snapshot& snapshot) const {
-  if (_horizontal) {
-    place[0] = main;
-    place[1] = _padding.top;
-    place[2] = extent;
-    place[3] = snapshot.height(index).value_or(_crossAxis);
-  } else {
-    place[0] = _padding.left;
-    place[1] = main;
-    place[2] = snapshot.width(index).value_or(_crossAxis);
-    place[3] = extent;
   }
 }
 
@@ -2495,7 +2481,7 @@ void HybridListView::moveStart(double delta) {
   _shift += delta;
   updateContentSize();
   for (auto& [index, cell] : _active) {
-    placeCell(*cell, index, rowStart(index), *_snapshot);
+    placeCell(*cell, rowStart(index));
   }
   for (const auto& cell : _outgoing) {
     auto& main = _horizontal ? cell->x : cell->y;
