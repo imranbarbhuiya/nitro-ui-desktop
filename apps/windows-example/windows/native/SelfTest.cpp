@@ -12855,19 +12855,8 @@ private:
   void checkShadowPixels(Done done, HWND hwnd) {
     const auto shot = printClient(hwnd);
     {
-      // A blur radius of 8 is a Gaussian of standard deviation 4 (CSS's, and iOS's shadowRadius of 4). Sampled at pixel
-      // centres along the middle of the right edge, where the box's other edges are 5 deviations away.
       const auto place = shadowPlace("sh:blur");
-      std::string detail;
-      bool fits = place.found;
-      for (const double from : {0.5, 1.5, 3.0, 5.0, 8.0, 12.0}) {
-        const int px = static_cast<int>(std::floor(place.x + (place.width + from) * place.scale));
-        const double distance = (px + 0.5 - place.x) / place.scale - place.width;
-        const int seen = grayOf(shot.at(px, static_cast<int>(std::floor(place.y + 20 * place.scale))));
-        const double expected = expectedGray(distance, 4);
-        fits = fits && std::abs(seen - expected) <= 10;
-        detail += format("%s%.2f pt: %d (expected %.0f)", detail.empty() ? "" : ", ", distance, seen, expected);
-      }
+      const auto [fits, detail] = blurFalloff(shot);
       const auto inside = shadowPixel(shot, place, place.width - 5, 20);
       record("box shadows: a blur's falloff is a Gaussian of half the blur radius, and the box itself stays clear", fits && isWhite(inside),
              place.found ? detail + format("; inside #%06x", inside) : "no sh:blur fixture");
@@ -13087,7 +13076,11 @@ private:
         });
   }
 
-  /** The sh:blur fixture's falloff on its right edge, sampled as checkShadowPixels does: whether it fits, and the samples. */
+  /**
+   The sh:blur fixture's falloff on its right edge: whether it fits, and the samples. A blur radius of 8 is a Gaussian of
+   standard deviation 4 (CSS's, and iOS's shadowRadius of 4). Sampled at pixel centres along the middle of the edge, where
+   the box's other edges are 5 deviations away.
+   */
   static std::pair<bool, std::string> blurFalloff(const ClientPixels& shot) {
     const auto place = shadowPlace("sh:blur");
     std::string detail;
