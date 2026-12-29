@@ -111,10 +111,8 @@ function SidebarView({
     [inboxBadge],
   )
 
-  const topInset = Math.max(safeAreaInsets.top, 52)
-
   return (
-    <View layout={{ flex: 1, paddingTop: topInset, paddingBottom: 10 }}>
+    <View layout={{ flex: 1, paddingTop: safeAreaInsets.top, paddingBottom: 10 }}>
       <SourceList
         items={sidebarItems}
         selectedId={activeScreen}
@@ -151,11 +149,10 @@ function InspectorPanel({
   matchCount: number
 }) {
   const safeAreaInsets = useSafeAreaInsets()
-  const topInset = Math.max(safeAreaInsets.top, 52)
   return (
     <View
       style={{ background: theme.canvasBg }}
-      layout={{ flex: 1, paddingTop: topInset + 8, paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
+      layout={{ flex: 1, paddingTop: safeAreaInsets.top + 8, paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
     >
       <Text fontSize={14} fontWeight="bold" color={theme.textPrimary}>
         Inspector
@@ -208,10 +205,9 @@ function DetailHost({
   onRestoreAppMenu: () => void
 }) {
   const safeAreaInsets = useSafeAreaInsets()
-  const topInset = Math.max(safeAreaInsets.top, 52)
 
   return (
-    <View style={{ background: theme.canvasBg }} layout={{ flex: 1, paddingTop: topInset }}>
+    <View style={{ background: theme.canvasBg }} layout={{ flex: 1, paddingTop: safeAreaInsets.top }}>
       {screen === 'home' ? (
         <HomeScreen
           theme={theme}
