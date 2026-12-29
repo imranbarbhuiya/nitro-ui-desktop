@@ -3,13 +3,6 @@ internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
 
-private final class WeakNSWindowBox {
-  weak var window: NSWindow?
-  init(_ window: NSWindow) {
-    self.window = window
-  }
-}
-
 private final class DesktopWindowDragRecognizer: NSGestureRecognizer {
   override func mouseDown(with event: NSEvent) {
     guard let window = view?.window else {
@@ -69,7 +62,7 @@ private final class DesktopWindowRegistry {
   nonisolated(unsafe) static let shared = DesktopWindowRegistry()
 
   private var openWindows: [String: HybridDesktopWindow] = [:]
-  private var trackedWeakWindows: [WeakNSWindowBox] = []
+  private let trackedWindows = NSHashTable<NSWindow>.weakObjects()
   var lastWindowClosePolicy: LastWindowClosePolicy = .keeprunning
 
   private init() {
@@ -80,13 +73,11 @@ private final class DesktopWindowRegistry {
 
   func register(_ window: HybridDesktopWindow, nativeWindow: NSWindow) {
     openWindows[window.id] = window
-    trackedWeakWindows.append(WeakNSWindowBox(nativeWindow))
-    pruneWeak()
+    trackedWindows.add(nativeWindow)
   }
 
   func unregister(id: String) {
     openWindows.removeValue(forKey: id)
-    pruneWeak()
   }
 
   var openCount: Int {
@@ -94,8 +85,8 @@ private final class DesktopWindowRegistry {
   }
 
   var liveNativeWindowCount: Int {
-    pruneWeak()
-    return trackedWeakWindows.count
+    // `allObjects` retains the windows until the pool drains.
+    autoreleasepool { trackedWindows.allObjects.count }
   }
 
   func applyLastWindowClosePolicy(_ policy: LastWindowClosePolicy) throws {
@@ -104,10 +95,6 @@ private final class DesktopWindowRegistry {
     host.shouldTerminateAfterLastWindowClosedHandler = { [weak self] in
       return self?.lastWindowClosePolicy == .quit
     }
-  }
-
-  private func pruneWeak() {
-    trackedWeakWindows.removeAll { $0.window == nil }
   }
 }
 
