@@ -55,7 +55,7 @@ async function serveRange(request: Request, env: Env): Promise<Response> {
 	const headers = new Headers(response.headers);
 	headers.set('Accept-Ranges', 'bytes');
 	const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') ?? '');
-	if (response.status !== 200 || !range || (!range[1] && !range[2])) {
+	if (request.method !== 'GET' || response.status !== 200 || !range || (!range[1] && !range[2])) {
 		return new Response(response.body, { status: response.status, headers });
 	}
 	const body = await response.arrayBuffer();
