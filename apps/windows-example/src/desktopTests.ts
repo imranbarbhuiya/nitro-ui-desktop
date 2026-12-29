@@ -16,6 +16,16 @@ export function mustThrow(call: () => unknown, message: string): void {
   throw new Error(`Expected "${message}"`)
 }
 
+export async function expectError(call: () => Promise<unknown>, message: string): Promise<void> {
+  try {
+    await call()
+  } catch (error) {
+    check(String(error).includes(message), `Expected "${message}", got ${String(error)}`)
+    return
+  }
+  throw new Error(`Expected "${message}"`)
+}
+
 function checkApp(): void {
   check(DesktopApp.getLocale().length > 0 && DesktopApp.getPreferredLanguages().length > 0, 'empty locale or languages')
   for (const name of ['home', 'desktop', 'documents', 'downloads', 'temp', 'appData', 'cache', 'logs'] as const) {
@@ -147,12 +157,9 @@ export async function checkShell(): Promise<void> {
   const missing = `C:\\nitro-self-test-missing-${Date.now()}\\missing.txt`
   mustThrow(() => DesktopShell.revealInFileManager(missing), 'does not exist')
   mustThrow(() => DesktopShell.revealInFileManager('C:\\NUL'), 'device')
-  const results = await Promise.allSettled([
-    DesktopShell.openUrl('file:///C:/nitro-selftest-missing.exe'),
-    DesktopShell.openUrl('nitro-selftest-missing.exe'),
-    DesktopShell.openPath(missing),
-    DesktopShell.moveToTrash(missing),
-    DesktopShell.moveToTrash('relative.txt'),
-  ])
-  check(results.every((result) => result.status === 'rejected'), 'DesktopShell accepted a missing path or invalid URL')
+  await expectError(() => DesktopShell.openUrl('file:///C:/nitro-selftest-missing.exe'), 'DesktopShell.openPath')
+  await expectError(() => DesktopShell.openUrl('nitro-selftest-missing.exe'), 'has no scheme')
+  await expectError(() => DesktopShell.openPath(missing), 'does not exist')
+  await expectError(() => DesktopShell.moveToTrash(missing), 'does not exist')
+  await expectError(() => DesktopShell.moveToTrash('relative.txt'), 'absolute local path')
 }
