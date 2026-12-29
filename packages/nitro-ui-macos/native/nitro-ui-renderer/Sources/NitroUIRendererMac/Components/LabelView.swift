@@ -616,50 +616,21 @@ final class LabelView: FlippedView {
       guard let ctx = makeTextContext(size: bitmapSize, scale: scale, colorSpace: key.colorSpace) else { return }
 
       let gravity: CALayerContentsGravity
-      let drawX: CGFloat
+      let textRect: CGRect
       if useTight {
+        textRect = CGRect(origin: .zero, size: bitmapSize)
         switch alignment {
-        case .right:
-          gravity = .right
-          drawX = bitmapWidthPt - drawWidth
-        case .center:
-          gravity = .center
-          drawX = (bitmapWidthPt - drawWidth) / 2
-        case .natural:
-          if key.layoutDirection == .rightToLeft {
-            gravity = .right
-            drawX = bitmapWidthPt - drawWidth
-          } else {
-            gravity = .left
-            drawX = 0
-          }
-        default:
-          gravity = .left
-          drawX = 0
+        case .right: gravity = .right
+        case .center: gravity = .center
+        case .natural: gravity = key.layoutDirection == .rightToLeft ? .right : .left
+        default: gravity = .left
         }
       } else {
+        textRect = contentRect
         gravity = .resize
-        switch alignment {
-        case .right:
-          drawX = contentRect.maxX - drawWidth
-        case .center:
-          drawX = contentRect.minX + (contentRect.width - drawWidth) / 2
-        case .natural:
-          drawX = key.layoutDirection == .rightToLeft
-            ? contentRect.maxX - drawWidth
-            : contentRect.minX
-        default:
-          drawX = contentRect.minX
-        }
         ctx.clip(to: contentRect)
       }
-
-      let rawHeight = max(style.defaultLineHeight, cachedLineAscent + cachedLineDescent + cachedLineLeading)
-      let verticalOffset = max(0, (contentRect.height - rawHeight) / 2)
-      let baselineY = (useTight ? 0 : contentRect.minY) + verticalOffset + max(style.font.ascender, cachedLineAscent)
-      ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-      ctx.textPosition = CGPoint(x: drawX, y: baselineY)
-      CTLineDraw(lineToDraw, ctx)
+      drawSingleLine(lineToDraw, width: drawWidth, style: style, in: textRect, context: ctx)
 
       let image = ctx.makeImage()
       uploaded = key
@@ -693,7 +664,6 @@ final class LabelView: FlippedView {
     guard !renderedText.isEmpty else { return }
     let contentRect = currentContentRect()
     guard contentRect.width > 0, contentRect.height > 0 else { return }
-    let alignment = resolvedParagraphAlignment
 
     if isSingleLineFastPath, let style, let baseLine = ensureSingleLineCTLine() {
       guard let cgContext = NSGraphicsContext.current?.cgContext,
@@ -704,32 +674,41 @@ final class LabelView: FlippedView {
             ) else {
         return
       }
-      let x: CGFloat
-      switch alignment {
-      case .right:
-        x = contentRect.maxX - drawWidth
-      case .center:
-        x = contentRect.minX + (contentRect.width - drawWidth) / 2
-      case .natural:
-        x = userInterfaceLayoutDirection == .rightToLeft
-          ? contentRect.maxX - drawWidth
-          : contentRect.minX
-      default:
-        x = contentRect.minX
-      }
-      let rawHeight = max(style.defaultLineHeight, cachedLineAscent + cachedLineDescent + cachedLineLeading)
-      let verticalOffset = max(0, (contentRect.height - rawHeight) / 2)
-      let baselineY = contentRect.minY + verticalOffset + max(style.font.ascender, cachedLineAscent)
       cgContext.saveGState()
       cgContext.clip(to: contentRect)
-      cgContext.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-      cgContext.textPosition = CGPoint(x: x, y: baselineY)
-      CTLineDraw(lineToDraw, cgContext)
+      drawSingleLine(lineToDraw, width: drawWidth, style: style, in: contentRect, context: cgContext)
       cgContext.restoreGState()
       return
     }
 
     drawMultilineText(in: contentRect)
+  }
+
+  /// Draws a one-line label's `line`, aligned and centered vertically in `rect`, into a top-down context.
+  private func drawSingleLine(
+    _ line: CTLine,
+    width: CGFloat,
+    style: LabelResolvedStyle,
+    in rect: CGRect,
+    context: CGContext
+  ) {
+    let x: CGFloat
+    switch resolvedParagraphAlignment {
+    case .right:
+      x = rect.maxX - width
+    case .center:
+      x = rect.minX + (rect.width - width) / 2
+    case .natural:
+      x = userInterfaceLayoutDirection == .rightToLeft ? rect.maxX - width : rect.minX
+    default:
+      x = rect.minX
+    }
+    let rawHeight = max(style.defaultLineHeight, cachedLineAscent + cachedLineDescent + cachedLineLeading)
+    let verticalOffset = max(0, (rect.height - rawHeight) / 2)
+    let baselineY = rect.minY + verticalOffset + max(style.font.ascender, cachedLineAscent)
+    context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+    context.textPosition = CGPoint(x: x, y: baselineY)
+    CTLineDraw(line, context)
   }
 
   private func drawMultilineText(in contentRect: NSRect) {
