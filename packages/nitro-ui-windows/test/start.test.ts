@@ -17,7 +17,7 @@ import {
   redactServerURL,
   serverFileURL,
 } from '../src/runApp'
-import { followAppLog } from '../src/start'
+import { followAppLog, portDeniedMessage } from '../src/start'
 import { devServerURL, launchCommand, launchKeys, REFUSED_KEYS, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
 
 async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
@@ -41,6 +41,11 @@ describe('start', () => {
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('"http://***@127.0.0.1:7000"')
     expect(warnings[0]).not.toContain('secret')
+  })
+
+  test('calls a port Windows denies in use or reserved', () => {
+    expect(portDeniedMessage(8081, 'win32')).toBe('Port 8081 is already in use, or reserved by Windows. Stop the process using it or pass `--port <port>`.')
+    expect(portDeniedMessage(81, 'darwin')).toBeUndefined()
   })
 
   test('d builds and opens the app against its own loopback server, shift+d only opens it', () => {

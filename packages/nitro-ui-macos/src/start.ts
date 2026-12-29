@@ -46,7 +46,7 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
 
   const effectivePort = requestedPort(port, process.env.NITRO_DEV_SERVER_URL, parseServerURL)
   // The dev server listens on every interface.
-  await assertPortAvailable(effectivePort, ['127.0.0.1', '0.0.0.0'])
+  await assertPortAvailable(effectivePort, { hosts: ['127.0.0.1', '0.0.0.0'] })
 
   const roots = resolutionRoots(root)
   await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })

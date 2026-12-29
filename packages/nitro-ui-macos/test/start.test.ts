@@ -35,7 +35,7 @@ describe('start', () => {
 
   test('gives the dev server the port it checked, however NITRO_DEV_SERVER_URL names it', async () => {
     const port = freePort()
-    const result = await start('console.log(`serving ${process.env.NITRO_DEV_SERVER_URL}`)', [], { NITRO_DEV_SERVER_URL: `https://127.0.0.1:${port}/app` })
+    const result = await start('console.log(`serving ${process.env.NITRO_DEV_SERVER_URL}`)', [], { NITRO_DEV_SERVER_URL: `http://127.0.0.1:${port}/app` })
     expect(result.stderr).toBe('')
     expect(result.stdout).toContain(`serving http://localhost:${port}\n`)
   }, 30_000)

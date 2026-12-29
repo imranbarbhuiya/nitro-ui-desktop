@@ -21,6 +21,15 @@ interface StartOptions {
   envFile?: string
 }
 
+/**
+ * What EACCES means for a port on Windows: a server holds it on every address and shares it with nobody, as
+ * `nitro-ui start` does, or Windows reserved it. Undefined elsewhere, where it is a missing permission.
+ */
+export function portDeniedMessage(port: number, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (platform !== 'win32') return undefined
+  return `Port ${port} is already in use, or reserved by Windows. Stop the process using it or pass \`--port <port>\`.`
+}
+
 type StatFile = (path: string) => Promise<{ size: bigint; ino: bigint }>
 
 /**
@@ -94,7 +103,7 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
   const entry = windowsConfig?.entry ?? appConfig.entry
 
   const effectivePort = requestedPort(port, process.env.NITRO_DEV_SERVER_URL, parseServerURL)
-  await assertPortAvailable(effectivePort, [DEV_SERVER_HOST])
+  await assertPortAvailable(effectivePort, { hosts: [DEV_SERVER_HOST], deniedMessage: portDeniedMessage(effectivePort) })
 
   const roots = resolutionRoots(root)
   await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })

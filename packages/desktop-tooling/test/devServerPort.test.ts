@@ -39,6 +39,13 @@ describe('requestedPort', () => {
   })
 })
 
+test('requestedPort warns that start serves http when NITRO_DEV_SERVER_URL is https', () => {
+  const warnings: string[] = []
+  expect(requestedPort(undefined, 'https://localhost:7000', (url) => new URL(url), (message) => warnings.push(message))).toBe(7000)
+  expect(warnings).toHaveLength(1)
+  expect(warnings[0]).toContain('NITRO_DEV_SERVER_URL is https://localhost:7000, but `start` serves plain http on port 7000')
+})
+
 describe('assertPortAvailable', () => {
   const stopped = { stop() {} }
 
@@ -46,7 +53,7 @@ describe('assertPortAvailable', () => {
     for (const hostname of ['127.0.0.1', '::1']) {
       const other = Bun.listen({ hostname: hostname, port: 0, socket: { data() {} } })
       try {
-        await expect(assertPortAvailable(other.port, ['127.0.0.1'])).rejects.toThrow(`Port ${other.port} is already in use`)
+        await expect(assertPortAvailable(other.port, { hosts: ['127.0.0.1'] })).rejects.toThrow(`Port ${other.port} is already in use`)
       } finally {
         other.stop(true)
       }
@@ -54,7 +61,7 @@ describe('assertPortAvailable', () => {
     const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
     const port = free.port
     free.stop(true)
-    await expect(assertPortAvailable(port, ['127.0.0.1'])).resolves.toBeUndefined()
+    await expect(assertPortAvailable(port, { hosts: ['127.0.0.1'] })).resolves.toBeUndefined()
   })
 
   test('refuses a port held on ::1 when Bun says only "Failed to listen", and allows it on a computer without IPv6', async () => {
@@ -63,27 +70,28 @@ describe('assertPortAvailable', () => {
       if (hostname === '::1' && port === 9000) throw new Error('Failed to listen at ::1')
       return stopped
     }
-    await expect(assertPortAvailable(9000, ['127.0.0.1'], held)).rejects.toThrow('Port 9000 is already in use')
+    await expect(assertPortAvailable(9000, { hosts: ['127.0.0.1'], listen: held })).rejects.toThrow('Port 9000 is already in use')
     // No ::1 at all: every port fails there the same way.
     const noIPv6 = (hostname: string) => {
       if (hostname === '::1') throw new Error('Failed to listen at ::1')
       return stopped
     }
-    await expect(assertPortAvailable(9000, ['127.0.0.1'], noIPv6)).resolves.toBeUndefined()
+    await expect(assertPortAvailable(9000, { hosts: ['127.0.0.1'], listen: noIPv6 })).resolves.toBeUndefined()
     // On 127.0.0.1, "Failed to listen" is the held port too.
     const heldOnV4 = (hostname: string) => {
       if (hostname === '127.0.0.1') throw new Error('Failed to listen at 127.0.0.1')
       return stopped
     }
-    await expect(assertPortAvailable(9000, ['127.0.0.1'], heldOnV4)).rejects.toThrow('Port 9000 is already in use')
+    await expect(assertPortAvailable(9000, { hosts: ['127.0.0.1'], listen: heldOnV4 })).rejects.toThrow('Port 9000 is already in use')
   })
 
   test("doesn't call a port in use when Bun gives another cause", async () => {
     const failing = (code: string) => (hostname: string) => {
       throw Object.assign(new Error(`Failed to listen at ${hostname}`), { code: code })
     }
-    await expect(assertPortAvailable(81, ['127.0.0.1'], failing('EACCES'))).rejects.toThrow('No permission to listen on port 81. Pass `--port <port>` with a port from 1024 up.')
-    await expect(assertPortAvailable(9000, ['127.0.0.1'], failing('EADDRNOTAVAIL'))).rejects.toThrow('Failed to listen at 127.0.0.1')
-    await expect(assertPortAvailable(9000, ['127.0.0.1'], failing('EADDRINUSE'))).rejects.toThrow('Port 9000 is already in use')
+    await expect(assertPortAvailable(81, { hosts: ['127.0.0.1'], listen: failing('EACCES') })).rejects.toThrow('No permission to listen on port 81. Pass `--port <port>` with a port from 1024 up.')
+    await expect(assertPortAvailable(9000, { hosts: ['127.0.0.1'], listen: failing('EACCES'), deniedMessage: 'Taken' })).rejects.toThrow('Taken')
+    await expect(assertPortAvailable(9000, { hosts: ['127.0.0.1'], listen: failing('EADDRNOTAVAIL') })).rejects.toThrow('Failed to listen at 127.0.0.1')
+    await expect(assertPortAvailable(9000, { hosts: ['127.0.0.1'], listen: failing('EADDRINUSE') })).rejects.toThrow('Port 9000 is already in use')
   })
 })
