@@ -406,22 +406,17 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
     case .home:
       return fm.homeDirectoryForCurrentUser.path
     case .desktop:
-      return fm.urls(for: .desktopDirectory, in: .userDomainMask).first?.path
-        ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Desktop").path
+      return URL.desktopDirectory.path
     case .documents:
-      return fm.urls(for: .documentDirectory, in: .userDomainMask).first?.path
-        ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Documents").path
+      return URL.documentsDirectory.path
     case .downloads:
-      return fm.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
-        ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").path
+      return URL.downloadsDirectory.path
     case .temp:
       return URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).path
     case .appdata:
-      return fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
-        ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support").path
+      return URL.applicationSupportDirectory.path
     case .cache:
-      return fm.urls(for: .cachesDirectory, in: .userDomainMask).first?.path
-        ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches").path
+      return URL.cachesDirectory.path
     case .logs:
       return fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs").path
     }
