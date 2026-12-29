@@ -129,6 +129,16 @@ private func configureTextContext(_ context: CGContext) {
 }
 
 final class LabelView: FlippedView {
+  /// Everything a label's bitmap depends on.
+  private struct UploadKey: Equatable {
+    let contentVersion: UInt64
+    let size: CGSize
+    let scale: CGFloat
+    let colorSpace: CGColorSpace
+    let alignment: NSTextAlignment
+    let layoutDirection: NSUserInterfaceLayoutDirection
+  }
+
   private var renderedText: String = ""
   private var style: LabelResolvedStyle?
   private var multilineAttributedText: NSAttributedString?
@@ -145,12 +155,8 @@ final class LabelView: FlippedView {
   private var cachedTruncatedDrawWidth: CGFloat = 0
 
   private var contentVersion: UInt64 = 0
-  private var uploadedVersion: UInt64 = UInt64.max
-  private var uploadedBoundsSize: CGSize = CGSize(width: -1, height: -1)
-  private var uploadedScale: CGFloat = 0
-  private var uploadedColorSpace: CGColorSpace?
-  private var uploadedAlignment: NSTextAlignment = .natural
-  private var uploadedLayoutDirection: NSUserInterfaceLayoutDirection = .leftToRight
+  /// What the bitmap on the layer was drawn from. Nil until the first upload.
+  private var uploaded: UploadKey?
   weak var deferredScrollView: NitroScrollView?
   var deferredSlotIndex: Int = -1
 
@@ -337,17 +343,17 @@ final class LabelView: FlippedView {
 
   override func layout() {
     super.layout()
-    if !renderedText.isEmpty,
-       uploadedAlignment != resolvedParagraphAlignment || uploadedLayoutDirection != userInterfaceLayoutDirection {
+    // Before the first upload, the label is already waiting to be drawn.
+    if !renderedText.isEmpty, let uploaded,
+       uploaded.alignment != resolvedParagraphAlignment || uploaded.layoutDirection != userInterfaceLayoutDirection {
       needsDisplay = true
     }
   }
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    let scale = currentBackingScale()
-    let colorSpace = currentColorSpace()
-    if (scale != uploadedScale || !Self.colorSpacesMatch(uploadedColorSpace, colorSpace)) && !renderedText.isEmpty {
+    if !renderedText.isEmpty,
+       uploaded?.scale != currentBackingScale() || uploaded?.colorSpace != currentColorSpace() {
       needsDisplay = true
     }
   }
@@ -385,19 +391,19 @@ final class LabelView: FlippedView {
     }
   }
 
-  @inline(__always)
-  private static func colorSpacesMatch(_ lhs: CGColorSpace?, _ rhs: CGColorSpace) -> Bool {
-    guard let lhs else { return false }
-    return lhs === rhs || lhs == rhs
+  private var currentUploadKey: UploadKey {
+    UploadKey(
+      contentVersion: contentVersion,
+      size: bounds.size,
+      scale: currentBackingScale(),
+      colorSpace: currentColorSpace(),
+      alignment: resolvedParagraphAlignment,
+      layoutDirection: userInterfaceLayoutDirection
+    )
   }
 
   private var needsLayerUpload: Bool {
-    uploadedVersion != contentVersion
-      || uploadedBoundsSize != bounds.size
-      || uploadedScale != currentBackingScale()
-      || !Self.colorSpacesMatch(uploadedColorSpace, currentColorSpace())
-      || uploadedAlignment != resolvedParagraphAlignment
-      || uploadedLayoutDirection != userInterfaceLayoutDirection
+    uploaded != currentUploadKey
   }
 
   @inline(__always)
@@ -538,29 +544,16 @@ final class LabelView: FlippedView {
   }
 
   override func updateLayer() {
-    let scale = currentBackingScale()
-    let colorSpace = currentColorSpace()
-    let size = bounds.size
-    let alignment = resolvedParagraphAlignment
-    let layoutDirection = userInterfaceLayoutDirection
-    if uploadedVersion == contentVersion
-      && uploadedBoundsSize == size
-      && uploadedScale == scale
-      && Self.colorSpacesMatch(uploadedColorSpace, colorSpace)
-      && uploadedAlignment == alignment
-      && uploadedLayoutDirection == layoutDirection {
-      return
-    }
+    let key = currentUploadKey
+    guard uploaded != key else { return }
+    let size = key.size
+    let scale = key.scale
+    let alignment = key.alignment
 
     let contentRect = currentContentRect()
     guard !renderedText.isEmpty, contentRect.width > 0, contentRect.height > 0 else {
       deferredScrollView?.unregisterDeferredLabel(self)
-      uploadedVersion = contentVersion
-      uploadedBoundsSize = size
-      uploadedScale = scale
-      uploadedColorSpace = colorSpace
-      uploadedAlignment = alignment
-      uploadedLayoutDirection = layoutDirection
+      uploaded = key
       if let layer = self.layer, layer.contents != nil {
         NitroAnimationContext.performWithoutImplicitAnimations {
           layer.contents = nil
@@ -570,7 +563,7 @@ final class LabelView: FlippedView {
     }
 
     // Avoid eagerly rasterizing offscreen or hidden labels.
-    // - Hidden labels leave `uploadedVersion` stale and re-evaluate in `viewDidUnhide()`.
+    // - Hidden labels leave `uploaded` stale and re-evaluate in `viewDidUnhide()`.
     // - Zero `alphaValue` does not empty `visibleRect` in AppKit, so transparent labels in the
     //   viewport rasterize normally.
     // - `findDeferringScrollView()` returns `nil` when `self` or an ancestor below the clipping
@@ -600,12 +593,7 @@ final class LabelView: FlippedView {
         style: style,
         baseLine: baseLine
       ) else {
-        uploadedVersion = contentVersion
-        uploadedBoundsSize = size
-        uploadedScale = scale
-        uploadedColorSpace = colorSpace
-        uploadedAlignment = alignment
-        uploadedLayoutDirection = layoutDirection
+        uploaded = key
         NitroAnimationContext.performWithoutImplicitAnimations {
           layer.contents = nil
         }
@@ -624,7 +612,7 @@ final class LabelView: FlippedView {
               height: pixelH,
               bitsPerComponent: 8,
               bytesPerRow: pixelW * 4,
-              space: colorSpace,
+              space: key.colorSpace,
               bitmapInfo: labelBitmapInfo
             ) else {
         return
@@ -647,7 +635,7 @@ final class LabelView: FlippedView {
           gravity = .center
           drawX = (bitmapWidthPt - drawWidth) / 2
         case .natural:
-          if layoutDirection == .rightToLeft {
+          if key.layoutDirection == .rightToLeft {
             gravity = .right
             drawX = bitmapWidthPt - drawWidth
           } else {
@@ -666,7 +654,7 @@ final class LabelView: FlippedView {
         case .center:
           drawX = contentRect.minX + (contentRect.width - drawWidth) / 2
         case .natural:
-          drawX = layoutDirection == .rightToLeft
+          drawX = key.layoutDirection == .rightToLeft
             ? contentRect.maxX - drawWidth
             : contentRect.minX
         default:
@@ -683,12 +671,7 @@ final class LabelView: FlippedView {
       CTLineDraw(lineToDraw, ctx)
 
       let image = ctx.makeImage()
-      uploadedVersion = contentVersion
-      uploadedBoundsSize = size
-      uploadedScale = scale
-      uploadedColorSpace = colorSpace
-      uploadedAlignment = alignment
-      uploadedLayoutDirection = layoutDirection
+      uploaded = key
       NitroAnimationContext.performWithoutImplicitAnimations {
         layer.contentsScale = scale
         layer.contentsGravity = gravity
@@ -707,7 +690,7 @@ final class LabelView: FlippedView {
             height: pixelH,
             bitsPerComponent: 8,
             bytesPerRow: pixelW * 4,
-            space: colorSpace,
+            space: key.colorSpace,
             bitmapInfo: labelBitmapInfo
           ) else {
       return
@@ -723,12 +706,7 @@ final class LabelView: FlippedView {
     NSGraphicsContext.current = previous
 
     let image = ctx.makeImage()
-    uploadedVersion = contentVersion
-    uploadedBoundsSize = size
-    uploadedScale = scale
-    uploadedColorSpace = colorSpace
-    uploadedAlignment = alignment
-    uploadedLayoutDirection = layoutDirection
+    uploaded = key
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.contentsScale = scale
       layer.contentsGravity = .resize

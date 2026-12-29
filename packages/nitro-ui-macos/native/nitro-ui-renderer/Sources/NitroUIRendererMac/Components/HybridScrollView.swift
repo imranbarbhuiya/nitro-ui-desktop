@@ -185,7 +185,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
         continue
       }
       if label.isHiddenOrHasHiddenAncestor {
-        // Hidden labels stay dirty (uploadedVersion != contentVersion) and re-evaluate in viewDidUnhide().
+        // Hidden labels stay dirty (their `uploaded` key is stale) and re-evaluate in viewDidUnhide().
         label.deferredScrollView = nil
         label.deferredSlotIndex = -1
         continue
