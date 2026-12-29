@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import NitroDesktop
 
@@ -27,6 +28,7 @@ extension SelfTestRunner {
     runNamedPasteboardCheck()
     runAcceleratorCheck()
     runMenuUpdateCheck()
+    runForeignHotKeyCheck()
     await runPopUpSelectionCheck()
     await runOpenEventsBeforeListenerCheck()
     await runNonFiniteNumbersCheck()
@@ -510,6 +512,33 @@ extension SelfTestRunner {
       detail: "offAtFirst=\(offAtFirst) specialOff=\(specialOff) allOn=\(allOn) autoenablesItems=\(automatic)"
     )
     record("desktopApi.menu.updateRenamesSubmenu", passed: titles == ["Note", "Note"], detail: "titles=\(titles)")
+  }
+
+  /// A hot key that other code in the app registered, with an id that a global shortcut also has, is left to that code.
+  private func runForeignHotKeyCheck() {
+    // Sends the event Carbon sends for a pressed hot key, for every id the shortcut could have.
+    func press(signature: OSType) {
+      for id in UInt32(1) ... 100 {
+        var event: EventRef?
+        CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, EventAttributes(kEventAttributeNone), &event)
+        guard let event else { continue }
+        var hotKeyID = EventHotKeyID(signature: signature, id: id)
+        SetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          MemoryLayout<EventHotKeyID>.size, &hotKeyID
+        )
+        SendEventToEventTarget(event, GetApplicationEventTarget())
+        ReleaseEvent(event)
+      }
+    }
+    func presses(signature: OSType) -> String {
+      _ = apiFixBridge("registerCountedShortcut()")
+      press(signature: signature)
+      return apiFixBridge("unregisterCountedShortcut()") ?? "nil"
+    }
+    let foreign = presses(signature: 0x4F544852) // 'OTHR'
+    let own = presses(signature: 0x4E54524F) // 'NTRO'
+    record("desktopApi.shortcuts.ignoresForeignHotKeys", passed: foreign == "0" && own == "1", detail: "foreign=\(foreign) own=\(own)")
   }
 
   /// Files and URLs opened before the first listener (as at cold launch) reach the first listener.

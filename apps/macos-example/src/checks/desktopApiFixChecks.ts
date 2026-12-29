@@ -296,6 +296,8 @@ export interface DesktopApiFixBridge {
   resetAcceleratorMenu: () => string
   installUpdatableMenu: () => string
   updateMenuItem: (id: string, patch: { label?: string; enabled?: boolean }) => string
+  registerCountedShortcut: () => string
+  unregisterCountedShortcut: () => string
   openPopUpSelectionWindow: () => string
   setPopUpSelection: (id: string | null) => string
   closePopUpSelectionWindow: () => string
@@ -325,6 +327,8 @@ export function installDesktopApiFixBridge(): void {
   let sheetWindows: DesktopWindow[] = []
   let sheetResults: Record<string, string> = {}
   let openSubscriptions: DesktopSubscription[] = []
+  let countedShortcutId = ''
+  let shortcutPresses = 0
   const openEvents: { files: string[]; urls: string[]; clicks: string[] } = { files: [], urls: [], clicks: [] }
 
   globalThis.__nitroDesktopApiFixBridge = {
@@ -618,6 +622,19 @@ export function installDesktopApiFixBridge(): void {
     },
 
     updateMenuItem: (id, patch) => String(DesktopMenu.updateMenuItem(id, patch)),
+
+    registerCountedShortcut: () => {
+      shortcutPresses = 0
+      countedShortcutId = DesktopShortcuts.register(reloadShortcut, () => {
+        shortcutPresses += 1
+      })
+      return 'ok'
+    },
+
+    unregisterCountedShortcut: () => {
+      DesktopShortcuts.unregister(countedShortcutId)
+      return String(shortcutPresses)
+    },
 
     openNonFiniteNumbersWindow: () => {
       nonFiniteWindow = createDesktopWindow({ title: 'Non-finite Numbers', width: 360, height: 200 }, () =>
