@@ -7,7 +7,7 @@ Demo app built on NitroUI, showcasing the native macOS AppKit target (`nitro-ui-
 - **Native Split View**: `createSplitNavigator` backed by `NSSplitViewController` with a full-height Liquid Glass sidebar item on macOS 26+, resizable divider, collapse/expand, and trailing Inspector column.
 - **Native Sidebar**: `SourceList` (`NSOutlineView` with `.sourceList` style, sections, SF Symbols, badges, keyboard selection, and type-select).
 - **Unified Toolbar**: `WindowToolbar` (`NSToolbar` with `.unified` style, sidebar toggle, sidebar tracking separator, title/subtitle, appearance `NSSegmentedControl`, and `NSSearchToolbarItem` filtering the Inbox).
-- **View Menu**: screen shortcuts (`Cmd+1`..`Cmd+6`), Toggle Sidebar (`Opt+Cmd+S`), Toggle Inspector (`Opt+Cmd+I`), and Appearance actions.
+- **Menu Bar**: the app menu (About, Hide, Quit), a View menu with screen shortcuts (`Cmd+1`..`Cmd+6`), Toggle Sidebar (`Opt+Cmd+S`), Toggle Inspector (`Opt+Cmd+I`), Appearance actions and Full Screen, and the Edit and Window menus.
 
 ## Screens
 

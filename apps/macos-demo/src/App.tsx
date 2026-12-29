@@ -22,7 +22,7 @@ import {
   View,
   type ColorSchemeOverride,
 } from 'nitro-ui-renderer'
-import { isCaptureRun } from './host'
+import { isCaptureRun, showNativeAboutPanel } from './host'
 import { CaptureStageScreen } from './screens/CaptureStageScreen'
 import { ControlsScreen } from './screens/ControlsScreen'
 import { DesktopScreen } from './screens/DesktopScreen'
@@ -287,6 +287,19 @@ export function App() {
     DesktopMenu.setApplicationMenu(
       [
         {
+          id: 'app-menu',
+          label: 'Desktop Lab',
+          submenu: [
+            { id: 'app-about', label: 'About Desktop Lab', onClick: showNativeAboutPanel },
+            { id: 'app-sep-1', type: 'separator' },
+            { id: 'app-hide', role: 'hide' },
+            { id: 'app-hide-others', role: 'hideOthers' },
+            { id: 'app-unhide', role: 'unhide' },
+            { id: 'app-sep-2', type: 'separator' },
+            { id: 'app-quit', role: 'quit' },
+          ],
+        },
+        {
           id: 'view-menu',
           label: 'View',
           submenu: [
@@ -377,6 +390,20 @@ export function App() {
                 applyAppearance('auto')
               },
             },
+            { id: 'view-sep-3', type: 'separator' },
+            { id: 'view-fullscreen', role: 'toggleFullscreen' },
+          ],
+        },
+        {
+          id: 'window-menu',
+          label: 'Window',
+          submenu: [
+            { id: 'window-minimize', role: 'minimize' },
+            { id: 'window-zoom', role: 'zoom' },
+            { id: 'window-sep-1', type: 'separator' },
+            { id: 'window-close', role: 'close' },
+            { id: 'window-sep-2', type: 'separator' },
+            { id: 'window-front', role: 'front' },
           ],
         },
       ],
