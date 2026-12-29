@@ -98,7 +98,10 @@ public:
    the only part of the window the user can reach.
    */
   static bool covered(const mux::UIElement& element);
-  /** Whether `element` is in the visual tree of a window's content (an element taken out may keep its XamlRoot). */
+  /**
+   Whether `element` is in the visual tree of a window's content. An element taken out may keep its XamlRoot, and
+   IsLoaded() can be false for one that is mounted and laid out.
+   */
   static bool inWindow(const mux::UIElement& element);
   /** `inWindow`, and neither the element nor an ancestor is collapsed. */
   static bool isShown(const mux::UIElement& element);

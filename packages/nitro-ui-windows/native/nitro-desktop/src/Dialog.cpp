@@ -40,7 +40,7 @@ HWND ownerFor(const ParentWindow& window, const ParentView& view) {
     auto target = std::dynamic_pointer_cast<renderer::WinView>(*view);
     if (target) {
       auto element = target->native().element;
-      if (element && inWindowTree(element)) {
+      if (element && renderer::SheetHost::inWindow(element)) {
         if (auto hwnd = renderer::windowForRoot(element.XamlRoot())) return hwnd;
       }
     }

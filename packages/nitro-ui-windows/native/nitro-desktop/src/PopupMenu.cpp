@@ -152,7 +152,7 @@ void HybridDesktopMenu::showContextMenu(const std::vector<FlatMenuItem>& items, 
     auto element = target->native().element;
     auto root = element.XamlRoot();
     hwnd = renderer::windowForRoot(root);
-    if (!hwnd || !inWindowTree(element)) throw std::invalid_argument("The context menu view is not in a window.");
+    if (!hwnd || !renderer::SheetHost::inWindow(element)) throw std::invalid_argument("The context menu view is not in a window.");
     const auto offset = element.TransformToVisual(nullptr).TransformPoint({static_cast<float>(x), static_cast<float>(y)});
     point = {menu::pixel(offset.X, root.RasterizationScale()), menu::pixel(offset.Y, root.RasterizationScale())};
     winrt::check_bool(ClientToScreen(hwnd, &point));
