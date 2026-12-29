@@ -36,14 +36,11 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
     }
   }, [])
 
-  const appendSnippet = useCallback(
-    (snippet: string) => {
-      const next = body.length === 0 ? snippet : `${body}\n${snippet}`
-      bodyRef.current?.setText(next)
-      setBody(next)
-    },
-    [body],
-  )
+  const appendSnippet = (snippet: string) => {
+    const next = body.length === 0 ? snippet : `${body}\n${snippet}`
+    bodyRef.current?.setText(next)
+    setBody(next)
+  }
 
   const words = body.trim() === '' ? 0 : body.trim().split(/\s+/).length
   const lines = body === '' ? 0 : body.split('\n').length

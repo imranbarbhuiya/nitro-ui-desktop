@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   createDesktopWindow,
   DesktopApp,
@@ -103,7 +103,7 @@ export function DesktopScreen({
     }
   }, [])
 
-  const openCompanionWindow = useCallback(() => {
+  const openCompanionWindow = () => {
     if (companionRef.current !== null) {
       companionRef.current.focus()
       return
@@ -137,135 +137,123 @@ export function DesktopScreen({
     })
     companionRef.current = win
     setCompanionOpen(true)
-  }, [])
+  }
 
-  const setTrayEnabled = useCallback(
-    (enabled: boolean) => {
-      if (!enabled) {
-        if (trayRef.current !== null) {
-          trayRef.current.remove()
-          trayRef.current = null
-        }
-        setTrayActive(false)
-        return
-      }
+  const setTrayEnabled = (enabled: boolean) => {
+    if (!enabled) {
       if (trayRef.current !== null) {
-        return
+        trayRef.current.remove()
+        trayRef.current = null
       }
-      const tray = new DesktopTray({
-        // A title and an SF Symbol are macOS-only: Windows shows its default icon with the tooltip.
-        ...(isMacOS() ? { title: 'Lab', symbolName: 'sparkles' } : {}),
-        tooltip: `Desktop Lab ${names.tray}`,
-      })
-      tray.setMenu([
-        {
-          id: 'tray-glass',
-          label: glassScreenTitle,
-          onClick: () => {
-            onSelectScreen('glass')
-          },
+      setTrayActive(false)
+      return
+    }
+    if (trayRef.current !== null) {
+      return
+    }
+    const tray = new DesktopTray({
+      // A title and an SF Symbol are macOS-only: Windows shows its default icon with the tooltip.
+      ...(isMacOS() ? { title: 'Lab', symbolName: 'sparkles' } : {}),
+      tooltip: `Desktop Lab ${names.tray}`,
+    })
+    tray.setMenu([
+      {
+        id: 'tray-glass',
+        label: glassScreenTitle,
+        onClick: () => {
+          onSelectScreen('glass')
         },
-        {
-          id: 'tray-inbox',
-          label: 'Inbox',
-          onClick: () => {
-            onSelectScreen('list')
-          },
+      },
+      {
+        id: 'tray-inbox',
+        label: 'Inbox',
+        onClick: () => {
+          onSelectScreen('list')
         },
-        { id: 'tray-sep', type: 'separator' },
-        {
-          id: 'tray-remove',
-          label: `Remove ${names.tray}`,
-          onClick: () => {
-            tray.remove()
-            trayRef.current = null
-            setTrayActive(false)
-          },
+      },
+      { id: 'tray-sep', type: 'separator' },
+      {
+        id: 'tray-remove',
+        label: `Remove ${names.tray}`,
+        onClick: () => {
+          tray.remove()
+          trayRef.current = null
+          setTrayActive(false)
         },
-      ])
-      trayRef.current = tray
-      setTrayActive(true)
-    },
-    [onSelectScreen],
-  )
+      },
+    ])
+    trayRef.current = tray
+    setTrayActive(true)
+  }
 
-  const updateBadge = useCallback((id: string) => {
+  const updateBadge = (id: string) => {
     setBadgeId(id)
     DesktopApp.setDockBadge(id === 'none' ? '' : id)
-  }, [])
+  }
 
-  const showContextMenu = useCallback(
-    (x = 18, y = 18) => {
-      DesktopMenu.showContextMenu(
-        [
-          {
-            id: 'ctx-inspect',
-            label: 'Inspect Active Screen',
-            onClick: () => {
-              setContextLog('Selected: Inspect Active Screen')
-            },
-          },
-          {
-            id: 'ctx-open-companion',
-            label: 'Open Companion Window',
-            onClick: () => {
-              setContextLog('Selected: Open Companion Window')
-              openCompanionWindow()
-            },
-          },
-          { id: 'ctx-sep', type: 'separator' },
-          {
-            id: 'ctx-badge',
-            label: `Set ${names.badge} to "3"`,
-            onClick: () => {
-              updateBadge('3')
-              setContextLog(`Selected: Set ${names.badge} to "3"`)
-            },
-          },
-        ],
+  const showContextMenu = (x = 18, y = 18) => {
+    DesktopMenu.showContextMenu(
+      [
         {
-          x: x,
-          y: y,
-          view: contextZoneRef.current ?? undefined,
+          id: 'ctx-inspect',
+          label: 'Inspect Active Screen',
+          onClick: () => {
+            setContextLog('Selected: Inspect Active Screen')
+          },
         },
-      )
-    },
-    [openCompanionWindow, updateBadge],
-  )
-
-  const contextInteraction = useMemo<DesktopInteractionOptions>(
-    () => ({
-      cursor: 'pointer',
-      tooltip: 'Right-click to open a native menu',
-      onSecondaryClick: (event) => {
-        showContextMenu(event.x, event.y)
+        {
+          id: 'ctx-open-companion',
+          label: 'Open Companion Window',
+          onClick: () => {
+            setContextLog('Selected: Open Companion Window')
+            openCompanionWindow()
+          },
+        },
+        { id: 'ctx-sep', type: 'separator' },
+        {
+          id: 'ctx-badge',
+          label: `Set ${names.badge} to "3"`,
+          onClick: () => {
+            updateBadge('3')
+            setContextLog(`Selected: Set ${names.badge} to "3"`)
+          },
+        },
+      ],
+      {
+        x: x,
+        y: y,
+        view: contextZoneRef.current ?? undefined,
       },
-    }),
-    [showContextMenu],
-  )
+    )
+  }
+
+  const contextInteraction: DesktopInteractionOptions = {
+    cursor: 'pointer',
+    tooltip: 'Right-click to open a native menu',
+    onSecondaryClick: (event) => {
+      showContextMenu(event.x, event.y)
+    },
+  }
   useDesktopInteraction(contextZoneRef, contextInteraction)
 
-  const dropInteraction = useMemo<DesktopInteractionOptions>(
-    () => ({
-      // The copy cursor is macOS-only. Windows shows its own while a file is over the zone.
-      cursor: isMacOS() ? 'copy' : undefined,
-      tooltip: 'Drop files or text snippets here',
-      acceptsDrop: true,
-      onDragHoverChange: (over: boolean) => {
-        setDragHover(over)
-      },
-      onDrop: (event: { text?: string; files: string[] }) => {
-        if (event.files.length > 0) {
-          setDroppedLog(`Dropped ${event.files.length} file(s): ${event.files.join(', ')}`)
-        } else if (event.text !== undefined) {
-          setDroppedLog(`Dropped text: "${event.text}"`)
-        } else {
-          setDroppedLog('Drop received.')
-        }
-      },
-    }),
-    [],
-  )
+  const dropInteraction: DesktopInteractionOptions = {
+    // The copy cursor is macOS-only. Windows shows its own while a file is over the zone.
+    cursor: isMacOS() ? 'copy' : undefined,
+    tooltip: 'Drop files or text snippets here',
+    acceptsDrop: true,
+    onDragHoverChange: (over: boolean) => {
+      setDragHover(over)
+    },
+    onDrop: (event: { text?: string; files: string[] }) => {
+      if (event.files.length > 0) {
+        setDroppedLog(`Dropped ${event.files.length} file(s): ${event.files.join(', ')}`)
+      } else if (event.text !== undefined) {
+        setDroppedLog(`Dropped text: "${event.text}"`)
+      } else {
+        setDroppedLog('Drop received.')
+      }
+    },
+  }
   useDesktopInteraction(dropZoneRef, dropInteraction)
 
   return (

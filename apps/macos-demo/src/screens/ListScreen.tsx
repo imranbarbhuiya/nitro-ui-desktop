@@ -167,7 +167,7 @@ export function ListScreen({
   onClearSearch: () => void
   onMatchCountChange?: (count: number) => void
 }) {
-  const avatars = useMemo(() => getProceduralAvatarPool(), [])
+  const avatars = getProceduralAvatarPool()
   const dataSource = useMemo(() => new ListDataSource<InboxListTypes>(), [])
   const [itemCount, setItemCount] = useState(TOTAL_ROWS)
 
