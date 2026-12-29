@@ -655,10 +655,7 @@ jobs:
         # Set-DisplayResolution is a Windows Server cmdlet; on Windows 11 the display mode is set through user32.
         shell: pwsh
         run: |
-          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
-            Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          } else {
-            Add-Type -TypeDefinition @'
+          Add-Type -TypeDefinition @'
           using System.Runtime.InteropServices;
           public static class NitroDisplay {
             [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -685,9 +682,8 @@ jobs:
             }
           }
           '@
-            $result = [NitroDisplay]::Set(1920, 1080)
-            Write-Host "ChangeDisplaySettings: $result"
-          }
+          $result = [NitroDisplay]::Set(1920, 1080)
+          Write-Host "ChangeDisplaySettings: $result"
           Add-Type -AssemblyName System.Windows.Forms
           $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           Write-Host "Display: $($bounds.Width)x$($bounds.Height)"
