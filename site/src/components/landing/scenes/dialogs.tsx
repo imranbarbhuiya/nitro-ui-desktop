@@ -31,12 +31,11 @@ export default function DialogsScene({ log, runs }: SceneProps) {
 	useEffect(() => {
 		if (!sheet) return;
 		const focused = document.activeElement;
-		const elsewhere = focused !== document.body && !focused?.closest('.scene-frame');
-		// The demonstration opens the panel by itself: focus stays with a reader who is elsewhere on the page.
-		if (elsewhere) return;
+		const inScene = focused instanceof HTMLElement && focused.closest('.scene-frame') !== null;
 		// Pressing Open… disables it, which can already have dropped its focus.
-		const opener = focused instanceof HTMLElement && focused !== document.body ? focused : openRef.current;
-		sheetRef.current?.focus({ preventScroll: true });
+		const opener = inScene ? focused : openRef.current;
+		// The demonstration opens the panel by itself: focus stays with a reader who is elsewhere on the page.
+		if (inScene || focused === document.body) sheetRef.current?.focus({ preventScroll: true });
 		return () => {
 			// Only when the focus went away with the panel, not when the reader has moved it.
 			if (document.activeElement === document.body) opener?.focus({ preventScroll: true });
@@ -85,7 +84,11 @@ export default function DialogsScene({ log, runs }: SceneProps) {
 	};
 	const onSheetKey = (event: KeyboardEvent) => {
 		if (event.key === 'Escape') cancel();
-		if (event.key === 'Enter' && (event.target as Element).tagName !== 'BUTTON') confirm();
+		if (event.key === 'Enter' && (event.target as Element).tagName !== 'BUTTON') {
+			// Closing the panel moves focus to a button, which this same press would click.
+			event.preventDefault();
+			confirm();
+		}
 	};
 
 	const main = windows.at(0);
