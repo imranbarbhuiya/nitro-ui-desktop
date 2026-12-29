@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { inflateSync } from 'node:zlib'
@@ -10,6 +10,7 @@ import {
   appxManifest,
   CRT_FILES,
   crtDlls,
+  drawWidgetPictures,
   isLicenseFile,
   missingCrtFiles,
   packageBaseName,
@@ -375,4 +376,20 @@ describe('placeholderLogo', () => {
     expect(pixels[1 + 3]).toBe(0)
     expect(pixels[22 * (44 * 4 + 1) + 1 + 22 * 4 + 3]).toBe(255)
   })
+})
+
+// The app is a shell script here. x64 builds run on both x64 and ARM64 PCs.
+test.skipIf(process.platform === 'win32')("draws an x64 build's widget pictures on either architecture", async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'nitro-widget-pictures-'))
+  try {
+    const executable = join(directory, 'App.exe')
+    writeFileSync(executable, '#!/bin/sh\nmkdir -p "$2"\ntouch "$2/steps-medium-light.png" "$2/steps-medium-dark.png"\n', { mode: 0o755 })
+    const assets = join(directory, 'layout', 'package', 'Assets')
+    mkdirSync(assets, { recursive: true })
+    const widgets = [{ kind: 'steps', displayName: 'Steps', description: 'Steps', families: ['medium' as const] }]
+    expect([...(await drawWidgetPictures({ executable: executable, assets: assets, arch: 'x64', widgets: widgets }))]).toEqual(['steps'])
+    expect(readdirSync(assets).toSorted()).toEqual(['Widget-steps-dark.png', 'Widget-steps-light.png'])
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
