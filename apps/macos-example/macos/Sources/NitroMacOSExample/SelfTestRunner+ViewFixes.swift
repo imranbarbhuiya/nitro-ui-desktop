@@ -13,9 +13,7 @@ extension SelfTestRunner {
       record("viewFixes.mount", passed: false, detail: "Could not mount the view fix fixtures")
       return
     }
-    await sleepMs(400)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(400, window: window, contentView: contentView)
 
     await runTapInsidePanChecks(window: window, contentView: contentView)
     await runMaskTextChecks(window: window, contentView: contentView)

@@ -108,9 +108,7 @@ extension SelfTestRunner {
 
   private func runParityNavigationAndAnimationsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Parity", in: window, contentView: contentView) else { return }
-    await sleepMs(220)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(220, window: window, contentView: contentView)
 
     // 4a. Verify animated gradient, GPU boxShadow, ImageView tintColor, dropShadow, and cornerRadius
     let activeKeyPaths: (CALayer) -> [String] = { layer in

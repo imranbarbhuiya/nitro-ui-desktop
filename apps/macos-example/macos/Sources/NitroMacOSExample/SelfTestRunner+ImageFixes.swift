@@ -284,9 +284,7 @@ extension SelfTestRunner {
     var luminance: [String: Double] = [:]
     for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
       NSApp.appearance = NSAppearance(named: appearance)
-      await sleepMs(250)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(250, window: window, contentView: contentView)
       luminance[name] = displayedLuminance(of: symbolView) ?? -1
     }
     NSApp.appearance = previousAppearance

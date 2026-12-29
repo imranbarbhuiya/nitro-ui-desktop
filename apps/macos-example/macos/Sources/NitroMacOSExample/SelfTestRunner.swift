@@ -264,9 +264,7 @@ final class SelfTestRunner {
       return
     }
 
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     // Count shadow layers using GPU shadowPath vs rasterized bitmap contents.
     let allLayers = collectLayers(contentView.layer)
@@ -421,9 +419,7 @@ final class SelfTestRunner {
     _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     window.setContentSize(NSSize(width: 900, height: 640))
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     let memBeforeMB = currentPhysFootprintMB()
     let mountStart = CACurrentMediaTime()
@@ -605,9 +601,7 @@ final class SelfTestRunner {
       return
     }
     sendClick(in: window, view: listTab)
-    await sleepMs(180)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(180, window: window, contentView: contentView)
 
     let metricsList = NitroListDiagnostics.inspect(in: contentView)
     let verticalInitial = metricsList.first
@@ -631,9 +625,7 @@ final class SelfTestRunner {
         sendScrollWheel(in: window, at: center, deltaX: 0, deltaY: -120)
         await sleepMs(15)
       }
-      await sleepMs(60)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(60, window: window, contentView: contentView)
       let afterScroll = NitroListDiagnostics.inspect(in: contentView).first
       let wheelMoved = (afterScroll?.scrollOffset.y ?? 0) > 100
       let wheelDetail = "offsetY=\(afterScroll?.scrollOffset.y ?? -1) live=\(afterScroll?.liveCellCount ?? -1) active=\(afterScroll?.activeCellCount ?? -1) pooled=\(afterScroll?.pooledCellCount ?? -1) blank=\(afterScroll?.blankVisibleRowCount ?? -1)"
@@ -743,9 +735,7 @@ final class SelfTestRunner {
 
     // Live window resize re-layout with no blank visible rows.
     window.setContentSize(NSSize(width: 960, height: 620))
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
     let afterResize = NitroListDiagnostics.inspect(in: contentView).first
     window.setContentSize(NSSize(width: 760, height: 560))
     await sleepMs(80)
@@ -764,9 +754,7 @@ final class SelfTestRunner {
       return
     }
     sendClick(in: window, view: glassTab)
-    await sleepMs(160)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(160, window: window, contentView: contentView)
 
     let isSupportedJS = evalJS("String(globalThis.__nitroGlassBridge.isSupported())") == "true"
     let expectedSupported: Bool
@@ -834,9 +822,7 @@ final class SelfTestRunner {
 
     // Mutate style -> clear, colorScheme -> dark, cornerRadius -> 14, spacing -> 40, interactive -> false.
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('clear'); globalThis.__nitroGlassBridge.setColorScheme('dark'); globalThis.__nitroGlassBridge.setCornerRadius(14); globalThis.__nitroGlassBridge.setSpacing(40); globalThis.__nitroGlassBridge.setInteractive(false); 'ok'")
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     var mutatedOk = true
     var mutatedDetail = "unsupported-os"
@@ -859,9 +845,7 @@ final class SelfTestRunner {
 
     // effect = 'none' should remove the NSGlassEffectView while keeping child visible and clickable.
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('none'); 'ok'")
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
     var glassCountWhenNone = 0
     if #available(macOS 26.0, *) {
       glassCountWhenNone = allSubviews(in: contentView).compactMap { $0 as? NSGlassEffectView }.count
@@ -879,9 +863,7 @@ final class SelfTestRunner {
 
     // Restore regular glass for screenshot capture.
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('regular'); globalThis.__nitroGlassBridge.setColorScheme('system'); globalThis.__nitroGlassBridge.setCornerRadius(22); globalThis.__nitroGlassBridge.setInteractive(true); 'ok'")
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
     await runGlassMergeChecks(window: window, contentView: contentView)
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-glass.png")
   }
@@ -922,9 +904,7 @@ final class SelfTestRunner {
     let buttonBeforeX = findViewContainingText(in: contentView, exact: "Increment Counter")
       .map { $0.convert(.zero, to: contentView).x } ?? 0
     window.setContentSize(NSSize(width: 900, height: 600))
-    await sleepMs(120)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(120, window: window, contentView: contentView)
     let buttonAfterX = findViewContainingText(in: contentView, exact: "Increment Counter")
       .map { $0.convert(.zero, to: contentView).x } ?? 0
     record(
@@ -1013,9 +993,7 @@ final class SelfTestRunner {
       captureLayerScreenshot(of: contentView, to: initialPath)
 
       sendClick(in: window, view: toggleButton)
-      await sleepMs(120)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(120, window: window, contentView: contentView)
       let toggledDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
       let expectedLabel = toggledDark ? "(dark)" : "(light)"
       let heading = findText(in: contentView, prefix: "Transforms & Hit Testing") ?? "<missing>"
@@ -1130,12 +1108,8 @@ final class SelfTestRunner {
 
   private func runDeferredScrollLabelChecks(window: NSWindow, contentView: NSView) async {
     func waitForFrame() async {
-      await sleepMs(60)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      await sleepMs(60)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(60, window: window, contentView: contentView)
+      await settle(60, window: window, contentView: contentView)
     }
 
     func blankVisibleLabels(in scrollView: NSScrollView) -> (visible: Int, blank: [String]) {
@@ -1385,15 +1359,11 @@ final class SelfTestRunner {
   private func runLabelRedrawCheck(window: NSWindow, contentView: NSView) async {
     // Verify single-line fixed-width text updates still redraw even when NLMarkDirty is skipped.
     _ = evalJS("globalThis.__nitroScrollBridge.setMode('direct'); 'ok'")
-    await sleepMs(60)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(60, window: window, contentView: contentView)
     let beforeLabel = findLabelView(in: contentView, exact: "Direct Deferred Row 0")
     let beforeContents = beforeLabel?.layer?.contents as AnyObject?
     _ = evalJS("globalThis.__nitroScrollBridge.setTick(1); 'ok'")
-    await sleepMs(60)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(60, window: window, contentView: contentView)
     let afterLabel = findLabelView(in: contentView, exact: "Direct Deferred Row 0 #1")
     let afterContents = afterLabel?.layer?.contents as AnyObject?
     let updated = beforeLabel != nil && afterLabel === beforeLabel
@@ -1639,9 +1609,7 @@ final class SelfTestRunner {
 
   private func runImagesAndFontsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Images", in: window, contentView: contentView) else { return }
-    await sleepMs(250)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(250, window: window, contentView: contentView)
 
     let imageViews = allSubviews(in: contentView).filter {
       String(describing: type(of: $0)) == "NitroImageView"
@@ -1663,9 +1631,7 @@ final class SelfTestRunner {
 
   private func runVisualsAndAnimationsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Visuals", in: window, contentView: contentView) else { return }
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     // Verify Part A.3 shadow rendering paths: every card casts its shadow from CALayer.shadowPath
     // (GPU); inset and translucent knockout cards add a CAShapeLayer mask.
@@ -2441,10 +2407,15 @@ final class SelfTestRunner {
       return false
     }
     sendClick(in: window, view: tabView)
-    await sleepMs(120)
+    await settle(120, window: window, contentView: contentView)
+    return true
+  }
+
+  /// Waits `ms`, then lays out and draws what the app changed in that time.
+  func settle(_ ms: UInt64, window: NSWindow, contentView: NSView) async {
+    await sleepMs(ms)
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
-    return true
   }
 
   func makeMouseEvent(

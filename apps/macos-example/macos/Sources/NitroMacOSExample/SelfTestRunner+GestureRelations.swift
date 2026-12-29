@@ -17,9 +17,7 @@ extension SelfTestRunner {
       record("gestureRelations.mount", passed: false, detail: "Could not mount the gesture relation fixtures")
       return
     }
-    await sleepMs(400)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(400, window: window, contentView: contentView)
 
     await runSameViewTapChecks(window: window, contentView: contentView)
     await runDoubleClickAroundCheck(window: window, contentView: contentView)

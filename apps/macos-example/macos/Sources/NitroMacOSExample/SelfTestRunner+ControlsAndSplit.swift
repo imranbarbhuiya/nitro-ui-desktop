@@ -29,9 +29,7 @@ extension SelfTestRunner {
 
   func runNativeControlsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Controls", in: window, contentView: contentView) else { return }
-    await sleepMs(200)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(200, window: window, contentView: contentView)
 
     let weakRefs = await exerciseNativeControlsAndCaptureWeakRefs(window: window, contentView: contentView)
 

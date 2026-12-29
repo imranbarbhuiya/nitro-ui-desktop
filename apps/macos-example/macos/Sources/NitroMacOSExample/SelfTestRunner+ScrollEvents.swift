@@ -31,9 +31,7 @@ extension SelfTestRunner {
   }
 
   private func settle(window: NSWindow, contentView: NSView) async {
-    await sleepMs(60)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(60, window: window, contentView: contentView)
     await sleepMs(60)
     contentView.layoutSubtreeIfNeeded()
   }
