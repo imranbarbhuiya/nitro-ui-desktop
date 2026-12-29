@@ -938,21 +938,6 @@ SharedPixels fromRaw(const uint8_t* bytes, size_t size, double width, double hei
 // ------------------------------------------------------------------------------------------- Files
 namespace {
 
-struct Handle {
-  HANDLE value = INVALID_HANDLE_VALUE;
-  explicit Handle(HANDLE handle) : value(handle) {}
-  ~Handle() {
-    if (value != INVALID_HANDLE_VALUE) {
-      CloseHandle(value);
-    }
-  }
-  Handle(const Handle&) = delete;
-  Handle& operator=(const Handle&) = delete;
-  bool valid() const {
-    return value != INVALID_HANDLE_VALUE;
-  }
-};
-
 /** The final path of an open file or folder (links and junctions resolved), without the `\\?\` prefix. */
 std::wstring finalPath(HANDLE handle) {
   std::wstring path(MAX_PATH, L'\0');
@@ -977,12 +962,12 @@ std::wstring finalPath(HANDLE handle) {
 }
 
 std::wstring finalFolderPath(const std::filesystem::path& folder) {
-  Handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                            FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!handle.valid()) {
+  winrt::file_handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!handle) {
     throw std::runtime_error("Cannot open the folder " + folder.string() + " (error " + std::to_string(GetLastError()) + ").");
   }
-  return finalPath(handle.value);
+  return finalPath(handle.get());
 }
 
 /** Whether `path` is `folder` or inside it, comparing case-insensitively as NTFS does. */
@@ -1029,10 +1014,10 @@ const TemporaryLayout& temporaryLayout() {
 
 /** Whether `folder` is a folder itself, not a link or junction to one (or to anything else). */
 bool isPlainFolder(const std::filesystem::path& folder) {
-  Handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  winrt::file_handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   BY_HANDLE_FILE_INFORMATION information{};
-  return handle.valid() && GetFileInformationByHandle(handle.value, &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+  return handle && GetFileInformationByHandle(handle.get(), &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
          (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 }
 
@@ -1194,20 +1179,20 @@ std::filesystem::path temporaryDirectory() {
 
 std::vector<uint8_t> readFile(const std::string& path, Folders folders) {
   const auto [absolute, folder] = lexicalPath(path);
-  Handle file(CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!file.valid()) {
+  winrt::file_handle file(CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!file) {
     const DWORD error = GetLastError();
     throw std::invalid_argument("Cannot open the image file \"" + path + "\" (error " + std::to_string(error) + ").");
   }
-  if (!finalPathAllowed(file.value, folders == Folders::AppAndTemporary)) {
+  if (!finalPathAllowed(file.get(), folders == Folders::AppAndTemporary)) {
     throw refused(path, folders == Folders::AppAndTemporary ? "it leads outside the app's folders through a link or junction."
                                                              : "it leads outside the app's own folder through a link or junction.");
   }
-  if (GetFileType(file.value) != FILE_TYPE_DISK) {
+  if (GetFileType(file.get()) != FILE_TYPE_DISK) {
     throw refused(path, "it is not a file on a disk.");
   }
   LARGE_INTEGER size{};
-  if (!GetFileSizeEx(file.value, &size)) {
+  if (!GetFileSizeEx(file.get(), &size)) {
     throw std::runtime_error("Cannot read the size of the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   if (static_cast<uint64_t>(size.QuadPart) > kMaxEncodedBytes) {
@@ -1216,7 +1201,7 @@ std::vector<uint8_t> readFile(const std::string& path, Folders folders) {
   }
   std::vector<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
   DWORD read = 0;
-  if (!bytes.empty() && (!ReadFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())) {
+  if (!bytes.empty() && (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())) {
     throw std::runtime_error("Cannot read the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   return bytes;
@@ -1237,9 +1222,9 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   std::filesystem::path folderSoFar = folder.lexically_normal();
   const auto relative = absolute.parent_path().lexically_relative(folderSoFar);
   auto checkFolder = [&](const std::filesystem::path& candidate) {
-    Handle handle(CreateFileW(candidate.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    if (!handle.valid() || !finalPathAllowed(handle.value)) {
+    winrt::file_handle handle(CreateFileW(candidate.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                          FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!handle || !finalPathAllowed(handle.get())) {
       throw refused(path, "its folder leads outside the app's folders through a link or junction.");
     }
   };
@@ -1257,8 +1242,8 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   // Opened without truncating it (and without following a link at its name), then checked by the handle: only a file
   // whose final path is inside the folders is emptied and written. One this call made elsewhere (a folder swapped for a
   // junction after its check) is deleted again.
-  Handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!file.valid()) {
+  winrt::file_handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!file) {
     const DWORD code = GetLastError();
     if (code == ERROR_ACCESS_DENIED && (GetFileAttributesW(absolute.c_str()) & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
         GetFileAttributesW(absolute.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -1277,20 +1262,20 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
         SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
       }
     }
-  } deleteOnFailure{file.value, GetLastError() != ERROR_ALREADY_EXISTS};
+  } deleteOnFailure{file.get(), GetLastError() != ERROR_ALREADY_EXISTS};
   BY_HANDLE_FILE_INFORMATION information{};
-  const bool plainFile = GetFileInformationByHandle(file.value, &information) &&
+  const bool plainFile = GetFileInformationByHandle(file.get(), &information) &&
                          (information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
-  const bool allowed = plainFile && finalPathAllowed(file.value);
+  const bool allowed = plainFile && finalPathAllowed(file.get());
   if (!allowed) {
     throw refused(path, !plainFile ? "it is a link or junction." : "it leads outside the app's folders through a link or junction.");
   }
   LARGE_INTEGER start{};
-  if (!SetFilePointerEx(file.value, start, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) {
+  if (!SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN) || !SetEndOfFile(file.get())) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   DWORD written = 0;
-  if (!bytes.empty() && (!WriteFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())) {
+  if (!bytes.empty() && (!WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   deleteOnFailure.armed = false;
