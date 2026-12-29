@@ -14,6 +14,7 @@ extension SelfTestRunner {
     runNonFiniteImageSizeChecks()
     await runMissingResourceRejectionCheck()
     await runImageOrientationChecks()
+    runCMYKPixelDataCheck()
     guard await clickTab("Tab:Images", in: window, contentView: contentView) else { return }
     await sleepMs(250)
     await runUntintedSymbolAppearanceChecks(window: window, contentView: contentView)
@@ -214,6 +215,51 @@ extension SelfTestRunner {
       passed: started == "ok" && result["file"] == "20x40" && result["encoded"] == "20x40" && result["loader"] == "20x40",
       detail: "expected 20x40 everywhere, got \(result)"
     )
+  }
+
+  // MARK: - CMYK
+
+  /// The pixels of a CMYK JPEG come out as RGB, as their `pixelFormat` says.
+  private func runCMYKPixelDataCheck() {
+    let name = "imageFixes.cmykPixelData"
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("nitro-cmyk.jpg").path
+    guard writeCMYKJPEG(to: path) else {
+      record(name, passed: false, detail: "Could not write the test JPEG")
+      return
+    }
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    let result = evalJSONStrings("""
+      (() => {
+        const data = NitroModulesProxy.getHybridClass('renderer.ImageFactory').loadFromFile('\(path)').toRawPixelData()
+        const bytes = new Uint8Array(data.buffer)
+        return JSON.stringify({
+          format: data.pixelFormat,
+          bytesPerPixel: String(bytes.length / (data.width * data.height)),
+          first: Array.from(bytes.slice(0, 4)).join(','),
+        })
+      })()
+      """) ?? [:]
+    let format = result["format"] ?? ""
+    let first = (result["first"] ?? "").split(separator: ",").compactMap { Int($0) }
+    let channels = Dictionary(uniqueKeysWithValues: zip(format, first))
+    let isRed = (channels["R"] ?? 0) > 200 && (channels["G"] ?? 255) < 80 && (channels["B"] ?? 255) < 80
+    record(name, passed: isRed && result["bytesPerPixel"] == String(format.count), detail: "\(result.sorted { $0.key < $1.key })")
+  }
+
+  /// A solid red 16x16 JPEG with CMYK pixels.
+  private func writeCMYKJPEG(to path: String) -> Bool {
+    guard let context = CGContext(
+      data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceCMYK(),
+      bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else { return false }
+    context.setFillColor(cyan: 0, magenta: 1, yellow: 1, black: 0, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+    guard let image = context.makeImage(),
+          let destination = CGImageDestinationCreateWithURL(
+            URL(fileURLWithPath: path) as CFURL, UTType.jpeg.identifier as CFString, 1, nil
+          ) else { return false }
+    CGImageDestinationAddImage(destination, image, nil)
+    return CGImageDestinationFinalize(destination)
   }
 
   // MARK: - Untinted symbols follow the appearance
