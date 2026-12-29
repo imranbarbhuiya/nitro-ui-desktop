@@ -395,40 +395,8 @@ enum NitroViewGeometry {
 
   /// Converts a point in `view.superview` coordinates into `view.bounds`, accounting for `layer.transform`.
   static func convertFromSuperview(_ point: NSPoint, in view: NSView) -> NSPoint? {
-    let preTransform: NSPoint
-    if let superview = view.superview {
-      preTransform = view.convert(point, from: superview)
-    } else {
-      preTransform = point
-    }
-
-    let (_, _, transform) = activeGeometry(of: view)
-    if CATransform3DIsIdentity(transform) {
-      return preTransform
-    }
-
-    // `view.convert` already applied the flip and `bounds.origin`. Undo both before inverting `layer.transform`,
-    // which Core Animation applies last, in the superview's orientation.
-    let flipsY = flipsYInSuperview(view)
-    let height = view.bounds.height
-    var point = CGPoint(
-      x: preTransform.x - view.bounds.origin.x,
-      y: preTransform.y - view.bounds.origin.y
-    )
-    if flipsY {
-      point.y = height - point.y
-    }
-    guard let inverse = invertAffine(affineTransform(from: transform)) else {
-      return nil
-    }
-    point = point.applying(inverse)
-    if flipsY {
-      point.y = height - point.y
-    }
-    return NSPoint(
-      x: point.x + view.bounds.origin.x,
-      y: point.y + view.bounds.origin.y
-    )
+    let transform = activeGeometry(of: view).transform
+    return Placement(modelOf: view, transform: transform).convertFromSuperview(point)
   }
 
   /// Transform-aware hit testing that respects `isUserInteractionEnabled`, `isHidden`, `alphaValue`,
@@ -468,11 +436,11 @@ enum NitroViewGeometry {
       flipsY = NitroViewGeometry.flipsYInSuperview(view)
     }
 
-    /// The placement AppKit gives the view, without `layer.transform`.
-    init(untransformed view: NSView) {
+    /// The placement AppKit gives the view, with `transform` on top.
+    init(modelOf view: NSView, transform: CATransform3D = CATransform3DIdentity) {
       bounds = view.bounds
       origin = view.frame.origin
-      transform = CATransform3DIdentity
+      self.transform = transform
       flipsY = NitroViewGeometry.flipsYInSuperview(view)
     }
 
@@ -551,7 +519,7 @@ enum NitroViewGeometry {
       let placement = Placement(of: current)
       corners = corners.map(placement.convertToSuperview)
       if current === contentView {
-        corners = corners.compactMap(Placement(untransformed: current).convertFromSuperview)
+        corners = corners.compactMap(Placement(modelOf: current).convertFromSuperview)
         break
       }
       current = parent
