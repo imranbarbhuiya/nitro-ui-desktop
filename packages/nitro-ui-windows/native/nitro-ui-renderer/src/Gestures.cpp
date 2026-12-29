@@ -144,19 +144,25 @@ Point WinGestureRecognizer::location(const std::shared_ptr<HybridViewSpec>& inVi
   return Point(x, y);
 }
 
-bool HybridTapGestureRecognizer::allowsBegin(const std::shared_ptr<WinView>& view) {
+template <typename Stub, typename Spec>
+bool RelatedGestureRecognizer<Stub, Spec>::allowsBegin(const std::shared_ptr<WinView>& view) {
   if (!_shouldBegin.has_value()) {
     return true;
   }
-  return _shouldBegin->callSync(std::dynamic_pointer_cast<HybridTapGestureRecognizerSpec>(shared_from_this()), view);
+  return _shouldBegin->callSync(std::dynamic_pointer_cast<Spec>(this->shared_from_this()), view);
 }
 
-bool HybridTapGestureRecognizer::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
+template <typename Stub, typename Spec>
+bool RelatedGestureRecognizer<Stub, Spec>::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
   const auto& relation = kind == GestureRelationKind::RecognizeSimultaneously ? _simultaneously
                          : kind == GestureRelationKind::RequireFailure      ? _requireFailure
                                                                             : _requiredToFail;
-  return askRelation(relation, std::dynamic_pointer_cast<HybridTapGestureRecognizerSpec>(shared_from_this()), other);
+  return askRelation(relation, std::dynamic_pointer_cast<Spec>(this->shared_from_this()), other);
 }
+
+template class RelatedGestureRecognizer<HybridTapGestureRecognizerStub, HybridTapGestureRecognizerSpec>;
+template class RelatedGestureRecognizer<HybridPanGestureRecognizerStub, HybridPanGestureRecognizerSpec>;
+template class RelatedGestureRecognizer<HybridLongPressGestureRecognizerStub, HybridLongPressGestureRecognizerSpec>;
 
 void HybridTapGestureRecognizer::notify(const std::shared_ptr<WinView>& view) {
   if (_onTap.has_value()) {
@@ -180,38 +186,10 @@ bool HybridTapGestureRecognizer::fire(const std::shared_ptr<WinView>& view) {
   return true;
 }
 
-bool HybridLongPressGestureRecognizer::allowsBegin(const std::shared_ptr<WinView>& view) {
-  if (!_shouldBegin.has_value()) {
-    return true;
-  }
-  return _shouldBegin->callSync(std::dynamic_pointer_cast<HybridLongPressGestureRecognizerSpec>(shared_from_this()), view);
-}
-
-bool HybridLongPressGestureRecognizer::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
-  const auto& relation = kind == GestureRelationKind::RecognizeSimultaneously ? _simultaneously
-                         : kind == GestureRelationKind::RequireFailure      ? _requireFailure
-                                                                            : _requiredToFail;
-  return askRelation(relation, std::dynamic_pointer_cast<HybridLongPressGestureRecognizerSpec>(shared_from_this()), other);
-}
-
 void HybridLongPressGestureRecognizer::notify(const std::shared_ptr<WinView>& view) {
   if (_onLongPress.has_value()) {
     _onLongPress->callSync(std::dynamic_pointer_cast<HybridLongPressGestureRecognizerSpec>(shared_from_this()), view);
   }
-}
-
-bool HybridPanGestureRecognizer::allowsBegin(const std::shared_ptr<WinView>& view) {
-  if (!_shouldBegin.has_value()) {
-    return true;
-  }
-  return _shouldBegin->callSync(std::dynamic_pointer_cast<HybridPanGestureRecognizerSpec>(shared_from_this()), view);
-}
-
-bool HybridPanGestureRecognizer::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
-  const auto& relation = kind == GestureRelationKind::RecognizeSimultaneously ? _simultaneously
-                         : kind == GestureRelationKind::RequireFailure      ? _requireFailure
-                                                                            : _requiredToFail;
-  return askRelation(relation, std::dynamic_pointer_cast<HybridPanGestureRecognizerSpec>(shared_from_this()), other);
 }
 
 void HybridPanGestureRecognizer::notify(const std::shared_ptr<WinView>& view) {
