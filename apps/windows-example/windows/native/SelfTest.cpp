@@ -3838,17 +3838,11 @@ private:
     return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance && std::abs(a.width - b.width) <= tolerance &&
            std::abs(a.height - b.height) <= tolerance;
   }
-  /** XAML's own bounding box of `view` in the window: its corners through TransformToVisual (the values it ends up with). */
+  /** XAML's own bounding box of `view` in the window. */
   static Frame xamlFrameInWindow(WinView& view) {
-    const auto transform = view.native().element.TransformToVisual(nullptr);
-    const auto w = static_cast<float>(view.frame().width);
-    const auto h = static_cast<float>(view.frame().height);
-    float minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
-    for (const auto corner : {winrt::Windows::Foundation::Point{0, 0}, {w, 0}, {0, h}, {w, h}}) {
-      const auto point = transform.TransformPoint(corner);
-      minX = std::min(minX, point.X), maxX = std::max(maxX, point.X), minY = std::min(minY, point.Y), maxY = std::max(maxY, point.Y);
-    }
-    return Frame(minX, minY, maxX - minX, maxY - minY);
+    const auto bounds = view.native().element.TransformToVisual(nullptr).TransformBounds(
+        {0, 0, static_cast<float>(view.frame().width), static_cast<float>(view.frame().height)});
+    return Frame(bounds.X, bounds.Y, bounds.Width, bounds.Height);
   }
   /** Where `view`'s top-left corner is in the window with no transform of its own: its parent's placement of its layout offset. */
   static winrt::Windows::Foundation::Point layoutOrigin(WinView& view) {
