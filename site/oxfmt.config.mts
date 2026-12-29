@@ -3,5 +3,5 @@ import { defineConfig } from 'oxfmt';
 
 export default defineConfig({
 	...config,
-	ignorePatterns: ['dist', '.wrangler', '.tanstack', 'mockups', 'src/routeTree.gen.ts'],
+	ignorePatterns: ['dist', '.wrangler', '.tanstack', 'src/routeTree.gen.ts'],
 });
