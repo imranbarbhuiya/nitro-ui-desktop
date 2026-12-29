@@ -19,7 +19,6 @@ internal import QuartzCore
   public let viewportSize: CGSize
   public let visibleRange: ClosedRange<Int>?
   public let isRefreshing: Bool
-  public let hasRefreshControl: Bool
   /// Rows in view that should show a cell and have none. Collapsed rows don't count.
   public let blankVisibleRowCount: Int
   /// Row renders since the list was created.
@@ -104,7 +103,7 @@ public enum NitroListDiagnostics {
 
   private static func collect(in view: NSView, into result: inout [NitroListMetrics]) {
     if let listView = view as? NativeListView {
-      result.append(listView.inspectMetrics())
+      result.append(listView.scrollView.inspectMetrics())
     }
     for subview in view.subviews {
       collect(in: subview, into: &result)
@@ -138,8 +137,6 @@ final class NativeListView: FlippedView {
   private var refreshTint: NSColor?
   private var appliedRefreshTint: NSColor?
   private var pullProgress: CGFloat = 0
-  private(set) var hasRefreshControl = false
-  private(set) var isRefreshing = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -208,12 +205,10 @@ final class NativeListView: FlippedView {
   /// Configures macOS trackpad pull-to-refresh overscroll and a native spinning `NSProgressIndicator`
   /// overlay while pulling or refreshing.
   func updateRefreshIndicator(refreshing: Bool, offset: CGFloat, tint: NSColor?) {
-    hasRefreshControl = true
-    isRefreshing = refreshing
     refreshOffset = offset
     refreshTint = tint
     scrollView.isRefreshControlEnabled = true
-    scrollView.isRefreshing = isRefreshing
+    scrollView.isRefreshing = refreshing
     syncRefreshPill()
   }
 
@@ -225,7 +220,8 @@ final class NativeListView: FlippedView {
   }
 
   private func syncRefreshPill() {
-    let shouldShow = hasRefreshControl && (isRefreshing || pullProgress > 0.05)
+    let isRefreshing = scrollView.isRefreshing
+    let shouldShow = scrollView.isRefreshControlEnabled && (isRefreshing || pullProgress > 0.05)
     if !shouldShow {
       refreshIndicator?.stopAnimation(nil)
       refreshPill?.isHidden = true
@@ -296,8 +292,6 @@ final class NativeListView: FlippedView {
   }
 
   func clearRefreshIndicator() {
-    hasRefreshControl = false
-    isRefreshing = false
     pullProgress = 0
     refreshTint = nil
     scrollView.isRefreshControlEnabled = false
@@ -317,9 +311,5 @@ final class NativeListView: FlippedView {
     NitroAnimationContext.performWithoutImplicitAnimations {
       pill.frame = NSRect(x: x, y: y, width: size, height: size)
     }
-  }
-
-  func inspectMetrics() -> NitroListMetrics {
-    scrollView.inspectMetrics(hasRefreshControl: hasRefreshControl, isRefreshing: isRefreshing)
   }
 }

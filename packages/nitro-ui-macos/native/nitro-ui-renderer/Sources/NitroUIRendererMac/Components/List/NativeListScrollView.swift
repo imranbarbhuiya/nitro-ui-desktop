@@ -1276,7 +1276,7 @@ final class NativeListScrollView: NitroScrollViewBase {
       .filter { !$0.isHidden }
   }
 
-  func inspectMetrics(hasRefreshControl: Bool, isRefreshing: Bool) -> NitroListMetrics {
+  func inspectMetrics() -> NitroListMetrics {
     let pooled = reusePools.values.reduce(0) { $0 + $1.count }
     let visible = visibleViewportRange()
     var blankCount = 0
@@ -1309,7 +1309,6 @@ final class NativeListScrollView: NitroScrollViewBase {
       viewportSize: contentView.bounds.size,
       visibleRange: visible,
       isRefreshing: isRefreshing,
-      hasRefreshControl: hasRefreshControl,
       blankVisibleRowCount: blankCount,
       rowsBoundCount: rowsBoundCount,
       mostRowsBoundInOneSync: mostRowsBoundInOneSync,
