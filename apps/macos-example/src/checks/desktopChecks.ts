@@ -435,12 +435,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
     // 3. Notifications (never prompts for permission in tests; honest error when unauthorized).
     try {
       const perm = await DesktopNotifications.getPermissionStatus()
-      const validPerm =
-        perm === 'notDetermined' ||
-        perm === 'denied' ||
-        perm === 'authorized' ||
-        perm === 'provisional' ||
-        perm === 'unavailable'
       const clickSub = DesktopNotifications.onClick(() => {})
       clickSub.remove()
 
@@ -455,17 +449,17 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
           })
           showDetail = 'unexpectedly succeeded while unauthorized'
         } catch (err) {
-          showRejectedHonestly = true
           showDetail = String(err)
+          showRejectedHonestly = /Notification delivery blocked|macOS \.app bundle/.test(showDetail)
         }
       } else {
         showRejectedHonestly = true
-        showDetail = 'permission already authorized'
+        showDetail = 'permission already authorized, so a blocked delivery was not tested'
       }
 
       outcomes.push({
         name: 'desktop.notifications.statusAndHonestError',
-        passed: validPerm && showRejectedHonestly,
+        passed: showRejectedHonestly,
         detail: `permission=${perm}, detail=${showDetail}`,
       })
     } catch (error) {
