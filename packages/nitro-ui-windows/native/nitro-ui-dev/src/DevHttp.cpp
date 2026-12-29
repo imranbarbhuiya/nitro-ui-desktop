@@ -414,11 +414,7 @@ std::optional<std::string> serverURL(const std::string& input) {
 }
 
 std::string joinURL(const std::string& serverURL, const std::string& path) {
-  std::string base = serverURL;
-  while (!base.empty() && base.back() == '/') {
-    base.pop_back();
-  }
-  return base + (path.starts_with('/') ? path : "/" + path);
+  return serverURL + "/" + path;
 }
 
 HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes, Cancellation* cancellation) {

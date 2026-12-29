@@ -42,7 +42,7 @@ std::optional<std::string> serverURL(const std::string& input);
 std::string redactedServerURL(const std::string& input);
 /** `input` without what `redactedServerURL` hides: for the launcher's address box (its host and port, after a host). */
 std::string serverURLWithoutUserInfo(const std::string& input);
-/** `serverURL` + `/` + `path`, without doubling the slash. */
+/** `serverURL` + `/` + `path`, for an address `serverURL` returned (no trailing slash) and a path without a leading one. */
 std::string joinURL(const std::string& serverURL, const std::string& path);
 
 /** Ends the requests made with it: a newer load superseded the one they were for. Any thread. */
