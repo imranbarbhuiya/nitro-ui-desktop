@@ -45,22 +45,10 @@ export interface ResolvedVersion {
 }
 
 export function expectedVersionForPackage(name: string): string | undefined {
-  if (name === 'nitro-core' || name === 'nitrogen') {
-    return SUPPORTED_NITRO_CORE_VERSION
-  }
-  if (
-    name === 'nitro-hermes' ||
-    name === 'nitro-links' ||
-    name === 'nitro-mmkv' ||
-    name === 'nitro-networking' ||
-    name.startsWith('nitro-ui-')
-  ) {
-    if (name === 'nitro-ui-macos' || name === 'nitro-ui-windows' || name === 'nitro-ui-desktop') {
-      return undefined
-    }
-    return SUPPORTED_NITRO_UI_VERSION
-  }
-  return undefined
+  if (name === 'nitro-core') return SUPPORTED_NITRO_CORE_VERSION
+  const checked: readonly string[] = [...REQUIRED_NITRO_UI_PACKAGES, ...OPTIONAL_CHECKED_NITRO_UI_PACKAGES]
+  // An app can name a layout engine that is in neither list.
+  return checked.includes(name) || name.startsWith('nitro-ui-layout-') ? SUPPORTED_NITRO_UI_VERSION : undefined
 }
 
 /** `cli` is the package name of the CLI checking, for the message. */

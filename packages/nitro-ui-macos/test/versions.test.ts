@@ -34,7 +34,7 @@ describe('version checks', () => {
     expect(expectedVersionForPackage('nitro-networking')).toBe(SUPPORTED_NITRO_UI_VERSION)
     expect(expectedVersionForPackage('nitro-links')).toBe(SUPPORTED_NITRO_UI_VERSION)
     expect(expectedVersionForPackage('nitro-core')).toBe(SUPPORTED_NITRO_CORE_VERSION)
-    expect(expectedVersionForPackage('nitrogen')).toBe(SUPPORTED_NITRO_CORE_VERSION)
+    expect(expectedVersionForPackage('nitro-ui-layout-other')).toBe(SUPPORTED_NITRO_UI_VERSION)
     expect(expectedVersionForPackage('nitro-ui-macos')).toBeUndefined()
     expect(expectedVersionForPackage('nitro-ui-desktop')).toBeUndefined()
     expect(expectedVersionForPackage('react')).toBeUndefined()
@@ -77,7 +77,7 @@ describe('version checks', () => {
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-ui-renderer version 0\.6\.0 \(expected 0\.8\.0\)/)
+      ).rejects.toThrow(`Unsupported nitro-ui-renderer version 0.6.0 (expected ${SUPPORTED_NITRO_UI_VERSION})`)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -100,35 +100,18 @@ describe('version checks', () => {
     }
   })
 
-  test('verifyInstalledVersions fails on wrong optional nitro-ui-glass version in app root', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-ver-bad-glass-'))
+  test.each([['nitro-ui-glass', '0.4.0'], ['nitro-links', '0.6.0']])('verifyInstalledVersions fails on a wrong version of the optional %s in the app root', async (name, version) => {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-ver-bad-optional-'))
     try {
       await seedValidFixture(dir)
-      await writeFakeNodeModule(dir, 'nitro-ui-glass', '0.4.0')
+      await writeFakeNodeModule(dir, name, version)
       await expect(
         verifyInstalledVersions({
           root: dir,
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-ui-glass version 0\.4\.0 \(expected 0\.8\.0\)/)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-
-  test('verifyInstalledVersions fails on wrong optional nitro-links version in app root', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-ver-bad-links-'))
-    try {
-      await seedValidFixture(dir)
-      await writeFakeNodeModule(dir, 'nitro-links', '0.6.0')
-      await expect(
-        verifyInstalledVersions({
-          root: dir,
-          searchRoots: [dir],
-          layoutEngine: 'nitro-ui-layout-starlight',
-        }),
-      ).rejects.toThrow(/Unsupported nitro-links version 0\.6\.0 \(expected 0\.8\.0\)/)
+      ).rejects.toThrow(`Unsupported ${name} version ${version} (expected ${SUPPORTED_NITRO_UI_VERSION})`)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
