@@ -388,8 +388,7 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
 
   private func applyEnabledState() {
     for (index, entry) in buttons.enumerated() {
-      let itemDisabled = index < options.count ? (options[index].disabled ?? false) : false
-      entry.button.isEnabled = !disabled && !itemDisabled
+      entry.button.isEnabled = !disabled && !(options[index].disabled ?? false)
     }
   }
 
@@ -406,12 +405,7 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
       applySelection()
       return
     }
-    let idx = clicked.tag
-    guard idx >= 0, idx < buttons.count else {
-      applySelection()
-      return
-    }
-    let chosenId = buttons[idx].id
+    let chosenId = buttons[clicked.tag].id
     controlled.propose(restore: applySelection) {
       try onSelectListener?.callSync(chosenId)
     }
