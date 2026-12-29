@@ -79,8 +79,8 @@ export function parseVswhere(output: string): VisualStudioInstance[] {
     .sort((a, b) => compareVersions(b.installationVersion, a.installationVersion))
 }
 
-export function vswherePath(env: Record<string, string | undefined> = process.env): string {
-  const programFiles = env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+export function vswherePath(): string {
+  const programFiles = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
   return win32.join(programFiles, 'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
 }
 

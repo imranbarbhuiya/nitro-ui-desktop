@@ -283,7 +283,7 @@ export async function stopRunningInstances(executable: string): Promise<number[]
 }
 
 /** Prints what is appended to `path` until `done` resolves, then whatever is left. */
-export async function followFile(path: string, done: Promise<unknown>, write: (text: string) => void = (text) => process.stdout.write(text)): Promise<void> {
+export async function followFile(path: string, done: Promise<unknown>): Promise<void> {
   const file = await open(path, 'r')
   const decoder = new TextDecoder()
   const buffer = Buffer.alloc(64 * 1024)
@@ -299,13 +299,13 @@ export async function followFile(path: string, done: Promise<unknown>, write: (t
         const { bytesRead } = await file.read(buffer, 0, buffer.length, position)
         if (bytesRead === 0) break
         position += bytesRead
-        write(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }))
+        process.stdout.write(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }))
       }
       if (wasFinished) break
       await Bun.sleep(100)
     }
     const rest = decoder.decode()
-    if (rest !== '') write(rest)
+    if (rest !== '') process.stdout.write(rest)
   } finally {
     await file.close()
   }

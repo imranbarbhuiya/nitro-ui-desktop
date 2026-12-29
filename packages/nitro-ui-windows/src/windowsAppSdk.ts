@@ -89,9 +89,10 @@ export function packageCacheRoot(env: Record<string, string | undefined> = proce
 }
 
 /** The global NuGet packages folder, which Visual Studio and `dotnet restore` fill; reused to skip a download. */
-export function globalNuGetFolder(env: Record<string, string | undefined> = process.env): string {
-  if (env.NUGET_PACKAGES !== undefined && env.NUGET_PACKAGES !== '') return env.NUGET_PACKAGES
-  return join(env.USERPROFILE ?? homedir(), '.nuget', 'packages')
+function globalNuGetFolder(): string {
+  const { NUGET_PACKAGES: folder } = process.env
+  if (folder !== undefined && folder !== '') return folder
+  return join(process.env.USERPROFILE ?? homedir(), '.nuget', 'packages')
 }
 
 const MARKER = '.nitro-ui-windows.sha512'
