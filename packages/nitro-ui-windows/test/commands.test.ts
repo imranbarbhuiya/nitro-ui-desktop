@@ -7,7 +7,7 @@ import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch } from '../src/arch'
 import { buildErrors, buildStamp, configureCommand, executablePath, parseJobs, stalePackages, symbolsProblem } from '../src/build'
 import { windowsConfigSchema } from '../src/config'
-import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
+import { UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS, WINUI_SOURCES } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
 import { instancesOf, parseProcessList, unexpectedArguments } from '../src/runApp'
 import { WINDOWS_APP_SDK_VERSION } from '../src/windowsAppSdk'
@@ -184,10 +184,10 @@ describe('init', () => {
 describe('native implementations', () => {
   test('have a header for every class Windows implements itself', () => {
     for (const [lib, classes] of Object.entries(WINDOWS_IMPLEMENTATIONS)) {
-      const directory = NATIVE_IMPLEMENTATION_DIRECTORIES[lib]
-      expect(directory).toBeDefined()
+      const directory = lib === 'NitroUICore' ? 'nitro-ui-core' : WINUI_SOURCES[lib]?.directory
+      expect(directory, lib).toBeDefined()
       for (const name of classes.filter((candidate) => UPSTREAM_IMPLEMENTATIONS.has(candidate) === false)) {
-        expect(existsSync(join(packageRoot, 'native', directory!, `${name}.hpp`))).toBe(true)
+        expect(existsSync(join(packageRoot, 'native', directory!, 'include', lib, `${name}.hpp`))).toBe(true)
       }
     }
   })
