@@ -5190,18 +5190,43 @@ private:
         [this, sheet, strip, done](UiaOutcome outcome) {
           record("stack: Invoke on a sheet's \"Sheet size\" button through UI Automation moves it a detent up, from the highest back to the lowest",
                  outcome.ok, outcome.detail);
-          // A flick: 60 points down in 3 frames, let go at once, which its speed carries below 0.6 of the lowest detent's
-          // height: it asks to dismiss and the stack pops it, the sheet sliding out from where the finger left it (moved
-          // down whole below the detent, not back up first). Short, so the touch stays clear of the window's bottom edge
-          // (which a taskbar can cover).
-          const std::string dismiss = "stack: a flick down of a sheet at its lowest detent dismisses it, sliding out from where the finger left it";
-          gestureStep(dismiss, touchDragScript(strip(0), strip(-60), 3), done, [this, sheet, dismiss](Done next) {
-            waitUntil(atHome, [this, next, sheet, dismiss](bool met) {
-              record(dismiss, met && sheet->closingFrom() > 30 && sheet->closingFrom() < 70,
-                     format("it slid out from %.1f points down; ", sheet->closingFrom()) + stackState() + waited(met));
-              next();
-            });
+          checkSheetFlick(sheet, strip, 1, done);
+        });
+  }
+
+  /**
+   A flick: 60 points down in 3 frames, let go at once, which its speed carries below 0.6 of the lowest detent's height:
+   it asks to dismiss and the stack pops it, the sheet sliding out from where the finger left it (moved down whole below
+   the detent, not back up first). Short, so the touch stays clear of the window's bottom edge (which a taskbar can
+   cover). The app is busy as the finger lifts, so it takes the release late: the finger did not rest, so its speed counts.
+   */
+  void checkSheetFlick(std::shared_ptr<SheetHost> sheet, std::function<POINT(double)> strip, int attempt, Done done) {
+    const std::string name = "stack: a flick down of a sheet at its lowest detent dismisses it, sliding out from where the finger left it, though the app is busy as it lifts";
+    auto script = touchDragScript(strip(0), strip(-60), 3);
+    const size_t frames = script.frames.size();
+    gestureStep(
+        name, std::move(script), done,
+        [this, sheet, strip, attempt, name](Done next) {
+          double slowest = 0;
+          for (size_t index = 1; index < _injection.sent.size(); ++index) {
+            slowest = std::max(slowest, _injection.sent[index] - _injection.sent[index - 1]);
+          }
+          waitUntil(atHome, [this, next, sheet, strip, attempt, name, slowest](bool met) {
+            // Frames that went out this far apart are a slow drag or a rest, not a flick: the sheet is right to stay.
+            constexpr double kFlickFrameMs = 80;
+            if (!met && slowest > kFlickFrameMs && attempt < 3) {
+              checkSheetFlick(sheet, strip, attempt + 1, next);
+              return;
+            }
+            record(name, met && sheet->closingFrom() > 30 && sheet->closingFrom() < 70,
+                   format("it slid out from %.1f points down; at most %.0f ms between input frames; ", sheet->closingFrom(), slowest) + stackState() + waited(met));
+            next();
           });
+        },
+        [frames](size_t sent) {
+          if (sent == frames) {
+            Sleep(200);  // longer than a pointer has to rest to lose its speed
+          }
         });
   }
 
