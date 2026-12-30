@@ -37,7 +37,7 @@ export function Hero({ onExplore }: { readonly onExplore: (platform: Device) => 
 			<Scenery sky={sky} />
 			<div className="wrap summit">
 				<a className="release-note" href={repositoryUrl + '/releases/tag/v' + project.version}>
-					<b>v{project.version}</b> Widgets on macOS <ArrowUpRight size={14} />
+					<b>v{project.version}</b> Widgets and native controls on Windows <ArrowUpRight size={14} />
 				</a>
 				<h1 id="hero-title">{site.tagline}.</h1>
 				<p>

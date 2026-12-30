@@ -1,7 +1,7 @@
 {
 	"version": "0.0.14",
 	"windows": "Windows 11 26H2",
-	"capturedAt": "2026-12-28",
+	"capturedAt": "2026-12-30",
 	"screens": {
 		"composer": {
 			"light": "screen-composer-light.webp",

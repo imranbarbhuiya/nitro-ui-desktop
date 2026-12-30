@@ -397,13 +397,21 @@ export function SkylogWindows({ app, active }: DeviceProps) {
 				<SkyView short />
 				<TonightList active={active} app={app} focusable />
 			</Plane>
-			<Plane active={active} className="p-controls" contains={['button']}>
+			<Plane active={active} className="p-controls" contains={['button', 'switch']}>
 				<div
 					{...part('button', active, 'var(--l-control)', cx('capsule', app.capturing && 'stop'))}
 					data-capture=""
 					{...control(true, {})}
 				>
 					{app.capturing ? 'Stop capture' : 'Start capture'}
+				</div>
+				<div {...part('switch', active, 'var(--l-control)', 'ctl')}>
+					<div
+						className={cx('switch', !app.tracking && 'off')}
+						data-switch=""
+						{...control(true, { checked: app.tracking, label: 'Track' })}
+					/>
+					<span>Track</span>
 				</div>
 			</Plane>
 		</div>
