@@ -38,6 +38,34 @@ enum DevTools {
     panel.orderOut(nil)
   }
 
+  /// A borderless panel that floats above the app without activating it.
+  static func makePanel(size: NSSize) -> NSPanel {
+    let panel = NSPanel(
+      contentRect: NSRect(origin: .zero, size: size),
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered,
+      defer: false
+    )
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.level = .floating
+    panel.hasShadow = true
+    return panel
+  }
+
+  /// Fills `panel` with a rounded, bordered surface to add views to.
+  static func addSurface(to panel: NSPanel, cornerRadius: CGFloat) -> DevSurfaceView {
+    let surface = DevSurfaceView(
+      frame: NSRect(origin: .zero, size: panel.frame.size),
+      fillColor: .controlBackgroundColor,
+      borderColor: .separatorColor,
+      borderWidth: 1,
+      cornerRadius: cornerRadius
+    )
+    panel.contentView = surface
+    return surface
+  }
+
   static var appName: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
       ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
@@ -65,7 +93,6 @@ final class DevSurfaceView: NSView {
     self.cornerRadius = cornerRadius
     super.init(frame: frame)
     wantsLayer = true
-    refreshAppearanceColors()
   }
 
   @available(*, unavailable)
@@ -97,25 +124,9 @@ final class DevSurfaceView: NSView {
     }
   }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    refreshAppearanceColors()
-  }
-
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    refreshAppearanceColors()
     needsDisplay = true
-  }
-
-  private func refreshAppearanceColors() {
-    effectiveAppearance.performAsCurrentDrawingAppearance {
-      layer?.backgroundColor = fillColor.cgColor
-      layer?.cornerRadius = cornerRadius
-      layer?.masksToBounds = cornerRadius > 0
-      layer?.borderWidth = borderWidth
-      layer?.borderColor = strokeColor?.cgColor
-    }
   }
 }
 

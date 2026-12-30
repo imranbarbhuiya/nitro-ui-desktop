@@ -395,11 +395,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     // React can clear the listener while the submit waits.
     guard let listener = onSubmitListener else { return }
     textState.submit(submitted) { text in
-      do {
-        try listener.callSync(text)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
+      DesktopErrorHandler.reporting { try listener.callSync(text) }
     }
   }
 }
@@ -618,11 +614,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     // React can clear the listener while the submit waits.
     guard let listener = onSubmitListener else { return }
     textState.submit(submitted) { text in
-      do {
-        try listener.callSync(text)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
+      DesktopErrorHandler.reporting { try listener.callSync(text) }
     }
   }
 
@@ -637,13 +629,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
       // The field can still hold text JS doesn't have, such as text not sent yet with `sendsWholeSearchString`.
       showValue()
     }
-    if let listener = onCancelListener {
-      do {
-        try listener.callSync()
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    DesktopErrorHandler.reporting { try onCancelListener?.callSync() }
   }
 }
 

@@ -7,7 +7,7 @@ import os
 /// The script creates a provider for each widget.
 @MainActor
 final class WidgetHost {
-  /// The host generated widget declarations use. `nitro-ui prepare` configures it.
+  /// The host generated widget declarations use. `nitro-ui-macos prepare` generates the code that configures it.
   static let shared = WidgetHost()
 
   private var modules: [RuntimeModule] = []

@@ -13,7 +13,7 @@ let cxxSettings: [CXXSetting] = [
   .define("NDEBUG", .when(configuration: .release)),
   .disableWarning("nullability-extension"),
 ]
-let swiftSources = ["Sources/NitroUIDevMac", "\(generated)/apple/swift"]
+let swiftSources = ["Sources/NitroUIDev", "Sources/NitroUIDevMac", "\(generated)/apple/swift"]
 let bridgeSources = [
   "c++", "NitroUIDev-Swift-Cxx-Bridge.cpp", "NitroUIDevAutolinking.cpp",
 ]

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -10,6 +10,8 @@ import type { ControlSize, ProgressVariant } from '../specs/DesktopControlTypes'
 import { NativeDesktopProgressIndicator } from '../specs/NativeDesktopProgressIndicator.nitro'
 import { NativeDesktopSlider } from '../specs/NativeDesktopSlider.nitro'
 import { NativeDesktopStepper } from '../specs/NativeDesktopStepper.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopSliderHostProps extends Omit<SharedViewProps, 'children'> {
   value: number
@@ -64,17 +66,14 @@ declare module 'nitro-ui-renderer' {
 
 const DesktopSliderHost = registerView('DesktopSlider', () => new NativeDesktopSlider(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   value: (view, value) => { view.value = value },
   min: (view, value) => { view.min = value },
   max: (view, value) => { view.max = value },
   tickMarks: (view, value) => { view.tickMarks = value },
   allowsTickMarkValuesOnly: (view, value) => { view.allowsTickMarkValuesOnly = value },
   continuous: (view, value) => { view.continuous = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
   tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface SliderProps extends Omit<SharedViewProps, 'children'> {
@@ -110,10 +109,7 @@ export function Slider(props: SliderProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSlider | null) => {
     if (nativeView === null) {
@@ -125,7 +121,7 @@ export function Slider(props: SliderProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSliderHost
@@ -150,16 +146,13 @@ export function Slider(props: SliderProps) {
 
 const DesktopStepperHost = registerView('DesktopStepper', () => new NativeDesktopStepper(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   value: (view, value) => { view.value = value },
   min: (view, value) => { view.min = value },
   max: (view, value) => { view.max = value },
   step: (view, value) => { view.step = value },
   wraps: (view, value) => { view.wraps = value },
   autorepeat: (view, value) => { view.autorepeat = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface StepperProps extends Omit<SharedViewProps, 'children'> {
@@ -193,10 +186,7 @@ export function Stepper(props: StepperProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopStepper | null) => {
     if (nativeView === null) {
@@ -208,7 +198,7 @@ export function Stepper(props: StepperProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopStepperHost

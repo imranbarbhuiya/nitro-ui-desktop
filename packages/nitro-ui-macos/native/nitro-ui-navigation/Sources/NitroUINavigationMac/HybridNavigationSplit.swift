@@ -20,53 +20,28 @@ public struct NitroSplitDiagnosticsSnapshot {
 public enum NitroSplitDiagnostics {
   @MainActor
   public static func inspect(in root: NSView) -> [NitroSplitDiagnosticsSnapshot] {
-    var results: [NitroSplitDiagnosticsSnapshot] = []
-    collect(in: root, into: &results)
-    return results
+    return splits(in: root).map { $0.diagnosticsSnapshot() }
   }
 
   @MainActor
-  public static func setSidebarDividerPosition(
-    _ position: CGFloat,
-    at index: Int = 0,
-    in root: NSView
-  ) -> Bool {
-    var hosts: [NitroSplitViewController] = []
-    collectControllers(in: root, into: &hosts)
-    guard index >= 0, index < hosts.count else { return false }
-    let controller = hosts[index]
-    controller.splitView.setPosition(position, ofDividerAt: 0)
-    controller.splitView.layoutSubtreeIfNeeded()
+  public static func setSidebarDividerPosition(_ position: CGFloat, in root: NSView) -> Bool {
+    guard let splitView = splits(in: root).first?.splitController.splitView else { return false }
+    splitView.setPosition(position, ofDividerAt: 0)
+    splitView.layoutSubtreeIfNeeded()
     return true
   }
 
   @MainActor
-  public static func toggleSidebar(at index: Int = 0, in root: NSView) -> Bool {
-    var hosts: [NitroSplitViewController] = []
-    collectControllers(in: root, into: &hosts)
-    guard index >= 0, index < hosts.count else { return false }
-    hosts[index].toggleSidebar(nil)
+  public static func toggleSidebar(in root: NSView) -> Bool {
+    guard let split = splits(in: root).first else { return false }
+    split.splitController.toggleSidebar(nil)
     return true
   }
 
   @MainActor
-  private static func collect(in view: NSView, into out: inout [NitroSplitDiagnosticsSnapshot]) {
-    if let hostView = view as? SplitHostView, let owner = hostView.owner {
-      out.append(owner.diagnosticsSnapshot())
-    }
-    for sub in view.subviews {
-      collect(in: sub, into: &out)
-    }
-  }
-
-  @MainActor
-  private static func collectControllers(in view: NSView, into out: inout [NitroSplitViewController]) {
-    if let hostView = view as? SplitHostView, let controller = hostView.owner?.splitController {
-      out.append(controller)
-    }
-    for sub in view.subviews {
-      collectControllers(in: sub, into: &out)
-    }
+  private static func splits(in view: NSView) -> [HybridNavigationSplit] {
+    let own = (view as? SplitHostView)?.owner.map { [$0] } ?? []
+    return own + view.subviews.flatMap(splits(in:))
   }
 }
 
@@ -173,7 +148,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   var showsSidebarToggle = true {
     didSet {
-      syncWindowTitleAndToolbar()
+      windowToolbar.update()
     }
   }
 
@@ -264,7 +239,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       self?.notifyPop(count)
     }
     secondary.onTopViewControllerChanged = { [weak self] _ in
-      self?.syncWindowTitleAndToolbar()
+      self?.windowToolbar.update()
     }
 
     windowToolbar.delegate.onToggleSidebar = { [weak self] in
@@ -314,7 +289,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed) { [weak self] _, _ in
         guard let self else { return }
         // A navigator in a collapsed column is hidden, so the toolbar may change hands.
-        self.syncWindowTitleAndToolbar()
+        self.windowToolbar.update()
         guard !self.isUpdatingCollapseProgrammatically else { return }
         self.reportDisplayModeSoon()
       }
@@ -322,7 +297,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if inspectorCollapsedObserver == nil {
       inspectorCollapsedObserver = inspectorItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] item, change in
         guard let self else { return }
-        self.syncWindowTitleAndToolbar()
+        self.windowToolbar.update()
         guard !self.isUpdatingInspectorProgrammatically else { return }
         if change.oldValue == false, item.isCollapsed == true, self.inspectorVisible {
           self.didCloseInspectorFromUser()
@@ -332,9 +307,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   func removeFromParent() throws {
-    sidebarCollapsedObserver?.invalidate()
     sidebarCollapsedObserver = nil
-    inspectorCollapsedObserver?.invalidate()
     inspectorCollapsedObserver = nil
 
     dismissInspectorSheetIfNeeded()
@@ -424,7 +397,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
         if !collapsed {
           self.applyPreferredSidebarWidthIfPossible()
         }
-        self.syncWindowTitleAndToolbar()
+        self.windowToolbar.update()
       })
     } else {
       sidebarItem.isCollapsed = collapsed
@@ -432,7 +405,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
         applyPreferredSidebarWidthIfPossible()
       }
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
     reportDisplayModeSoon()
   }
 
@@ -448,7 +421,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if screen === screens.dropFirst().first, let inspectorSheet {
       configure(inspectorSheet, for: screen)
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
   }
 
   func diagnosticsSnapshot() -> NitroSplitDiagnosticsSnapshot {
@@ -570,10 +543,6 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     return showsSidebarToggle || canGoBack ? .buttons : .title
   }
 
-  private func syncWindowTitleAndToolbar() {
-    windowToolbar.update()
-  }
-
   /// Whether the split's top edge is under the window's titlebar. Only then may the toolbar track the sidebar
   /// divider: AppKit draws a titlebar background across the top of every column that has a titlebar section,
   /// which would cover a split placed lower in the window.
@@ -630,16 +599,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       applyPreferredSidebarWidthIfPossible()
     }
     updateInspector()
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
 
-    let currentListeners = Array(collapsedListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(collapsed)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(collapsed, to: collapsedListeners)
     if !collapsed {
       reportDisplayModeSoon()
     }
@@ -654,7 +616,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       sidebarItem.isCollapsed = false
       applyPreferredSidebarWidthIfPossible()
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
     reportDisplayModeSoon()
   }
 
@@ -673,14 +635,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     let nextMode: SplitDisplayMode = sidebarItem.isCollapsed ? .detailonly : .sidebarbesidedetail
     guard nextMode != displayMode else { return }
     displayMode = nextMode
-    let currentListeners = Array(displayModeListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(nextMode)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(nextMode, to: displayModeListeners)
   }
 
   // MARK: - Controllers & Inspector
@@ -736,7 +691,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     for target in targets {
       target.column.setViewControllers(target.controllers, animated: animated)
     }
-    syncWindowTitleAndToolbar()
+    windowToolbar.update()
   }
 
   private func updateInspectorSoon() {
@@ -753,7 +708,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     isUpdatingInspectorProgrammatically = true
     defer {
       isUpdatingInspectorProgrammatically = false
-      syncWindowTitleAndToolbar()
+      windowToolbar.update()
     }
 
     if !inspectorVisible {
@@ -827,26 +782,11 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   private func didCloseInspectorFromUser() {
     inspectorVisible = false
-    let currentListeners = Array(inspectorHiddenListeners.values)
-    for listener in currentListeners {
-      do {
-        try listener.callSync()
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit((), to: inspectorHiddenListeners)
   }
 
   private func notifyPop(_ count: Int) {
     guard count > 0 else { return }
-    let currentListeners = Array(popListeners.values)
-    let countValue = Double(count)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(countValue)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(Double(count), to: popListeners)
   }
 }

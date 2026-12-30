@@ -158,7 +158,12 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
       savedStack.spacing = 6
       root.addArrangedSubview(savedStack)
       savedStack.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40).isActive = true
-      reloadSavedList()
+      for (index, entry) in storedBundles.prefix(4).enumerated() {
+        let button = NSButton(title: "Open cached: \(entry.source)", target: self, action: #selector(savedClicked(_:)))
+        button.bezelStyle = .rounded
+        button.tag = index
+        savedStack.addArrangedSubview(button)
+      }
     }
 
     // Without a cancel handler there is no app to go back to, so the way out is quitting.
@@ -190,19 +195,6 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  private func reloadSavedList() {
-    for view in savedStack.arrangedSubviews {
-      savedStack.removeArrangedSubview(view)
-      view.removeFromSuperview()
-    }
-    for (index, entry) in storedBundles.prefix(4).enumerated() {
-      let button = NSButton(title: "Open cached: \(entry.source)", target: self, action: #selector(savedClicked(_:)))
-      button.bezelStyle = .rounded
-      button.tag = index
-      savedStack.addArrangedSubview(button)
-    }
-  }
-
   @objc private func connectClicked() {
     onConnect(urlField.stringValue)
   }
@@ -215,7 +207,6 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
   }
 
   @objc private func savedClicked(_ sender: NSButton) {
-    guard storedBundles.indices.contains(sender.tag) else { return }
     onConnect(storedBundles[sender.tag].source)
   }
 

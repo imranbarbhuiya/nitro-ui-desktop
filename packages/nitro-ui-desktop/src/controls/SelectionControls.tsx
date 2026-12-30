@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -14,6 +14,8 @@ import type {
 import { NativeDesktopCheckbox } from '../specs/NativeDesktopCheckbox.nitro'
 import { NativeDesktopRadioGroup } from '../specs/NativeDesktopRadioGroup.nitro'
 import { NativeDesktopSwitch } from '../specs/NativeDesktopSwitch.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
+import { useLatest } from './useLatest'
 
 // MARK: - Switch
 
@@ -58,11 +60,8 @@ declare module 'nitro-ui-renderer' {
 
 const DesktopSwitchHost = registerView('DesktopSwitch', () => new NativeDesktopSwitch(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   value: (view, value) => { view.value = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface SwitchProps extends Omit<SharedViewProps, 'children'> {
@@ -86,10 +85,7 @@ export function Switch(props: SwitchProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSwitch | null) => {
     if (nativeView === null) {
@@ -101,7 +97,7 @@ export function Switch(props: SwitchProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSwitchHost
@@ -120,14 +116,11 @@ export function Switch(props: SwitchProps) {
 
 const DesktopCheckboxHost = registerView('DesktopCheckbox', () => new NativeDesktopCheckbox(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   label: (view, value) => { view.label = value },
   checked: (view, value) => { view.checked = value },
   mixed: (view, value) => { view.mixed = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
   tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface CheckboxProps extends Omit<SharedViewProps, 'children'> {
@@ -157,10 +150,7 @@ export function Checkbox(props: CheckboxProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopCheckbox | null) => {
     if (nativeView === null) {
@@ -172,7 +162,7 @@ export function Checkbox(props: CheckboxProps) {
     return () => {
       nativeView.setOnChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopCheckboxHost
@@ -194,15 +184,12 @@ export function Checkbox(props: CheckboxProps) {
 
 const DesktopRadioGroupHost = registerView('DesktopRadioGroup', () => new NativeDesktopRadioGroup(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   options: (view, value) => { view.options = value },
   selectedId: (view, value) => { view.selectedId = value },
   orientation: (view, value) => { view.orientation = value },
   spacing: (view, value) => { view.spacing = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
   tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface RadioGroupProps extends Omit<SharedViewProps, 'children'> {
@@ -234,10 +221,7 @@ export function RadioGroup(props: RadioGroupProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopRadioGroup | null) => {
     if (nativeView === null) {
@@ -249,7 +233,7 @@ export function RadioGroup(props: RadioGroupProps) {
     return () => {
       nativeView.setOnSelect(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopRadioGroupHost

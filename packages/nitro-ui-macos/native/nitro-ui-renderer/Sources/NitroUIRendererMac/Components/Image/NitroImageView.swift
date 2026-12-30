@@ -218,34 +218,18 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
 
   func updateImageCornerRadius() {
     let styledLayer = styledContent.ensureLayer()
-    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromRadius = session.currentPresentedValue(
-        for: imageContentLayer,
-        keyPath: "cornerRadius",
-        fallback: { imageContentLayer.cornerRadius }
-      )
-      NitroAnimationContext.performApplyingModel {
-        self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
-        self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
-        self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
-      }
-      let targetRadius = styledLayer.cornerRadius
-      session.recordLayerChange(
-        layer: imageContentLayer,
-        keyPath: "cornerRadius",
-        fromValue: fromRadius,
-        readToValue: { [weak imageContentLayer] in imageContentLayer?.cornerRadius ?? targetRadius },
-        syncModel: { [weak imageContentLayer] value in
-          if let num = value as? NSNumber { imageContentLayer?.cornerRadius = CGFloat(num.doubleValue) }
-        }
-      )
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
+    let apply = {
       self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
       self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
       self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
     }
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromRadius = session.presentedValue(of: \.cornerRadius, "cornerRadius", on: imageContentLayer)
+      NitroAnimationContext.performApplyingModel(apply)
+      session.recordChange(of: \.cornerRadius, "cornerRadius", on: imageContentLayer, fromValue: fromRadius)
+      return
+    }
+    NitroAnimationContext.performWithoutImplicitAnimations(apply)
   }
 
   var layerPropertiesFollowingBounds: [(layer: CALayer, keyPath: String)] {
@@ -262,52 +246,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
   private func updateImageLayerFrame() {
     let targetRect = styledContent.bounds
     let styledLayer = styledContent.ensureLayer()
-    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromBounds = session.currentPresentedValue(
-        for: imageContentLayer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: imageContentLayer.bounds) }
-      )
-      let fromPos = session.currentPresentedValue(
-        for: imageContentLayer,
-        keyPath: "position",
-        fallback: { NSValue(point: imageContentLayer.position) }
-      )
-      NitroAnimationContext.performApplyingModel {
-        self.imageContentLayer.frame = targetRect
-        self.tintAnimationLayer.frame = self.imageContentLayer.bounds
-        self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
-        self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
-        self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
-        self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
-      }
-      let targetBounds = imageContentLayer.bounds
-      let targetPos = imageContentLayer.position
-      session.recordLayerChange(
-        layer: imageContentLayer,
-        keyPath: "bounds",
-        fromValue: fromBounds,
-        readToValue: { [weak imageContentLayer] in NSValue(rect: imageContentLayer?.bounds ?? targetBounds) },
-        syncModel: { [weak imageContentLayer, weak tintAnimationLayer, weak tintMaskLayer] value in
-          if let rect = (value as? NSValue)?.rectValue {
-            imageContentLayer?.bounds = rect
-            tintAnimationLayer?.frame = rect
-            tintMaskLayer?.frame = rect
-          }
-        }
-      )
-      session.recordLayerChange(
-        layer: imageContentLayer,
-        keyPath: "position",
-        fromValue: fromPos,
-        readToValue: { [weak imageContentLayer] in NSValue(point: imageContentLayer?.position ?? targetPos) },
-        syncModel: { [weak imageContentLayer] value in
-          if let pt = (value as? NSValue)?.pointValue { imageContentLayer?.position = pt }
-        }
-      )
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
+    let apply = {
       self.imageContentLayer.frame = targetRect
       self.tintAnimationLayer.frame = self.imageContentLayer.bounds
       self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
@@ -315,6 +254,19 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
       self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
       self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
     }
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromBounds = session.presentedValue(of: \.bounds, "bounds", on: imageContentLayer)
+      let fromPos = session.presentedValue(of: \.position, "position", on: imageContentLayer)
+      NitroAnimationContext.performApplyingModel(apply)
+      session.recordChange(of: \.bounds, "bounds", on: imageContentLayer, fromValue: fromBounds) {
+        [weak tintAnimationLayer, weak tintMaskLayer] bounds in
+        tintAnimationLayer?.frame = bounds
+        tintMaskLayer?.frame = bounds
+      }
+      session.recordChange(of: \.position, "position", on: imageContentLayer, fromValue: fromPos)
+      return
+    }
+    NitroAnimationContext.performWithoutImplicitAnimations(apply)
   }
 
   private func updateContentGravity() {
@@ -367,14 +319,10 @@ public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowi
         fromValue: fromColor ?? startColor,
         readToValue: { [weak tintAnimationLayer] in tintAnimationLayer?.backgroundColor ?? targetColor },
         syncModel: { [weak self, weak tintAnimationLayer] value in
-          guard let tintAnimationLayer, let value else { return }
-          let cfObject = value as AnyObject
-          if CFGetTypeID(cfObject) == CGColor.typeID {
-            let frozen = (cfObject as! CGColor)
-            tintAnimationLayer.backgroundColor = frozen
-            if let frozenColor = NSColor(cgColor: frozen) {
-              self?.imageContentLayer.contents = self?.image?.tintedCGImage(with: frozenColor)
-            }
+          guard let tintAnimationLayer, let frozen = extractCGColor(value) else { return }
+          tintAnimationLayer.backgroundColor = frozen
+          if let frozenColor = NSColor(cgColor: frozen) {
+            self?.imageContentLayer.contents = self?.image?.tintedCGImage(with: frozenColor)
           }
         }
       )

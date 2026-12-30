@@ -6,48 +6,30 @@ internal import Foundation
 /// Uses an O(1), zero-allocation uniform representation when every row shares the same extent,
 /// materializing the Fenwick arrays lazily on the first differing `set(at:to:)` update.
 struct NativeListFenwickTree {
-  private var isUniform: Bool
-  private var uniformCount: Int
-  private var uniformExtent: Double
-  private var values: [Double]
-  private var tree: [Double]
-  private(set) var total: Double
+  private var isUniform = true
+  private var uniformCount = 0
+  private var uniformExtent = 0.0
+  private var values: [Double] = []
+  private var tree: [Double] = []
+  private(set) var total = 0.0
 
   var count: Int {
     isUniform ? uniformCount : values.count
   }
 
-  init() {
-    isUniform = true
-    uniformCount = 0
-    uniformExtent = 0.0
-    values = []
-    tree = []
-    total = 0.0
-  }
+  init() {}
 
   init(count: Int, uniformExtent: Double) {
     let n = max(0, count)
     let sanitized = max(0.0, uniformExtent)
-    self.isUniform = true
     self.uniformCount = n
     self.uniformExtent = sanitized
-    self.values = []
-    self.tree = []
     self.total = Double(n) * sanitized
   }
 
   init(values: [Double]) {
     let n = values.count
-    if n == 0 {
-      self.isUniform = true
-      self.uniformCount = 0
-      self.uniformExtent = 0.0
-      self.values = []
-      self.tree = []
-      self.total = 0.0
-      return
-    }
+    guard n > 0 else { return }
     let first = max(0.0, values[0])
     var allSame = true
     for i in 1 ..< n {
@@ -57,17 +39,12 @@ struct NativeListFenwickTree {
       }
     }
     if allSame {
-      self.isUniform = true
       self.uniformCount = n
       self.uniformExtent = first
-      self.values = []
-      self.tree = []
       self.total = Double(n) * first
       return
     }
     self.isUniform = false
-    self.uniformCount = 0
-    self.uniformExtent = 0.0
     self.values = values
     var bit = [Double](repeating: 0.0, count: n + 1)
     var sum = 0.0

@@ -5,10 +5,14 @@ import { join, resolve } from 'node:path'
 import { assertInsideStage, linkPath } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { packageRoot } from '../src/packageDirectory'
-import { prepareMacOS } from '../src/prepare'
+import { prepareMacOS, SHARED_DEV_SWIFT_FILES } from '../src/prepare'
 import { notMacOS } from './macosOnly'
 
 let root: string
+
+function upstream(packageName: string): Promise<string> {
+  return realpath(packageDirectory(packageName, [packageRoot()]))
+}
 
 beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-macos-staging-')))
@@ -48,6 +52,17 @@ describe('prepare staging', () => {
     // Mac replacements point into this package's native overlays, everything else into the installed upstream package.
     const displayLink = await readlink(join(native, 'nitro-ui-core/Sources/NitroUICore/AnimationFrameDisplayLink.swift'))
     expect(displayLink).toBe(resolve(import.meta.dir, '../native/nitro-ui-core/Sources/NitroUICoreMac/AnimationFrameDisplayLink.swift'))
+    expect(await readlink(join(native, 'nitro-ui-core/Sources/NitroUICore/HybridAnimationFrameScheduler.swift')))
+      .toBe(join(await upstream('nitro-ui-core'), 'Sources/NitroUICore/HybridAnimationFrameScheduler.swift'))
+    const devFiles = await readdir(join(native, 'nitro-ui-dev/Sources/NitroUIDev'))
+    expect(devFiles.sort()).toEqual([...SHARED_DEV_SWIFT_FILES].sort())
+    for (const file of devFiles) {
+      expect(await readlink(join(native, 'nitro-ui-dev/Sources/NitroUIDev', file)))
+        .toBe(join(await upstream('nitro-ui-dev'), 'Sources/NitroUIDev', file))
+    }
+    // A shared file with a Mac version too would declare its class twice.
+    const macDevFiles = await readdir(resolve(import.meta.dir, '../native/nitro-ui-dev/Sources/NitroUIDevMac'))
+    expect(macDevFiles.filter((file) => SHARED_DEV_SWIFT_FILES.includes(file))).toEqual([])
     // Linking moved to nitro-links in NitroUI 0.5.0.
     expect(coreFiles).not.toContain('HybridLinking.swift')
     const manifest = await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')

@@ -235,14 +235,6 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
 
   private func didSelectTab(_ index: Int) {
     guard programmaticUpdateDepth == 0 else { return }
-    let currentListeners = Array(listeners.values)
-    let indexValue = Double(index)
-    for listener in currentListeners {
-      do {
-        try listener.callSync(indexValue)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    emit(Double(index), to: listeners)
   }
 }

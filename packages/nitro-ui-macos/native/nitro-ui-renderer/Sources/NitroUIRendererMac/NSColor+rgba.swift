@@ -1,13 +1,20 @@
 public import AppKit
 internal import NitroModules
 
-extension NSColor {
-  /// The color for a number JavaScript passed as 0xRRGGBBAA. Throws for anything else.
-  public convenience init(rgba: some BinaryFloatingPoint) throws {
+extension UInt32 {
+  /// The packed color for a number JavaScript passed as 0xRRGGBBAA. Throws for anything else.
+  init(validRGBA rgba: some BinaryFloatingPoint) throws {
     guard let value = UInt32(exactly: rgba) else {
       throw RuntimeError("Invalid color \(rgba): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format.")
     }
-    self.init(rgba: value)
+    self = value
+  }
+}
+
+extension NSColor {
+  /// The color for a number JavaScript passed as 0xRRGGBBAA. Throws for anything else.
+  public convenience init(rgba: some BinaryFloatingPoint) throws {
+    self.init(rgba: try UInt32(validRGBA: rgba))
   }
 
   public convenience init(rgba: UInt32) {

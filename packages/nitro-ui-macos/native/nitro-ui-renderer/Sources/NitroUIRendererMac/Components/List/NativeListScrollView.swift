@@ -235,11 +235,7 @@ final class NativeListScrollView: NitroScrollViewBase {
   func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: NSEdgeInsets) -> Bool {
     let previousEstimate = self.estimatedItemSize
     self.estimatedItemSize = estimatedItemSize
-    let paddingChanged =
-      self.contentPadding.top != contentPadding.top
-      || self.contentPadding.left != contentPadding.left
-      || self.contentPadding.bottom != contentPadding.bottom
-      || self.contentPadding.right != contentPadding.right
+    let paddingChanged = !NSEdgeInsetsEqual(self.contentPadding, contentPadding)
     self.contentPadding = contentPadding
 
     let availableSize = isHorizontal
@@ -276,12 +272,7 @@ final class NativeListScrollView: NitroScrollViewBase {
 
     switch update {
     case .clear:
-      cancelDeferredSync()
-      snapshot = nil
-      cellRenderer = nil
-      onApplied = nil
-      anchorId = nil
-      lastSyncedRange = nil
+      disconnectRenderer()
       measuredExtents.removeAll()
       fenwick = NativeListFenwickTree()
       disposeAllCells()
@@ -414,9 +405,6 @@ final class NativeListScrollView: NitroScrollViewBase {
           } else {
             guard reserveRowBind() else { continue }
             let cell = dequeueCell(for: itemType)
-            if cell.cellView.superview !== docView {
-              docView.addSubview(cell.cellView)
-            }
             activeCells[index] = cell
             let delta = bind(cell, snapshot: target, index: index)
             if abs(delta) > 0.25 {
@@ -466,8 +454,6 @@ final class NativeListScrollView: NitroScrollViewBase {
         let finalRange = desiredCellRange()
         lastSyncedRange = (finalRange == range) ? finalRange : nil
         lastSyncedBindableRowCount = bindableRowCount(in: lastSyncedRange, snapshot: target)
-      } else if anchorId != nil || didChangeAnyExtent || didExhaustBindBudget {
-        lastSyncedRange = nil
       }
 
       // Prune measured extents for deleted items when the map grows noticeably.
@@ -522,28 +508,21 @@ final class NativeListScrollView: NitroScrollViewBase {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       isSyncingVisibleCells = true
-      if activeCells.count <= remainingRowBinds {
-        for (index, cell) in activeCells {
-          guard index < snapshot.count, reserveRowBind() else { continue }
+      // The rows in view first. Rows past the budget of one sync give their cells back and bind
+      // again on the next turns.
+      let visible = visibleViewportRange()
+      let indices = activeCells.keys.sorted { first, second in
+        let isFirstVisible = visible?.contains(first) ?? false
+        let isSecondVisible = visible?.contains(second) ?? false
+        return isFirstVisible == isSecondVisible ? first < second : isFirstVisible
+      }
+      for index in indices {
+        guard index < snapshot.count, let cell = activeCells[index] else { continue }
+        if reserveRowBind() {
           bind(cell, snapshot: snapshot, index: index)
-        }
-      } else {
-        // More rows than one sync renders: the rows in view first. The others give their cells
-        // back and bind again on the next turns.
-        let visible = visibleViewportRange()
-        let indices = activeCells.keys.sorted { first, second in
-          let isFirstVisible = visible?.contains(first) ?? false
-          let isSecondVisible = visible?.contains(second) ?? false
-          return isFirstVisible == isSecondVisible ? first < second : isFirstVisible
-        }
-        for index in indices {
-          guard index < snapshot.count, let cell = activeCells[index] else { continue }
-          if reserveRowBind() {
-            bind(cell, snapshot: snapshot, index: index)
-          } else {
-            activeCells.removeValue(forKey: index)
-            recycleCell(cell)
-          }
+        } else {
+          activeCells.removeValue(forKey: index)
+          recycleCell(cell)
         }
       }
       isSyncingVisibleCells = false
@@ -779,9 +758,6 @@ final class NativeListScrollView: NitroScrollViewBase {
       guard reserveRowBind() else { break }
       let itemEndBefore = leadingPadding + fenwick.prefixSum(before: index) + fenwick.extent(at: index)
       let cell = dequeueCell(for: snapshot.type(at: index))
-      if cell.cellView.superview !== docView {
-        docView.addSubview(cell.cellView)
-      }
       activeCells[index] = cell
       let delta = bind(cell, snapshot: snapshot, index: index)
       guard abs(delta) > 0.25 else { continue }
@@ -807,10 +783,6 @@ final class NativeListScrollView: NitroScrollViewBase {
   /// Binds rows, without animation, until they cover the viewport, keeping an anchored row in
   /// place. Returns whether any row measured a different extent than its estimate.
   private func bindRowsUntilViewportFilled(snapshot: NativeListSnapshot) -> Bool {
-    guard !snapshot.isEmpty else { return false }
-    let wasSyncingVisibleCells = isSyncingVisibleCells
-    isSyncingVisibleCells = true
-    defer { isSyncingVisibleCells = wasSyncingVisibleCells }
     var extentChanged = false
     for _ in 0 ..< Self.maxBindPasses {
       guard let range = desiredCellRange(),
@@ -821,9 +793,6 @@ final class NativeListScrollView: NitroScrollViewBase {
       if anchorId != nil {
         scrollToAnchorOffsetOnly()
       }
-    }
-    if extentChanged {
-      lastSyncedRange = nil
     }
     return extentChanged
   }
@@ -1092,6 +1061,7 @@ final class NativeListScrollView: NitroScrollViewBase {
     }
     let cell = NativeListCell(cellId: nextCellId, itemType: itemType)
     nextCellId += 1
+    docView.addSubview(cell.cellView)
     return cell
   }
 
@@ -1280,7 +1250,7 @@ final class NativeListScrollView: NitroScrollViewBase {
       .filter { !$0.isHidden }
   }
 
-  func inspectMetrics(hasRefreshControl: Bool, isRefreshing: Bool) -> NitroListMetrics {
+  func inspectMetrics() -> NitroListMetrics {
     let pooled = reusePools.values.reduce(0) { $0 + $1.count }
     let visible = visibleViewportRange()
     var blankCount = 0
@@ -1313,7 +1283,6 @@ final class NativeListScrollView: NitroScrollViewBase {
       viewportSize: contentView.bounds.size,
       visibleRange: visible,
       isRefreshing: isRefreshing,
-      hasRefreshControl: hasRefreshControl,
       blankVisibleRowCount: blankCount,
       rowsBoundCount: rowsBoundCount,
       mostRowsBoundInOneSync: mostRowsBoundInOneSync,

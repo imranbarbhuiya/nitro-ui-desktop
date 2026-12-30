@@ -244,7 +244,7 @@ enum NitroAnimatorTiming {
   }
 }
 
-final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
+final class HybridAnimator: HybridAnimatorSpec {
   nonisolated(unsafe) private static var nextAnimatorID: UInt64 = 1
 
   private let animatorID: UInt64
@@ -307,6 +307,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     return NitroAnimationRegistry.currentPresentedValue(for: layer, keyPath: keyPath, fallback: fallback)
   }
 
+  /// Whether this animations block already changed `keyPath`.
   func hasRecordedChange(layer: CALayer, keyPath: String) -> Bool {
     recordedIndex[AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)] != nil
   }
@@ -315,7 +316,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     layer: CALayer,
     keyPath: String,
     fromValue: Any?,
-    pivot: NitroTransformPivot?,
+    pivot: NitroTransformPivot? = nil,
     readToValue: @escaping () -> Any?,
     syncModel: @escaping (Any?) -> Void
   ) {
@@ -418,7 +419,6 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       }
       hold.fillMode = .both
       hold.isRemovedOnCompletion = false
-      hold.delegate = nil
       layer.add(hold, forKey: entry.animationKey)
       surviving.append(entry)
     }
@@ -499,11 +499,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         continue
       }
       let layerNow = layer.convertTime(now, from: nil)
-      resumed.speed = 1
-      resumed.timeOffset = 0
       resumed.beginTime = layerNow - elapsedBeforeCurrentRun
       resumed.fillMode = .backwards
-      resumed.isRemovedOnCompletion = true
       resumed.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(resumed, forKey: entry.animationKey)
       stillActive.append(entry)
@@ -564,7 +561,6 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       )
       NitroAnimationRegistry.register(entry)
       let animation = makeAnimation(for: entry)
-      animation.isRemovedOnCompletion = true
       animation.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(animation, forKey: animationKey)
       activeEntries.append(entry)

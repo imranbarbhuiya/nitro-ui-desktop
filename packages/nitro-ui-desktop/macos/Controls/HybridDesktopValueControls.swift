@@ -341,11 +341,6 @@ final class HybridDesktopProgressIndicator: HybridNativeDesktopProgressIndicator
 
   override init() throws {
     let control = NSProgressIndicator()
-    control.style = .bar
-    control.isIndeterminate = false
-    control.minValue = 0
-    control.maxValue = 100
-    control.doubleValue = 0
     control.isDisplayedWhenStopped = true
     self.indicator = control
     self.view = DesktopControlHostView(control: control)

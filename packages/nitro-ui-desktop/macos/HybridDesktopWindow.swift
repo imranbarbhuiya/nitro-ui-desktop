@@ -3,13 +3,6 @@ internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
 
-private final class WeakNSWindowBox {
-  weak var window: NSWindow?
-  init(_ window: NSWindow) {
-    self.window = window
-  }
-}
-
 private final class DesktopWindowDragRecognizer: NSGestureRecognizer {
   override func mouseDown(with event: NSEvent) {
     guard let window = view?.window else {
@@ -69,7 +62,7 @@ private final class DesktopWindowRegistry {
   nonisolated(unsafe) static let shared = DesktopWindowRegistry()
 
   private var openWindows: [String: HybridDesktopWindow] = [:]
-  private var trackedWeakWindows: [WeakNSWindowBox] = []
+  private let trackedWindows = NSHashTable<NSWindow>.weakObjects()
   var lastWindowClosePolicy: LastWindowClosePolicy = .keeprunning
 
   private init() {
@@ -79,15 +72,12 @@ private final class DesktopWindowRegistry {
   }
 
   func register(_ window: HybridDesktopWindow, nativeWindow: NSWindow) {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     openWindows[window.id] = window
-    trackedWeakWindows.append(WeakNSWindowBox(nativeWindow))
-    pruneWeak()
+    trackedWindows.add(nativeWindow)
   }
 
   func unregister(id: String) {
     openWindows.removeValue(forKey: id)
-    pruneWeak()
   }
 
   var openCount: Int {
@@ -95,8 +85,8 @@ private final class DesktopWindowRegistry {
   }
 
   var liveNativeWindowCount: Int {
-    pruneWeak()
-    return trackedWeakWindows.count
+    // `allObjects` retains the windows until the pool drains.
+    autoreleasepool { trackedWindows.allObjects.count }
   }
 
   func applyLastWindowClosePolicy(_ policy: LastWindowClosePolicy) throws {
@@ -105,10 +95,6 @@ private final class DesktopWindowRegistry {
     host.shouldTerminateAfterLastWindowClosedHandler = { [weak self] in
       return self?.lastWindowClosePolicy == .quit
     }
-  }
-
-  private func pruneWeak() {
-    trackedWeakWindows.removeAll { $0.window == nil }
   }
 }
 
@@ -383,8 +369,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
 
   func close() throws {
     guard let window = nsWindow, !isDestroyed else { return }
-    // `performClose` invokes `windowShouldClose` even if `.closable` is temporarily false
-    // when we check the handler directly.
+    // performClose only beeps on a window that isn't closable, so ask the handler directly.
     if !handleWindowShouldClose() {
       return
     }
@@ -444,44 +429,36 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   }
 
   func addOnFocusListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = focusListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.focusListeners.remove(token)
-    })
+    return subscribe(\.focusListeners, listener)
   }
 
   func addOnBlurListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = blurListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.blurListeners.remove(token)
-    })
+    return subscribe(\.blurListeners, listener)
   }
 
   func addOnMoveListener(listener: any Callback<WindowPosition, Void>) throws -> DesktopSubscription {
-    let token = moveListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.moveListeners.remove(token)
-    })
+    return subscribe(\.moveListeners, listener)
   }
 
   func addOnResizeListener(listener: any Callback<WindowSize, Void>) throws -> DesktopSubscription {
-    let token = resizeListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.resizeListeners.remove(token)
-    })
+    return subscribe(\.resizeListeners, listener)
   }
 
   func addOnCloseListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = closeListeners.add(listener)
-    return DesktopSubscription(remove: .native { [weak self] in
-      self?.closeListeners.remove(token)
-    })
+    return subscribe(\.closeListeners, listener)
   }
 
   func addOnFullscreenChangeListener(listener: any Callback<Bool, Void>) throws -> DesktopSubscription {
-    let token = fullscreenListeners.add(listener)
+    return subscribe(\.fullscreenListeners, listener)
+  }
+
+  private func subscribe<Listener>(
+    _ listeners: ReferenceWritableKeyPath<HybridDesktopWindow, OrderedListeners<Listener>>,
+    _ listener: Listener
+  ) -> DesktopSubscription {
+    let token = self[keyPath: listeners].add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.fullscreenListeners.remove(token)
+      self?[keyPath: listeners].remove(token)
     })
   }
 
@@ -624,35 +601,12 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   private func applyTitleBarStyle(_ style: TitleBarStyle) {
     currentTitleBarStyle = style
     guard let window = nsWindow else { return }
-    switch style {
-    case .default:
-      window.styleMask.remove(.fullSizeContentView)
-      window.titlebarAppearsTransparent = false
-      window.titleVisibility = .visible
-      window.standardWindowButton(.closeButton)?.isHidden = false
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-      window.standardWindowButton(.zoomButton)?.isHidden = false
-    case .transparent:
-      window.styleMask.insert(.fullSizeContentView)
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .visible
-      window.standardWindowButton(.closeButton)?.isHidden = false
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-      window.standardWindowButton(.zoomButton)?.isHidden = false
-    case .hiddeninset:
-      window.styleMask.insert(.fullSizeContentView)
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      window.standardWindowButton(.closeButton)?.isHidden = false
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = false
-      window.standardWindowButton(.zoomButton)?.isHidden = false
-    case .hidden:
-      window.styleMask.insert(.fullSizeContentView)
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      window.standardWindowButton(.closeButton)?.isHidden = true
-      window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-      window.standardWindowButton(.zoomButton)?.isHidden = true
+    let extendsContent = style != .default
+    setStyleMaskFlag(.fullSizeContentView, enabled: extendsContent)
+    window.titlebarAppearsTransparent = extendsContent
+    window.titleVisibility = style == .hidden || style == .hiddeninset ? .hidden : .visible
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      window.standardWindowButton(button)?.isHidden = style == .hidden
     }
   }
 

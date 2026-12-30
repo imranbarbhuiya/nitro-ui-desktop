@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -12,6 +12,8 @@ import type {
   DesktopButtonVariant,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopButton } from '../specs/NativeDesktopButton.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopButtonHostProps extends Omit<SharedViewProps, 'children'> {
   title: string
@@ -34,16 +36,13 @@ declare module 'nitro-ui-renderer' {
 
 const DesktopButtonHost = registerView('DesktopButton', () => new NativeDesktopButton(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   title: (view, value) => { view.title = value },
   symbolName: (view, value) => { view.symbolName = value },
   variant: (view, value) => { view.variant = value },
   role: (view, value) => { view.role = value },
   pressed: (view, value) => { view.pressed = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
   tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface ButtonProps extends Omit<SharedViewProps, 'children'> {
@@ -83,10 +82,7 @@ export function Button(props: ButtonProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopButton | null) => {
     if (nativeView === null) {
@@ -102,7 +98,7 @@ export function Button(props: ButtonProps) {
       nativeView.setOnPress(undefined)
       nativeView.setOnPressedChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopButtonHost

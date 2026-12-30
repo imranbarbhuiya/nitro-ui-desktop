@@ -208,12 +208,6 @@ final class HybridDesktopButton: HybridNativeDesktopButtonSpec {
       }
     }
 
-    if let onPressListener {
-      do {
-        try onPressListener.callSync()
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    DesktopErrorHandler.reporting { try onPressListener?.callSync() }
   }
 }

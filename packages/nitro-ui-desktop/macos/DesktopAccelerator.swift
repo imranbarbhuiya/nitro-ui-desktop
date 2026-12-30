@@ -7,14 +7,6 @@ internal import NitroModules
 /// shortcuts. Tokens are separated by `+` and matched case-insensitively; `Cmd++` and `Plus`
 /// name the `+` key.
 struct DesktopAccelerator {
-  struct Modifiers: OptionSet {
-    let rawValue: Int
-    static let command = Modifiers(rawValue: 1 << 0)
-    static let control = Modifiers(rawValue: 1 << 1)
-    static let option = Modifiers(rawValue: 1 << 2)
-    static let shift = Modifiers(rawValue: 1 << 3)
-  }
-
   private struct Key {
     /// The character AppKit matches for a menu key equivalent.
     let menuKeyEquivalent: String
@@ -22,22 +14,13 @@ struct DesktopAccelerator {
     let virtualKeyCode: Int?
   }
 
-  let modifiers: Modifiers
+  let modifiers: NSEvent.ModifierFlags
   /// The canonical key name, for example `"s"`, `"f5"` or `"pageup"`.
   let keyName: String
   private let key: Key
 
   var menuKeyEquivalent: String {
     key.menuKeyEquivalent
-  }
-
-  var menuModifierFlags: NSEvent.ModifierFlags {
-    var flags: NSEvent.ModifierFlags = []
-    if modifiers.contains(.command) { flags.insert(.command) }
-    if modifiers.contains(.control) { flags.insert(.control) }
-    if modifiers.contains(.option) { flags.insert(.option) }
-    if modifiers.contains(.shift) { flags.insert(.shift) }
-    return flags
   }
 
   var carbonModifiers: UInt32 {
@@ -55,7 +38,7 @@ struct DesktopAccelerator {
 
   /// A spelling-independent form used to detect duplicate registrations.
   var normalized: String {
-    let names: [(Modifiers, String)] = [(.option, "alt"), (.command, "cmd"), (.control, "ctrl"), (.shift, "shift")]
+    let names: [(NSEvent.ModifierFlags, String)] = [(.option, "alt"), (.command, "cmd"), (.control, "ctrl"), (.shift, "shift")]
     return (names.filter { modifiers.contains($0.0) }.map(\.1) + [keyName]).joined(separator: "+")
   }
 
@@ -76,7 +59,7 @@ struct DesktopAccelerator {
       throw RuntimeError("Invalid accelerator '\(accelerator)': expected keys separated by '+', such as 'CmdOrCtrl+S'.")
     }
 
-    var modifiers: Modifiers = []
+    var modifiers: NSEvent.ModifierFlags = []
     var keyName: String?
     for token in tokens {
       switch token {

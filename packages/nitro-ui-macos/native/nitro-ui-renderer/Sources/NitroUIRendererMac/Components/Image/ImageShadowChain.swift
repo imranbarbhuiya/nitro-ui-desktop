@@ -42,10 +42,10 @@ final class ImageShadowChain {
           shadow.standardDeviation >= 0 else {
       throw RuntimeError("Drop shadows require finite offsets and a nonnegative standard deviation.")
     }
-    return try resolvedShadowColor(shadow.color)
+    return try NSColor(rgba: shadow.color).cgColor
   }
 
-  func updateAnimated(_ nextOptions: [DropShadowOptions], session: NitroAnimationSession) throws {
+  func updateAnimated(_ nextOptions: [DropShadowOptions], session: HybridAnimator) throws {
     // Every shadow is checked before the first one changes.
     let nextColors = try nextOptions.map(Self.validatedColor)
     for (index, stage) in stages.enumerated() {
@@ -60,16 +60,8 @@ final class ImageShadowChain {
         keyPath: "shadowColor",
         fallback: { stageLayer.shadowColor ?? nextColor }
       )
-      let fromRadius = session.currentPresentedValue(
-        for: stageLayer,
-        keyPath: "shadowRadius",
-        fallback: { stageLayer.shadowRadius }
-      )
-      let fromOffset = session.currentPresentedValue(
-        for: stageLayer,
-        keyPath: "shadowOffset",
-        fallback: { NSValue(size: stageLayer.shadowOffset) }
-      )
+      let fromRadius = session.presentedValue(of: \.shadowRadius, "shadowRadius", on: stageLayer)
+      let fromOffset = session.presentedValue(of: \.shadowOffset, "shadowOffset", on: stageLayer)
       NitroAnimationContext.performApplyingModel {
         stageLayer.shadowColor = nextColor
         stageLayer.shadowRadius = nextRadius
@@ -81,31 +73,11 @@ final class ImageShadowChain {
         fromValue: fromColor,
         readToValue: { [weak stageLayer] in stageLayer?.shadowColor ?? nextColor },
         syncModel: { [weak stageLayer] value in
-          guard let stageLayer, let value else { return }
-          let cfObject = value as AnyObject
-          if CFGetTypeID(cfObject) == CGColor.typeID {
-            stageLayer.shadowColor = (cfObject as! CGColor)
-          }
+          if let color = extractCGColor(value) { stageLayer?.shadowColor = color }
         }
       )
-      session.recordLayerChange(
-        layer: stageLayer,
-        keyPath: "shadowRadius",
-        fromValue: fromRadius,
-        readToValue: { [weak stageLayer] in stageLayer?.shadowRadius ?? nextRadius },
-        syncModel: { [weak stageLayer] value in
-          if let num = value as? NSNumber { stageLayer?.shadowRadius = CGFloat(num.doubleValue) }
-        }
-      )
-      session.recordLayerChange(
-        layer: stageLayer,
-        keyPath: "shadowOffset",
-        fromValue: fromOffset,
-        readToValue: { [weak stageLayer] in NSValue(size: stageLayer?.shadowOffset ?? nextOffset) },
-        syncModel: { [weak stageLayer] value in
-          if let size = (value as? NSValue)?.sizeValue { stageLayer?.shadowOffset = size }
-        }
-      )
+      session.recordChange(of: \.shadowRadius, "shadowRadius", on: stageLayer, fromValue: fromRadius)
+      session.recordChange(of: \.shadowOffset, "shadowOffset", on: stageLayer, fromValue: fromOffset)
     }
     self.options = nextOptions
   }

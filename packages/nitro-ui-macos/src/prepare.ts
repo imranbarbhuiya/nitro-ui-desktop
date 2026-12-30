@@ -24,7 +24,6 @@ interface PrepareResult {
 /** nitro-ui-core Swift files replaced by the Mac versions in native/nitro-ui-core/Sources/NitroUICoreMac. */
 export const MAC_CORE_OVERRIDES = new Set([
   'AnimationFrameDisplayLink.swift',
-  'HybridAnimationFrameScheduler.swift',
   'HybridApplicationLifecycle.swift',
 ])
 
@@ -43,6 +42,14 @@ export const SHARED_RUNTIME_TARGETS = [
 
 /** The files of the NitroUIRuntime target shared with macOS; the rest is replaced by NitroUIRuntimeMac. */
 export const SHARED_RUNTIME_SWIFT_FILES = ['BundleStore.swift', 'RuntimeModule+app.swift']
+
+/** The nitro-ui-dev Swift files shared with macOS; the rest is replaced by NitroUIDevMac. */
+export const SHARED_DEV_SWIFT_FILES = [
+  'HybridDevBundles.swift',
+  'HybridDevLoadingView.swift',
+  'HybridDevMenu.swift',
+  'HybridDevToast.swift',
+]
 
 /** The same minimum as the overlays' own manifests. */
 const WIDGET_PACKAGE_PLATFORM = '.macOS(.v13)'
@@ -222,7 +229,14 @@ async function stageNitroUIDev(stageRoot: string, destinationDir: string, source
   const sourcesDir = join(destinationDir, 'Sources')
   await mkdir(sourcesDir, { recursive: true })
   await linkPath(join(sourcesDir, 'NitroUIDevMac'), join(overlayRoot, 'nitro-ui-dev/Sources/NitroUIDevMac'), stageRoot)
-  await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUIDevMac']))
+
+  const sharedSwiftDir = join(sourcesDir, 'NitroUIDev')
+  await mkdir(sharedSwiftDir, { recursive: true })
+  for (const file of SHARED_DEV_SWIFT_FILES) {
+    await linkPath(join(sharedSwiftDir, file), join(sourceDir, 'Sources/NitroUIDev', file), stageRoot)
+  }
+  await pruneUnexpectedEntries(stageRoot, sharedSwiftDir, new Set(SHARED_DEV_SWIFT_FILES))
+  await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUIDev', 'NitroUIDevMac']))
   await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'Sources', 'nitrogen']))
 }
 

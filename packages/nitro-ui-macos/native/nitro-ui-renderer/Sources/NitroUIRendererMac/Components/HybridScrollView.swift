@@ -17,20 +17,13 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
   nonisolated(unsafe) private static var unscheduledDeferredScrollViewCount: Int = 0
   nonisolated(unsafe) private static var activeDeferredScrollViews: [WeakNitroScrollView] = []
 
-  @inline(__always)
-  static var hasUnscheduledDeferredScrollViews: Bool {
-    unscheduledDeferredScrollViewCount > 0
-  }
-
   /// Schedules a coalesced deferred-label flush on any enclosing `NitroScrollView` that currently
   /// holds unscheduled deferred labels. Returns immediately when no scroll view needs flushing.
   static func scheduleCoalescedFlush(for view: NSView?) {
     guard unscheduledDeferredScrollViewCount > 0 else { return }
     var cursor = view
     while let node = cursor {
-      if let scrollView = node as? NitroScrollView,
-         !scrollView.deferredLabels.isEmpty,
-         !scrollView.isFlushScheduled {
+      if let scrollView = node as? NitroScrollView {
         scrollView.scheduleDeferredFlush()
         if unscheduledDeferredScrollViewCount == 0 {
           return
@@ -47,26 +40,15 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     guard unscheduledDeferredScrollViewCount > 0 else { return }
     let snapshot = activeDeferredScrollViews
     for entry in snapshot {
-      if let scrollView = entry.scrollView,
-         !scrollView.deferredLabels.isEmpty,
-         !scrollView.isFlushScheduled {
-        scrollView.scheduleDeferredFlush()
-      }
+      entry.scrollView?.scheduleDeferredFlush()
     }
   }
 
-  var nitroTransform = NitroTransformState() {
-    didSet {
-      if !nitroTransform.isIdentity {
-        hasAppliedNonIdentityTransform = true
-      }
-    }
-  }
+  var nitroTransform = NitroTransformState()
   var isLayerTransformMirrored = false
   private var hasAppliedNonIdentityTransform = false
   private var deferredLabels: [WeakDeferredLabel] = []
   private var deferredBoundsObserver: NSObjectProtocol?
-  private var previousPostsBoundsChanged: Bool?
   private var isCountedActive = false
   private var isCountedUnscheduled = false
   private var isFlushScheduled = false
@@ -107,10 +89,6 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     guard deferredLabels.isEmpty, let observer = deferredBoundsObserver else { return }
     NotificationCenter.default.removeObserver(observer)
     deferredBoundsObserver = nil
-    if let previous = previousPostsBoundsChanged {
-      contentView.postsBoundsChangedNotifications = previous || onScroll != nil
-      previousPostsBoundsChanged = nil
-    }
   }
 
   func registerDeferredLabel(_ label: LabelView) {
@@ -124,8 +102,6 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     label.deferredScrollView = self
     deferredLabels.append(WeakDeferredLabel(label: label))
     if deferredBoundsObserver == nil {
-      previousPostsBoundsChanged = contentView.postsBoundsChangedNotifications
-      contentView.postsBoundsChangedNotifications = true
       deferredBoundsObserver = NotificationCenter.default.addObserver(
         forName: NSView.boundsDidChangeNotification,
         object: contentView,
@@ -209,7 +185,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
         continue
       }
       if label.isHiddenOrHasHiddenAncestor {
-        // Hidden labels stay dirty (uploadedVersion != contentVersion) and re-evaluate in viewDidUnhide().
+        // Hidden labels stay dirty (their `uploaded` key is stale) and re-evaluate in viewDidUnhide().
         label.deferredScrollView = nil
         label.deferredSlotIndex = -1
         continue
@@ -251,7 +227,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     let changed = frame.origin != newOrigin
     super.setFrameOrigin(newOrigin)
     applyNitroTransform()
-    if changed && Self.hasUnscheduledDeferredScrollViews {
+    if changed {
       Self.scheduleCoalescedFlush(for: superview)
     }
   }
@@ -264,7 +240,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     if !deferredLabels.isEmpty {
       flushVisibleDeferredLabels()
     }
-    if changed && Self.hasUnscheduledDeferredScrollViews {
+    if changed {
       Self.scheduleCoalescedFlush(for: superview)
     }
   }
@@ -286,9 +262,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
-    if Self.hasUnscheduledDeferredScrollViews {
-      Self.scheduleCoalescedFlushForAll()
-    }
+    Self.scheduleCoalescedFlushForAll()
   }
 
   override func viewDidMoveToWindow() {
@@ -313,40 +287,11 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
     }
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
-    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
-    if !nitroTransform.isIdentity && Self.hasUnscheduledDeferredScrollViews {
+    if !nitroTransform.isIdentity {
       Self.scheduleCoalescedFlush(for: superview)
     }
-    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromValue = session.currentPresentedValue(
-        for: layer,
-        keyPath: "transform",
-        fallback: { NSValue(caTransform3D: layer.transform) }
-      )
-      let fromBounds = session.currentPresentedValue(
-        for: layer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: self.bounds) }
-      )
-      NitroAnimationContext.performApplyingModel {
-        layer.transform = target
-      }
-      recordTransformChange(
-        in: session,
-        layer: layer,
-        fromValue: fromValue,
-        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
-      )
-      return
-    }
-    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-       CATransform3DEqualToTransform(layer.transform, target) {
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.transform = target
-    }
+    writeLayerTransform(to: layer)
   }
 
   func updateAdjustedContentInsets() {
@@ -369,10 +314,7 @@ final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
         right: scrollableH ? safe.right : 0
       )
     }
-    if contentInsets.top != next.top
-      || contentInsets.left != next.left
-      || contentInsets.bottom != next.bottom
-      || contentInsets.right != next.right {
+    if !NSEdgeInsetsEqual(contentInsets, next) {
       contentInsets = next
       if !deferredLabels.isEmpty {
         scheduleDeferredFlush()

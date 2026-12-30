@@ -33,25 +33,8 @@ final class ReloadAnimation {
       return
     }
 
-    let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 196, height: 44),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered,
-      defer: false
-    )
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.level = .floating
-    panel.hasShadow = true
-
-    let surface = DevSurfaceView(
-      frame: NSRect(x: 0, y: 0, width: 196, height: 44),
-      fillColor: .controlBackgroundColor,
-      borderColor: .separatorColor,
-      borderWidth: 1,
-      cornerRadius: 10
-    )
-    panel.contentView = surface
+    let panel = DevTools.makePanel(size: NSSize(width: 196, height: 44))
+    let surface = DevTools.addSurface(to: panel, cornerRadius: 10)
 
     let indicator = NSProgressIndicator()
     indicator.style = .spinning

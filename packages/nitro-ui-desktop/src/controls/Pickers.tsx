@@ -1,4 +1,4 @@
-import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type RefAttributes } from 'react'
+import { useCallback, useImperativeHandle, useRef, type RefAttributes } from 'react'
 import {
   processColor,
   registerView,
@@ -18,6 +18,8 @@ import { NativeDesktopComboBox } from '../specs/NativeDesktopComboBox.nitro'
 import { NativeDesktopDatePicker } from '../specs/NativeDesktopDatePicker.nitro'
 import { NativeDesktopPopUpButton } from '../specs/NativeDesktopPopUpButton.nitro'
 import { NativeDesktopSearchField } from '../specs/NativeDesktopSearchField.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopPopUpButtonHostProps extends Omit<SharedViewProps, 'children'> {
   options: SelectOption[]
@@ -93,15 +95,12 @@ const DesktopPopUpButtonHost = registerView(
   () => new NativeDesktopPopUpButton(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     options: (view, value) => { view.options = value },
     selectedId: (view, value) => { view.selectedId = value },
     placeholder: (view, value) => { view.placeholder = value },
     pullsDown: (view, value) => { view.pullsDown = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
     tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -134,10 +133,7 @@ export function PopUpButton(props: PopUpButtonProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopPopUpButton | null) => {
     if (nativeView === null) {
@@ -149,7 +145,7 @@ export function PopUpButton(props: PopUpButtonProps) {
     return () => {
       nativeView.setOnSelect(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopPopUpButtonHost
@@ -172,15 +168,12 @@ export function PopUpButton(props: PopUpButtonProps) {
 
 const DesktopComboBoxHost = registerView('DesktopComboBox', () => new NativeDesktopComboBox(), {
   ...viewPropsSetters,
+  ...controlPropsSetters,
   items: (view, value) => { view.items = value },
   value: (view, value) => { view.value = value },
   placeholder: (view, value) => { view.placeholder = value },
   completes: (view, value) => { view.completes = value },
   editable: (view, value) => { view.editable = value },
-  disabled: (view, value) => { view.disabled = value },
-  controlSize: (view, value) => { view.controlSize = value },
-  tooltip: (view, value) => { view.tooltip = value },
-  accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
 export interface ComboBoxProps extends Omit<SharedViewProps, 'children'> {
@@ -214,10 +207,7 @@ export function ComboBox(props: ComboBoxProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopComboBox | null) => {
     if (nativeView === null) {
@@ -233,7 +223,7 @@ export function ComboBox(props: ComboBoxProps) {
       nativeView.setOnValueChange(undefined)
       nativeView.setOnSubmit(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopComboBoxHost
@@ -259,13 +249,10 @@ const DesktopSearchFieldHost = registerView(
   () => new NativeDesktopSearchField(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     value: (view, value) => { view.value = value },
     placeholder: (view, value) => { view.placeholder = value },
     sendsWholeSearchString: (view, value) => { view.sendsWholeSearchString = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -305,10 +292,7 @@ export function SearchField(props: SearchFieldProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const nativeRef = useRef<NativeDesktopSearchField | null>(null)
   useImperativeHandle(ref, () => ({
@@ -335,7 +319,7 @@ export function SearchField(props: SearchFieldProps) {
       nativeView.setOnSubmit(undefined)
       nativeView.setOnCancel(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSearchFieldHost
@@ -359,16 +343,13 @@ const DesktopDatePickerHost = registerView(
   () => new NativeDesktopDatePicker(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     timestampMs: (view, value) => { view.timestampMs = value },
     minTimestampMs: (view, value) => { view.minTimestampMs = value },
     maxTimestampMs: (view, value) => { view.maxTimestampMs = value },
     mode: (view, value) => { view.mode = value },
     pickerStyle: (view, value) => { view.pickerStyle = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
     tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -404,10 +385,7 @@ export function DatePicker(props: DatePickerProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopDatePicker | null) => {
     if (nativeView === null) {
@@ -419,7 +397,7 @@ export function DatePicker(props: DatePickerProps) {
     return () => {
       nativeView.setOnValueChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopDatePickerHost
@@ -446,13 +424,10 @@ const DesktopColorWellHost = registerView(
   () => new NativeDesktopColorWell(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     color: (view, value) => { view.color = processColor(value) },
     supportsAlpha: (view, value) => { view.supportsAlpha = value },
     wellStyle: (view, value) => { view.wellStyle = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -488,10 +463,7 @@ export function ColorWell(props: ColorWellProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopColorWell | null) => {
     if (nativeView === null) {
@@ -503,7 +475,7 @@ export function ColorWell(props: ColorWellProps) {
     return () => {
       nativeView.setOnColorChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopColorWellHost

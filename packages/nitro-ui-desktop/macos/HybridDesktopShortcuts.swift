@@ -3,8 +3,6 @@ internal import Foundation
 internal import NitroModules
 
 private struct RegisteredHotKey {
-  let id: String
-  let numericID: UInt32
   let normalizedAccelerator: String
   let hotKeyRef: EventHotKeyRef
   let onTrigger: any Callback<(), Void>
@@ -62,8 +60,6 @@ private final class DesktopShortcutsManager {
 
     let id = UUID().uuidString
     let entry = RegisteredHotKey(
-      id: id,
-      numericID: numericID,
       normalizedAccelerator: normalized,
       hotKeyRef: hotKeyRef,
       onTrigger: onTrigger
@@ -96,11 +92,7 @@ private final class DesktopShortcutsManager {
 
   func dispatchHotKey(numericID: UInt32) -> Bool {
     guard let entry = byNumericID[numericID] else { return false }
-    do {
-      try entry.onTrigger.callSync()
-    } catch {
-      DesktopErrorHandler.report(error)
-    }
+    DesktopErrorHandler.reporting { try entry.onTrigger.callSync() }
     return true
   }
 
@@ -110,7 +102,6 @@ private final class DesktopShortcutsManager {
   }
 
   private func ensureEventHandlerInstalled() throws {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     guard eventHandlerRef == nil else { return }
     var eventSpec = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard),

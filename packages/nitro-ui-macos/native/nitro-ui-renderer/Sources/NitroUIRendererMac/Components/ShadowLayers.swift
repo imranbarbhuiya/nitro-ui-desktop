@@ -26,13 +26,6 @@ func transferShadowContentStyle(from source: FlippedView, to destination: Flippe
   }
 }
 
-func resolvedShadowColor(_ value: Double) throws -> CGColor {
-  guard let rgba = UInt32(exactly: value) else {
-    throw RuntimeError("Shadow colors must be unsigned 0xRRGGBBAA integers.")
-  }
-  return NSColor(rgba: rgba).cgColor
-}
-
 struct BoxShadowGeometry: Equatable {
   let bounds: CGRect
   let borderWidth: CGFloat
@@ -51,14 +44,6 @@ struct BoxShadowGeometry: Equatable {
     self.displayScale = max(displayScale, 1)
     self.opaqueFill = opaqueFill
   }
-}
-
-private struct RectCornerSet: OptionSet {
-  let rawValue: Int
-  static let topLeft = RectCornerSet(rawValue: 1 << 0)
-  static let topRight = RectCornerSet(rawValue: 1 << 1)
-  static let bottomLeft = RectCornerSet(rawValue: 1 << 2)
-  static let bottomRight = RectCornerSet(rawValue: 1 << 3)
 }
 
 final class NativeBoxShadow {
@@ -80,7 +65,7 @@ final class NativeBoxShadow {
           options.blurRadius.isFinite, options.blurRadius >= 0 else {
       throw RuntimeError("Box shadows require finite lengths and a nonnegative blur radius.")
     }
-    return try resolvedShadowColor(options.color)
+    return try NSColor(rgba: options.color).cgColor
   }
 
   /// Takes `nextOptions` and their `validatedColor`.
@@ -105,7 +90,7 @@ final class NativeBoxShadow {
     let spread = CGFloat(inset ? -options.spreadDistance : options.spreadDistance)
     let expanded = edge.insetBy(dx: -spread, dy: -spread)
     let offset = expanded.offsetBy(dx: CGFloat(options.offsetX), dy: CGFloat(options.offsetY))
-    let corners = roundedCorners(content.maskedCorners)
+    let corners = content.maskedCorners
     let edgeRadius = max(content.cornerRadius - border, 0)
     let radius = spreadRadius(edgeRadius, spread: spread)
     let curve = content.cornerCurve
@@ -186,11 +171,7 @@ final class NativeBoxShadow {
       keyPath: "shadowColor",
       fallback: { layer.shadowColor ?? color }
     )
-    let fromRadius = session.currentPresentedValue(
-      for: layer,
-      keyPath: "shadowRadius",
-      fallback: { layer.shadowRadius }
-    )
+    let fromRadius = session.presentedValue(of: \.shadowRadius, "shadowRadius", on: layer)
     let fromPath = session.currentPresentedValue(
       for: layer,
       keyPath: "shadowPath",
@@ -204,23 +185,10 @@ final class NativeBoxShadow {
       fromValue: fromColor,
       readToValue: { [weak layer] in layer?.shadowColor ?? targetColor },
       syncModel: { [weak layer] value in
-        guard let layer, let value else { return }
-        let cfObject = value as AnyObject
-        if CFGetTypeID(cfObject) == CGColor.typeID {
-          layer.shadowColor = (cfObject as! CGColor)
-        }
+        if let color = extractCGColor(value) { layer?.shadowColor = color }
       }
     )
-    session.recordLayerChange(
-      layer: layer,
-      keyPath: "shadowRadius",
-      fromValue: fromRadius,
-      readToValue: { [weak layer] in layer?.shadowRadius ?? radius },
-      syncModel: { [weak layer] value in
-        guard let layer, let number = value as? NSNumber else { return }
-        layer.shadowRadius = CGFloat(number.doubleValue)
-      }
-    )
+    session.recordChange(of: \.shadowRadius, "shadowRadius", on: layer, fromValue: fromRadius)
     session.recordLayerChange(
       layer: layer,
       keyPath: "shadowPath",
@@ -236,19 +204,10 @@ final class NativeBoxShadow {
     )
   }
 
-  private func roundedCorners(_ mask: CACornerMask) -> RectCornerSet {
-    var corners: RectCornerSet = []
-    if mask.contains(.layerMinXMinYCorner) { corners.insert(.topLeft) }
-    if mask.contains(.layerMaxXMinYCorner) { corners.insert(.topRight) }
-    if mask.contains(.layerMinXMaxYCorner) { corners.insert(.bottomLeft) }
-    if mask.contains(.layerMaxXMaxYCorner) { corners.insert(.bottomRight) }
-    return corners
-  }
-
   private func roundedPath(
     _ rect: CGRect,
     radius: CGFloat,
-    corners: RectCornerSet,
+    corners: CACornerMask,
     curve: CALayerCornerCurve
   ) -> CGPath {
     guard !rect.isNull, !rect.isEmpty else { return CGMutablePath() }
@@ -260,10 +219,12 @@ final class NativeBoxShadow {
     let style: RoundedCornerStyle = curve == .circular ? .circular : .continuous
     let shape = RoundedRectangle(cornerRadius: r, style: style)
     var path = shape.path(in: rect).cgPath
-    let selected: [RectCornerSet] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
-    for corner in selected where !corners.contains(corner) {
-      let left = corner == .topLeft || corner == .bottomLeft
-      let top = corner == .topLeft || corner == .topRight
+    let all: [CACornerMask] = [
+      .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+    ]
+    for corner in all where !corners.contains(corner) {
+      let left = corner == .layerMinXMinYCorner || corner == .layerMinXMaxYCorner
+      let top = corner == .layerMinXMinYCorner || corner == .layerMaxXMinYCorner
       let x = left ? rect.minX : rect.midX
       let y = top ? rect.minY : rect.midY
       let quadrant = CGRect(x: x, y: y, width: rect.width / 2, height: rect.height / 2)

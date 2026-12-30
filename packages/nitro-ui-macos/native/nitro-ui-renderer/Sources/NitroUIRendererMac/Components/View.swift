@@ -13,7 +13,7 @@ public protocol View: AnyObject {
   var cornerCurve: CornerCurve { get set }
 }
 
-private func backingLayer(of view: NSView) -> CALayer {
+func backingLayer(of view: NSView) -> CALayer {
   if let flipped = view as? FlippedView {
     return flipped.ensureLayer()
   }
@@ -28,7 +28,7 @@ private func backingLayer(of view: NSView) -> CALayer {
   return created
 }
 
-private func extractCGColor(_ value: Any?) -> CGColor? {
+func extractCGColor(_ value: Any?) -> CGColor? {
   guard let value else { return nil }
   let cfObject = value as AnyObject
   guard CFGetTypeID(cfObject) == CGColor.typeID else { return nil }
@@ -82,18 +82,7 @@ public extension View {
   }
 
   func setBackgroundColor(color: Double?) throws {
-    let nsColor: NSColor?
-    if let color {
-      guard let rgba = UInt32(exactly: color) else {
-        throw RuntimeError(
-          "Invalid background color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-        )
-      }
-      nsColor = NSColor(rgba: rgba)
-    } else {
-      nsColor = nil
-    }
-
+    let nsColor = try color.map(NSColor.init(rgba:))
     let apply: () -> Void = {
       if let flipped = self.view as? FlippedView {
         flipped.nitroBackgroundColor = nsColor
@@ -189,25 +178,13 @@ public extension View {
         (self.view as? NativeContainerView)?.needsLayout = true
       }
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-        let fromWidth = session.currentPresentedValue(
-          for: layer,
-          keyPath: "borderWidth",
-          fallback: { layer.borderWidth }
-        )
+        let fromWidth = session.presentedValue(of: \.borderWidth, "borderWidth", on: layer)
         NitroAnimationContext.performApplyingModel {
           apply()
         }
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "borderWidth",
-          fromValue: fromWidth,
-          readToValue: { [weak layer] in layer?.borderWidth ?? width },
-          syncModel: { [weak view = self.view, weak layer] value in
-            guard let number = value as? NSNumber else { return }
-            layer?.borderWidth = CGFloat(number.doubleValue)
-            (view as? NativeContainerView)?.needsLayout = true
-          }
-        )
+        session.recordChange(of: \.borderWidth, "borderWidth", on: layer, fromValue: fromWidth) { [weak view = self.view] _ in
+          (view as? NativeContainerView)?.needsLayout = true
+        }
         return
       }
       apply()
@@ -228,18 +205,7 @@ public extension View {
   }
 
   func setBorderColor(color: Double?) throws {
-    let nsColor: NSColor?
-    if let color {
-      guard let rgba = UInt32(exactly: color) else {
-        throw RuntimeError(
-          "Invalid border color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-        )
-      }
-      nsColor = NSColor(rgba: rgba)
-    } else {
-      nsColor = nil
-    }
-
+    let nsColor = try color.map(NSColor.init(rgba:))
     let content = styledContent
     let apply: () -> Void = {
       if let flipped = content as? FlippedView {
@@ -291,33 +257,18 @@ public extension View {
         NitroAnimationContext.performWithoutImplicitAnimations {
           layer.cornerRadius = radius
         }
-        (self.view as? NativeContainerView)?.updateBackgroundGradientCorners()
         (self.view as? NitroImageView)?.updateImageCornerRadius()
       }
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-        let fromRadius = session.currentPresentedValue(
-          for: layer,
-          keyPath: "cornerRadius",
-          fallback: { layer.cornerRadius }
-        )
+        let fromRadius = session.presentedValue(of: \.cornerRadius, "cornerRadius", on: layer)
         NitroAnimationContext.performApplyingModel {
           layer.cornerRadius = radius
         }
-        // Outside the block above, so that these record the changes of their own layers.
-        (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+        // Outside the block above, so that this records the change of its own layer.
         (view as? NitroImageView)?.updateImageCornerRadius()
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "cornerRadius",
-          fromValue: fromRadius,
-          readToValue: { [weak layer] in layer?.cornerRadius ?? radius },
-          syncModel: { [weak view = self.view, weak layer] value in
-            guard let number = value as? NSNumber else { return }
-            layer?.cornerRadius = CGFloat(number.doubleValue)
-            (view as? NativeContainerView)?.updateBackgroundGradientCorners()
-            (view as? NitroImageView)?.updateImageCornerRadius()
-          }
-        )
+        session.recordChange(of: \.cornerRadius, "cornerRadius", on: layer, fromValue: fromRadius) { [weak view = self.view] _ in
+          (view as? NitroImageView)?.updateImageCornerRadius()
+        }
         return
       }
       apply()
@@ -394,7 +345,7 @@ public extension View {
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.transform = transform
     }
-    if !CATransform3DIsIdentity(transform) && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if !CATransform3DIsIdentity(transform) {
       NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }
@@ -441,7 +392,7 @@ public extension View {
       layer.setValue(next.y, forKeyPath: "transform.scale.y")
       layer.setValue(next.z, forKeyPath: "transform.scale.z")
     }
-    if (next.x != 1 || next.y != 1 || next.z != 1) && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if next.x != 1 || next.y != 1 || next.z != 1 {
       NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }
@@ -481,7 +432,7 @@ public extension View {
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.setValue(normalized, forKeyPath: "transform.rotation.z")
     }
-    if normalized != 0 && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if normalized != 0 {
       NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }

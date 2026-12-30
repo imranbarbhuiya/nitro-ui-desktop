@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
-import { MAC_CORE_OVERRIDES, SHARED_CORE_TARGETS, SHARED_RUNTIME_SWIFT_FILES, SHARED_RUNTIME_TARGETS } from '../../packages/nitro-ui-macos/src/prepare'
+import { MAC_CORE_OVERRIDES, SHARED_CORE_TARGETS, SHARED_DEV_SWIFT_FILES, SHARED_RUNTIME_SWIFT_FILES, SHARED_RUNTIME_TARGETS } from '../../packages/nitro-ui-macos/src/prepare'
 import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/versions'
 
 const repoRoot = resolve(import.meta.dir, '../..')
@@ -301,6 +301,10 @@ function isSharedRuntimeSwiftFile(relFile: string): boolean {
   return SHARED_RUNTIME_SWIFT_FILES.some((file) => relFile === `Sources/NitroUIRuntime/${file}`)
 }
 
+function isSharedDevSwiftFile(relFile: string): boolean {
+  return SHARED_DEV_SWIFT_FILES.some((file) => relFile === `Sources/NitroUIDev/${file}`)
+}
+
 function isInTarget(relFile: string, targets: readonly string[]): boolean {
   return targets.some((target) => relFile.startsWith(`Sources/${target}/`))
 }
@@ -341,9 +345,10 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
     case 'nitro-links':
     case 'nitro-ui-renderer':
     case 'nitro-ui-navigation':
-    case 'nitro-ui-dev':
     case 'nitro-ui-glass':
       return relFile.startsWith('nitrogen/generated/')
+    case 'nitro-ui-dev':
+      return relFile.startsWith('nitrogen/generated/') || isSharedDevSwiftFile(relFile)
     case 'nitro-ui-swiftui':
     case 'nitro-ui-widgets':
       // prepare links all of these, except the files the Mac overlay replaces.
@@ -362,11 +367,12 @@ function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
       return relFile.startsWith('Sources/NitroUICore/') && MAC_CORE_OVERRIDES.has(basename(relFile))
     case 'nitro-ui-runtime':
       return relFile.startsWith('Sources/NitroUIRuntime/') && !isSharedRuntimeSwiftFile(relFile)
+    case 'nitro-ui-dev':
+      return relFile.startsWith('Sources/') && !isSharedDevSwiftFile(relFile)
     case 'nitro-links':
       return relFile.startsWith('ios/')
     case 'nitro-ui-renderer':
     case 'nitro-ui-navigation':
-    case 'nitro-ui-dev':
     case 'nitro-ui-glass':
       return relFile.startsWith('Sources/') || relFile.startsWith('ios/')
     default:

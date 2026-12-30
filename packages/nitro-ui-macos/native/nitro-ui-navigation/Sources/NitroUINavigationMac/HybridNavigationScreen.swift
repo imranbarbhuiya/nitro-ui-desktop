@@ -112,14 +112,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
   }
 
   private func updateHeaderTint() throws {
-    if let headerTintColor {
-      guard let rgba = UInt32(exactly: headerTintColor) else {
-        throw RuntimeError("Invalid header tint color.")
-      }
-      headerTint = NSColor(rgba: rgba)
-    } else {
-      headerTint = nil
-    }
+    headerTint = try headerTintColor.map(NSColor.init(rgba:))
     notifyParentScreenMetadataChanged()
   }
 

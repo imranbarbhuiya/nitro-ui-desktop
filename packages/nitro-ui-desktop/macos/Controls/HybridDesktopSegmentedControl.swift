@@ -170,11 +170,7 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
     }
 
     controlled.propose(restore: applySelection) {
-      do {
-        try onSelectListener?.callSync(Double(clickedIndex), segmentId)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
+      DesktopErrorHandler.reporting { try onSelectListener?.callSync(Double(clickedIndex), segmentId) }
       if trackingMode == .selectany {
         try onSelectedIndicesChangeListener?.callSync(nextIndices)
       }

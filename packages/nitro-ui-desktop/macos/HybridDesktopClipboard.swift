@@ -28,7 +28,9 @@ final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
 
   func setText(text: String) throws {
     pasteboard.clearContents()
-    pasteboard.setString(text, forType: .string)
+    guard pasteboard.setString(text, forType: .string) else {
+      throw RuntimeError("Failed to write text to clipboard.")
+    }
   }
 
   func getHtml() throws -> String? {
@@ -37,14 +39,11 @@ final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
 
   func setHtml(html: String, fallbackText: String?) throws {
     pasteboard.clearContents()
-    var types: [NSPasteboard.PasteboardType] = [.html]
-    if fallbackText != nil {
-      types.append(.string)
+    guard pasteboard.setString(html, forType: .html) else {
+      throw RuntimeError("Failed to write HTML to clipboard.")
     }
-    pasteboard.declareTypes(types, owner: nil)
-    pasteboard.setString(html, forType: .html)
-    if let fallbackText {
-      pasteboard.setString(fallbackText, forType: .string)
+    if let fallbackText, !pasteboard.setString(fallbackText, forType: .string) {
+      throw RuntimeError("Failed to write text to clipboard.")
     }
   }
 
@@ -67,9 +66,9 @@ final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
     if let tiffData = image.nsImage.tiffRepresentation,
        let rep = NSBitmapImageRep(data: tiffData),
        let pngData = rep.representation(using: .png, properties: [:]) {
-      pasteboard.declareTypes([.png, .tiff], owner: nil)
-      pasteboard.setData(pngData, forType: .png)
-      pasteboard.setData(tiffData, forType: .tiff)
+      guard pasteboard.setData(pngData, forType: .png), pasteboard.setData(tiffData, forType: .tiff) else {
+        throw RuntimeError("Failed to write image to clipboard.")
+      }
       return
     }
     guard pasteboard.writeObjects([image.nsImage]) else {

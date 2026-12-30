@@ -18,7 +18,6 @@ final class ErrorSheet: NSObject {
   private var windowController: ErrorOverlayWindowController?
   private var warningBanner: WarningBannerController?
 
-  var isOverlayVisible: Bool { windowController?.window?.isVisible == true }
   var shownReport: ErrorReport? {
     if let buildError { return buildError }
     guard reports.indices.contains(selectedIndex) else { return nil }
@@ -56,23 +55,12 @@ final class ErrorSheet: NSObject {
     }
   }
 
-  func showLoadError(_ message: String, title: String) {
-    show(message, title: title)
-    sheetRequested = true
-    present()
-  }
-
   func showBuildError(_ message: String, title: String) {
     ReloadAnimation.shared.hide()
     let report = ErrorReport(message: message, title: title)
     buildError = report
-    refreshUI()
-    symbolicate(report.id, message) { [weak self] in
-      self?.present()
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-      self?.present()
-    }
+    present()
+    symbolicate(report.id, message)
   }
 
   func hideBuildError() {
@@ -102,9 +90,7 @@ final class ErrorSheet: NSObject {
 
     if windowController == nil {
       let controller = ErrorOverlayWindowController(
-        onReload: { [weak self] in
-          self?.triggerReload()
-        },
+        onReload: { DevSession.shared.triggerReload() },
         onDismiss: { [weak self] in
           self?.dismiss()
         },
@@ -138,14 +124,6 @@ final class ErrorSheet: NSObject {
       }
     }
     warningBanner?.show(errors: errorCount, warnings: warningCount)
-  }
-
-  private func triggerReload() {
-    if let onReload {
-      onReload()
-    } else {
-      DevSession.shared.triggerReload()
-    }
   }
 
   private func navigate(by delta: Int) {
@@ -182,17 +160,13 @@ final class ErrorSheet: NSObject {
     }
   }
 
-  private func symbolicate(_ id: UUID, _ message: String, then done: @escaping () -> Void = {}) {
-    guard let serverURL else { return done() }
-    guard requests[id] == nil else { return }
+  private func symbolicate(_ id: UUID, _ message: String) {
+    guard let serverURL, requests[id] == nil else { return }
     if let index = reports.firstIndex(where: { $0.id == id }) {
       reports[index].isSymbolicationRequested = true
     }
     requests[id] = Task { [weak self] in
-      defer {
-        self?.requests[id] = nil
-        done()
-      }
+      defer { self?.requests[id] = nil }
       do {
         var request = URLRequest(url: serverURL.appendingPathComponent("symbolicate"))
         request.httpMethod = "POST"
@@ -239,8 +213,6 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
   private let copyButton = NSButton(title: "Copy Error", target: nil, action: nil)
   /// Counts copies, so only the latest one restores the button's title.
   private var copyGeneration = 0
-  private var currentIndex = 0
-  private var currentTotal = 1
   private var isBlocking = false
   private var frameLocations: [String] = []
   private var sourceLocation: String?
@@ -301,8 +273,6 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
       resetCopyButton()
     }
     currentReport = report
-    currentIndex = index
-    currentTotal = total
     isBlocking = isBlockingBuildError
 
     window?.title = "\(DevTools.appName) — \(report.title)"
@@ -324,17 +294,7 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
   }
 
   private func buildUI() {
-    guard let rootView = window?.contentView else { return }
-
-    let container = NSView()
-    container.translatesAutoresizingMaskIntoConstraints = false
-    rootView.addSubview(container)
-    NSLayoutConstraint.activate([
-      container.topAnchor.constraint(equalTo: rootView.topAnchor),
-      container.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
-      container.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
-      container.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-    ])
+    guard let container = window?.contentView else { return }
 
     // Header
     let header = NSVisualEffectView()
@@ -694,16 +654,7 @@ private final class WarningBannerController: NSObject {
       return
     }
 
-    let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 220, height: 34),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered,
-      defer: false
-    )
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.level = .floating
-    panel.hasShadow = true
+    let panel = DevTools.makePanel(size: NSSize(width: 220, height: 34))
 
     let button = NSButton(title: title, target: self, action: #selector(clicked))
     button.bezelStyle = .rounded

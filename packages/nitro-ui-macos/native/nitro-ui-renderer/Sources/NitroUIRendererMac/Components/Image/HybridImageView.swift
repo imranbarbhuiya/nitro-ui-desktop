@@ -23,16 +23,7 @@ final class HybridImageView: HybridImageViewSpec, ImageViewLifecycleDelegate {
   }
 
   func setTintColor(color: Double?) throws {
-    guard let color else {
-      view.tint = nil
-      return
-    }
-    guard let rgba = UInt32(exactly: color) else {
-      throw RuntimeError(
-        "Invalid tint color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-      )
-    }
-    view.tint = NSColor(rgba: rgba)
+    view.tint = try color.map(NSColor.init(rgba:))
   }
 
   var image: Variant__any_HybridImageSpec___any_HybridImageLoaderSpec_? {

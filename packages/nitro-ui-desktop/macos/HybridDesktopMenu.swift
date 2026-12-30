@@ -9,17 +9,17 @@ internal import NitroUIRenderer
 }
 
 internal final class DesktopMenuTarget: NSObject, NSMenuItemValidation {
-  let onTrigger: (String) -> Void
+  private let onTrigger: (String) throws -> Void
   private let disabledItems = NSHashTable<NSMenuItem>.weakObjects()
 
-  init(onTrigger: @escaping (String) -> Void) {
+  init(onTrigger: @escaping (String) throws -> Void) {
     self.onTrigger = onTrigger
     super.init()
   }
 
   @objc func handleMenuItem(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }
-    onTrigger(id)
+    DesktopErrorHandler.reporting { try onTrigger(id) }
   }
 
   /// Enables or disables one of this target's items. AppKit asks `validateMenuItem` before it shows a menu or runs a
@@ -63,7 +63,7 @@ enum DesktopMenuBuilder {
   static func buildMenu(
     title: String,
     items: [FlatMenuItem],
-    onClick: @escaping (String) -> Void,
+    onClick: @escaping (String) throws -> Void,
     trackForUpdates: Bool = false
   ) throws -> (menu: NSMenu, target: DesktopMenuTarget) {
     let target = DesktopMenuTarget(onTrigger: onClick)
@@ -146,7 +146,7 @@ enum DesktopMenuBuilder {
     }
     let defaultShortcut = removesShortcut ? nil : defaultShortcutForRole(role)
     let keyEquivalent = parsedShortcut?.menuKeyEquivalent ?? defaultShortcut?.key ?? ""
-    let modifiers = parsedShortcut?.menuModifierFlags ?? defaultShortcut?.modifiers ?? []
+    let modifiers = parsedShortcut?.modifiers ?? defaultShortcut?.modifiers ?? []
 
     let title = item.label ?? defaultTitleForRole(role)
     let nsItem = NSMenuItem(title: title, action: nil, keyEquivalent: keyEquivalent)
@@ -183,7 +183,7 @@ enum DesktopMenuBuilder {
   static func setApplicationMenu(
     items: [FlatMenuItem],
     mergeDefaultEditMenu: Bool,
-    onClick: @escaping (String) -> Void
+    onClick: @escaping (String) throws -> Void
   ) throws {
     let built = try buildMenu(title: "MainMenu", items: items, onClick: onClick, trackForUpdates: true)
     if !hasSavedDefaultAppMenu {
@@ -243,7 +243,7 @@ enum DesktopMenuBuilder {
     x: Double,
     y: Double,
     view: NSView?,
-    onClick: @escaping (String) -> Void
+    onClick: @escaping (String) throws -> Void
   ) throws {
     let built = try buildMenu(title: "ContextMenu", items: items, onClick: onClick)
     activeContextTarget = built.target
@@ -263,7 +263,7 @@ enum DesktopMenuBuilder {
     }
   }
 
-  static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) -> Void) throws {
+  static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) throws -> Void) throws {
     let host = try DesktopLifecycleCoordinator.requireHost(for: "DesktopMenu.setDockMenu")
     let built = try buildMenu(title: "DockMenu", items: items, onClick: onClick)
     ensureReloadCleanup()
@@ -401,13 +401,7 @@ final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
     try DesktopMenuBuilder.setApplicationMenu(
       items: items,
       mergeDefaultEditMenu: mergeDefaultEditMenu
-    ) { id in
-      do {
-        try onClick.callSync(id)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    ) { try onClick.callSync($0) }
   }
 
   static func resetApplicationMenu() throws {
@@ -430,23 +424,11 @@ final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
     view: (any HybridViewSpec)?,
     onClick: any Callback<String, Void>
   ) throws {
-    try DesktopMenuBuilder.showContextMenu(items: items, x: x, y: y, view: view?.view) { id in
-      do {
-        try onClick.callSync(id)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    try DesktopMenuBuilder.showContextMenu(items: items, x: x, y: y, view: view?.view) { try onClick.callSync($0) }
   }
 
   static func setDockMenu(items: [FlatMenuItem], onClick: any Callback<String, Void>) throws {
-    try DesktopMenuBuilder.setDockMenu(items: items) { id in
-      do {
-        try onClick.callSync(id)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    try DesktopMenuBuilder.setDockMenu(items: items) { try onClick.callSync($0) }
   }
 
   static func clearDockMenu() throws {

@@ -164,16 +164,7 @@ final class DevMenu: NSObject, NSWindowDelegate {
   }
 
   @objc private func switchServerClicked() {
-    let handler = onSwitchServer
-    hide()
-    if let handler {
-      handler()
-    } else {
-      Launcher.shared.show(onOpen: { url in
-        DevSession.shared.pendingServer = url
-        DevSession.shared.triggerReload()
-      }, onClose: nil)
-    }
+    DevShortcuts.shared.triggerSwitchServer(nil)
   }
 
   @objc private func copyServerURLClicked() {

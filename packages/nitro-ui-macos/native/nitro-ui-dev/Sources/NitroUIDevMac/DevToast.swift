@@ -18,25 +18,8 @@ final class Toast: NSObject {
     hide()
     self.onPress = onPress
 
-    let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 280, height: 36),
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered,
-      defer: false
-    )
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.level = .floating
-    panel.hasShadow = true
-
-    let surface = DevSurfaceView(
-      frame: NSRect(x: 0, y: 0, width: 280, height: 36),
-      fillColor: .controlBackgroundColor,
-      borderColor: .separatorColor,
-      borderWidth: 1,
-      cornerRadius: 18
-    )
-    panel.contentView = surface
+    let panel = DevTools.makePanel(size: NSSize(width: 280, height: 36))
+    let surface = DevTools.addSurface(to: panel, cornerRadius: 18)
 
     let button = NSButton(title: message, target: self, action: #selector(pressed))
     button.isBordered = false

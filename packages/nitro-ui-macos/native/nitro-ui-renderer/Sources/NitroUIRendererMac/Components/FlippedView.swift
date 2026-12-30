@@ -3,13 +3,7 @@ internal import QuartzCore
 
 open class FlippedView: NSView, InteractionControllableView, TransformableView, LayerTransformMirroringView {
   public var isUserInteractionEnabled: Bool = true
-  public var nitroTransform = NitroTransformState() {
-    didSet {
-      if !nitroTransform.isIdentity {
-        hasAppliedNonIdentityTransform = true
-      }
-    }
-  }
+  public var nitroTransform = NitroTransformState()
   var isLayerTransformMirrored = false
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
@@ -22,13 +16,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
   var nitroBackgroundColor: NSColor? {
     didSet {
       layerBackgroundColor = nitroBackgroundColor
-      guard nitroBackgroundColor != nil || hasAppliedLayerColors else { return }
-      hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
-      effectiveAppearance.performAsCurrentDrawingAppearance {
-        NitroAnimationContext.performWithoutImplicitAnimations {
-          self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
-        }
-      }
+      refreshLayerColors()
     }
   }
 
@@ -37,15 +25,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
   }
 
   var nitroBorderColor: NSColor? {
-    didSet {
-      guard nitroBorderColor != nil || hasAppliedLayerColors else { return }
-      hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
-      effectiveAppearance.performAsCurrentDrawingAppearance {
-        NitroAnimationContext.performWithoutImplicitAnimations {
-          self.ensureLayer().borderColor = self.nitroBorderColor?.cgColor
-        }
-      }
-    }
+    didSet { refreshLayerColors() }
   }
 
   public override init(frame frameRect: NSRect) {
@@ -69,7 +49,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
     let changed = frame.origin != newOrigin
     super.setFrameOrigin(newOrigin)
     applyNitroTransform()
-    if changed && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if changed {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
   }
@@ -79,7 +59,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
     super.setFrameSize(newSize)
     applyNitroTransform()
     onFrameSizeChanged?(newSize)
-    if changed && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if changed {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
   }
@@ -97,9 +77,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
   open override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
-    if NitroScrollView.hasUnscheduledDeferredScrollViews {
-      NitroScrollView.scheduleCoalescedFlushForAll()
-    }
+    NitroScrollView.scheduleCoalescedFlushForAll()
   }
 
   open override func viewDidMoveToWindow() {
@@ -121,40 +99,11 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView, 
       return
     }
     let layer = ensureLayer()
-    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
-    if !nitroTransform.isIdentity && NitroScrollView.hasUnscheduledDeferredScrollViews {
+    if !nitroTransform.isIdentity {
       NitroScrollView.scheduleCoalescedFlush(for: self)
     }
-    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
-      let fromValue = session.currentPresentedValue(
-        for: layer,
-        keyPath: "transform",
-        fallback: { NSValue(caTransform3D: layer.transform) }
-      )
-      let fromBounds = session.currentPresentedValue(
-        for: layer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: self.bounds) }
-      )
-      NitroAnimationContext.performApplyingModel {
-        layer.transform = target
-      }
-      recordTransformChange(
-        in: session,
-        layer: layer,
-        fromValue: fromValue,
-        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
-      )
-      return
-    }
-    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-       CATransform3DEqualToTransform(layer.transform, target) {
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.transform = target
-    }
+    writeLayerTransform(to: layer)
   }
 
   public override func hitTest(_ point: NSPoint) -> NSView? {

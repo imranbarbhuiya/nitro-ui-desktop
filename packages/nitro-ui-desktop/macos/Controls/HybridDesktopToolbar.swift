@@ -94,11 +94,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   private var buttonItems: [String: NSToolbarItem] = [:]
   private var toggleButtons: [String: NSButton] = [:]
   private var menuItemsById: [String: NSMenuToolbarItem] = [:]
-  /// The config each menu item's menu was last built from, so unchanged menus are not rebuilt.
-  private var menuConfigs: [String: ToolbarItemConfig] = [:]
   private let controlled = ControlledValue()
   private var isApplyingProgrammatically = false
-  private var lastStructureSignature: String = ""
 
   private var onItemPressListener: (any Callback<String, Void>)?
   private var onSegmentSelectListener: (any Callback<(String, Double, String), Void>)?
@@ -229,7 +226,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     buttonItems.removeAll()
     toggleButtons.removeAll()
     menuItemsById.removeAll()
-    menuConfigs.removeAll()
     return caches
   }
 
@@ -274,7 +270,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     tb.allowsUserCustomization = false
     tb.autosavesConfiguration = false
     toolbar = tb
-    lastStructureSignature = structureSignature()
     applyDisplayMode()
     window.toolbar = tb
     applyWindowChrome()
@@ -311,7 +306,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     }
   }
 
-  private func structureSignature() -> String {
+  private static func structureSignature(of items: [ToolbarItemConfig]) -> String {
     items.map { "\($0.id):\($0.kind.stringValue)" }.joined(separator: "|")
   }
 
@@ -342,9 +337,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         searchDelegates[config.id]?.textState.answerEdit(with: value)
       }
     }
-    let nextSig = structureSignature()
-    if nextSig != lastStructureSignature {
-      lastStructureSignature = nextSig
+    if Self.structureSignature(of: previous) != Self.structureSignature(of: items) {
       clearItemCaches()
       while !toolbar.items.isEmpty {
         toolbar.removeItem(at: 0)
@@ -408,7 +401,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           }
         }
       case .menu:
-        if let menuItem = menuItemsById[config.id], menuConfigs[config.id] != config {
+        // An unchanged menu is not rebuilt.
+        if let menuItem = menuItemsById[config.id], previous.first(where: { $0.id == config.id }) != config {
           updateMenuItem(menuItem, with: config)
           Self.applyProminence(to: menuItem, config: config)
         }
@@ -482,13 +476,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         if let window = self.attachedWindow {
           _ = NSApp.sendAction(#selector(NSSplitViewController.toggleSidebar(_:)), to: nil, from: sender ?? window)
         }
-        if let listener = self.onSidebarToggleListener {
-          do {
-            try listener.callSync()
-          } catch {
-            DesktopErrorHandler.report(error)
-          }
-        }
+        DesktopErrorHandler.reporting { try self.onSidebarToggleListener?.callSync() }
       }
       actionProxies[config.id] = proxy
       item.target = proxy
@@ -497,11 +485,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .button:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? config.id
-      item.paletteLabel = config.label ?? config.id
+      Self.applyCommonProperties(to: item, config: config)
       item.title = config.label ?? ""
-      item.toolTip = config.tooltip
-      item.isNavigational = config.navigational ?? false
       item.isBordered = config.bordered ?? true
       item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
       item.isEnabled = !(config.disabled ?? false)
@@ -509,12 +494,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       let itemId = config.id
       let proxy = ControlActionProxy()
       proxy.onAction = { [weak self] _ in
-        guard let self, let listener = self.onItemPressListener else { return }
-        do {
-          try listener.callSync(itemId)
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
+        DesktopErrorHandler.reporting { try self?.onItemPressListener?.callSync(itemId) }
       }
       actionProxies[itemId] = proxy
       item.target = proxy
@@ -524,10 +504,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .toggle:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? config.id
-      item.paletteLabel = config.label ?? config.id
-      item.toolTip = config.tooltip
-      item.isNavigational = config.navigational ?? false
+      Self.applyCommonProperties(to: item, config: config)
       let btn = NSButton()
       Self.applyTitleAndImage(to: btn, config: config)
       btn.bezelStyle = .toolbar
@@ -557,10 +534,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .segmented:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? config.id
-      item.paletteLabel = config.label ?? config.id
-      item.toolTip = config.tooltip
-      item.isNavigational = config.navigational ?? false
+      Self.applyCommonProperties(to: item, config: config)
       let seg = NSSegmentedControl()
       seg.trackingMode = .selectOne
       seg.segmentStyle = .automatic
@@ -589,9 +563,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .search:
       let searchItem = NSSearchToolbarItem(itemIdentifier: identifier)
-      searchItem.label = config.label ?? "Search"
-      searchItem.paletteLabel = config.label ?? "Search"
-      searchItem.toolTip = config.tooltip ?? "Search"
+      Self.applyCommonProperties(to: searchItem, config: config)
       searchItem.resignsFirstResponderWithCancel = true
       searchItem.searchField.placeholderString = config.placeholder ?? "Search"
       searchItem.searchField.stringValue = config.searchValue ?? ""
@@ -632,11 +604,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         // React can clear the listener while the submit waits.
         guard let self, let del, let listener = self.onSearchSubmitListener else { return }
         del.textState.submit(text) { text in
-          do {
-            try listener.callSync(itemId, text)
-          } catch {
-            DesktopErrorHandler.report(error)
-          }
+          DesktopErrorHandler.reporting { try listener.callSync(itemId, text) }
         }
       }
       searchDelegates[itemId] = del
@@ -686,7 +654,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   }
 
   private func updateMenuItem(_ item: NSMenuToolbarItem, with config: ToolbarItemConfig) {
-    menuConfigs[config.id] = config
     item.title = config.label ?? ""
     item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
     item.isEnabled = !(config.disabled ?? false)
@@ -702,12 +669,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       let proxy = ControlActionProxy()
       let optionId = opt.id
       proxy.onAction = { [weak self] _ in
-        guard let self, let listener = self.onMenuSelectListener else { return }
-        do {
-          try listener.callSync(toolbarItemId, optionId)
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
+        DesktopErrorHandler.reporting { try self?.onMenuSelectListener?.callSync(toolbarItemId, optionId) }
       }
       proxies.append(proxy)
       let entry = NSMenuItem(

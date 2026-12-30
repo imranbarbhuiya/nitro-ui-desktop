@@ -424,10 +424,10 @@ extension SelfTestRunner {
     )
 
     // Divider resize clamped within [minimumSidebarWidth, maximumSidebarWidth].
-    _ = NitroSplitDiagnostics.setSidebarDividerPosition(265, at: 0, in: contentView)
+    _ = NitroSplitDiagnostics.setSidebarDividerPosition(265, in: contentView)
     await sleepMs(100)
     let afterResize = NitroSplitDiagnostics.inspect(in: contentView).first
-    _ = NitroSplitDiagnostics.setSidebarDividerPosition(420, at: 0, in: contentView)
+    _ = NitroSplitDiagnostics.setSidebarDividerPosition(420, in: contentView)
     await sleepMs(100)
     let afterClampMax = NitroSplitDiagnostics.inspect(in: contentView).first
     record(

@@ -91,8 +91,8 @@ private final class LabelMeasureState {
     let widthMode: NLConstraintMode
     let height: Float
     let heightMode: NLConstraintMode
-    var returnedWidth: Float
-    var returnedHeight: Float
+    let returnedWidth: Float
+    let returnedHeight: Float
 
     @inline(__always)
     func matchesConstraint(width: Float, widthMode: NLConstraintMode, height: Float, heightMode: NLConstraintMode) -> Bool {
@@ -111,12 +111,12 @@ private final class LabelMeasureState {
   private static let maxExtraEntries = 3
   // Inline first entry avoids a heap array allocation on the common single-constraint path.
   private var first: Entry?
-  private var extra: [Entry]?
+  private var extra: [Entry] = []
   private var hasOverflowed = false
 
   func reset() {
     first = nil
-    extra?.removeAll(keepingCapacity: true)
+    extra.removeAll(keepingCapacity: true)
     hasOverflowed = false
   }
 
@@ -129,54 +129,7 @@ private final class LabelMeasureState {
     returnedHeight: Float
   ) {
     guard !hasOverflowed else { return }
-    if var existingFirst = first {
-      if existingFirst.matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode) {
-        existingFirst.returnedWidth = returnedWidth
-        existingFirst.returnedHeight = returnedHeight
-        first = existingFirst
-        return
-      }
-      if var list = extra {
-        for index in list.indices {
-          if list[index].matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode) {
-            list[index].returnedWidth = returnedWidth
-            list[index].returnedHeight = returnedHeight
-            extra = list
-            return
-          }
-        }
-        if list.count >= Self.maxExtraEntries {
-          hasOverflowed = true
-          first = nil
-          extra = nil
-          return
-        }
-        list.append(
-          Entry(
-            width: width,
-            widthMode: widthMode,
-            height: height,
-            heightMode: heightMode,
-            returnedWidth: returnedWidth,
-            returnedHeight: returnedHeight
-          )
-        )
-        extra = list
-      } else {
-        extra = [
-          Entry(
-            width: width,
-            widthMode: widthMode,
-            height: height,
-            heightMode: heightMode,
-            returnedWidth: returnedWidth,
-            returnedHeight: returnedHeight
-          )
-        ]
-      }
-      return
-    }
-    first = Entry(
+    let entry = Entry(
       width: width,
       widthMode: widthMode,
       height: height,
@@ -184,6 +137,22 @@ private final class LabelMeasureState {
       returnedWidth: returnedWidth,
       returnedHeight: returnedHeight
     )
+    func isSameConstraint(_ other: Entry) -> Bool {
+      other.matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode)
+    }
+    guard let existingFirst = first, !isSameConstraint(existingFirst) else {
+      first = entry
+      return
+    }
+    if let index = extra.firstIndex(where: isSameConstraint) {
+      extra[index] = entry
+    } else if extra.count < Self.maxExtraEntries {
+      extra.append(entry)
+    } else {
+      hasOverflowed = true
+      first = nil
+      extra = []
+    }
   }
 
   var canMatch: Bool {
@@ -195,14 +164,7 @@ private final class LabelMeasureState {
     let w = Float(singleLineSize.width)
     let h = Float(singleLineSize.height)
     guard first.matchesSize(width: w, height: h) else { return false }
-    if let extra {
-      for entry in extra {
-        if !entry.matchesSize(width: w, height: h) {
-          return false
-        }
-      }
-    }
-    return true
+    return extra.allSatisfy { $0.matchesSize(width: w, height: h) }
   }
 }
 
@@ -230,8 +192,6 @@ final class HybridLabel: HybridLabelSpec {
   private var needsStyleUpdate = true
   private var cachedStyle: LabelResolvedStyle?
   private var cachedStyleAlignment: NSTextAlignment = .natural
-  private var cachedLines: Int = 0
-  private var cachedBreakMode: NSLineBreakMode = .byTruncatingTail
 
   /// The iOS renderer the label was created with. AppKit draws every label with `LabelView`, which already
   /// shapes a one-line label once with Core Text, so this only keeps the `core-text` line limit check.
@@ -360,9 +320,8 @@ final class HybridLabel: HybridLabelSpec {
     guard needsTextUpdate else { return }
 
     let styleChanged = needsStyleUpdate || cachedStyle == nil || cachedStyleAlignment != view.resolvedParagraphAlignment
+    let breakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
     let style: LabelResolvedStyle
-    let lines: Int
-    let containerBreakMode: NSLineBreakMode
 
     if styleChanged {
       guard fontSize.isFinite && fontSize > 0 else {
@@ -377,9 +336,7 @@ final class HybridLabel: HybridLabelSpec {
           throw RuntimeError("iosRenderer \"core-text\" draws a single line. Set numberOfLines to 1 or use the \"label\" renderer.")
         }
       }
-      guard let rgba = UInt32(exactly: color) else {
-        throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
-      }
+      let rgba = try UInt32(validRGBA: color)
       if let lineHeight {
         guard lineHeight.isFinite && lineHeight > 0 else {
           throw RuntimeError("lineHeight must be a positive, finite number.")
@@ -387,7 +344,6 @@ final class HybridLabel: HybridLabelSpec {
       }
 
       let alignment = view.resolvedParagraphAlignment
-      let breakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
       style = try LabelStyleCache.resolve(
         rgba: rgba,
         fontSize: fontSize,
@@ -401,23 +357,18 @@ final class HybridLabel: HybridLabelSpec {
       )
       cachedStyle = style
       cachedStyleAlignment = alignment
-      cachedLines = validatedLines
-      cachedBreakMode = breakMode
-      lines = validatedLines
-      containerBreakMode = breakMode
       needsStyleUpdate = false
     } else {
       style = cachedStyle!
-      lines = cachedLines
-      containerBreakMode = cachedBreakMode
     }
 
     let content = text ?? ""
     view.applyRenderedContent(
       content: content,
       style: style,
-      numberOfLines: lines,
-      lineBreakMode: containerBreakMode
+      // Validated with the style above, which any change of it resolves again.
+      numberOfLines: Int(numberOfLines),
+      lineBreakMode: breakMode
     )
     needsTextUpdate = false
     NitroMaskedView.invalidateMask(containing: view)

@@ -42,9 +42,25 @@ private func makeKeyEvent(from event: NSEvent) -> DesktopKeyEvent {
   )
 }
 
-private final class DesktopSecondaryClickRecognizer: NSGestureRecognizer {
+private class DesktopClickRecognizer: NSGestureRecognizer {
   var onClick: ((NSEvent) -> Void)?
 
+  func recognize(_ event: NSEvent) {
+    guard isEnabled, let view else {
+      state = .failed
+      return
+    }
+    let local = view.convert(event.locationInWindow, from: nil)
+    guard view.bounds.contains(local) else {
+      state = .failed
+      return
+    }
+    state = .ended
+    onClick?(event)
+  }
+}
+
+private final class DesktopSecondaryClickRecognizer: DesktopClickRecognizer {
   /// Whether a Control-click is a secondary click, as it is across macOS. Set while `onSecondaryClick` is, so a
   /// view without it still gets Control-clicks as left clicks.
   var recognizesControlClick = false
@@ -60,37 +76,15 @@ private final class DesktopSecondaryClickRecognizer: NSGestureRecognizer {
     }
     recognize(event)
   }
-
-  private func recognize(_ event: NSEvent) {
-    guard isEnabled, let view else {
-      state = .failed
-      return
-    }
-    let local = view.convert(event.locationInWindow, from: nil)
-    guard view.bounds.contains(local) else {
-      state = .failed
-      return
-    }
-    state = .ended
-    onClick?(event)
-  }
 }
 
-private final class DesktopMiddleClickRecognizer: NSGestureRecognizer {
-  var onClick: ((NSEvent) -> Void)?
-
+private final class DesktopMiddleClickRecognizer: DesktopClickRecognizer {
   override func otherMouseDown(with event: NSEvent) {
-    guard isEnabled, event.buttonNumber == 2, let view else {
+    guard event.buttonNumber == 2 else {
       state = .failed
       return
     }
-    let local = view.convert(event.locationInWindow, from: nil)
-    guard view.bounds.contains(local) else {
-      state = .failed
-      return
-    }
-    state = .ended
-    onClick?(event)
+    recognize(event)
   }
 }
 

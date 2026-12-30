@@ -3,7 +3,7 @@ internal import Foundation
 internal import NitroModules
 
 final class HybridAppearance: HybridAppearanceSpec {
-  private var listeners: [UUID: (ColorSchemeName) -> Void] = [:]
+  private let listeners = Listeners<ColorSchemeName>()
   private var observation: NSKeyValueObservation?
   private var lastColorScheme: ColorSchemeName?
 
@@ -16,13 +16,9 @@ final class HybridAppearance: HybridAppearanceSpec {
         let next = Self.colorScheme(for: app.effectiveAppearance)
         guard next != self.lastColorScheme else { return }
         self.lastColorScheme = next
-        self.emit(next)
+        self.listeners.emit(next)
       }
     }
-  }
-
-  deinit {
-    observation?.invalidate()
   }
 
   func getColorScheme() throws -> ColorSchemeName {
@@ -35,17 +31,7 @@ final class HybridAppearance: HybridAppearanceSpec {
   func addOnColorSchemeChangedListener(
     listener: any Callback<ColorSchemeName, Void>
   ) throws -> ListenerSubscription {
-    let id = UUID()
-    listeners[id] = { colorScheme in
-      do {
-        try listener.callSync(colorScheme)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
-    return ListenerSubscription(remove: .native { [weak self] in
-      self?.listeners.removeValue(forKey: id)
-    })
+    return listeners.add(listener)
   }
 
   func setColorScheme(colorScheme: ColorSchemeOverride) throws {
@@ -59,13 +45,6 @@ final class HybridAppearance: HybridAppearanceSpec {
       app.appearance = NSAppearance(named: .darkAqua)
     case .auto:
       app.appearance = nil
-    }
-  }
-
-  private func emit(_ colorScheme: ColorSchemeName) {
-    let currentListeners = Array(listeners.values)
-    for listener in currentListeners {
-      listener(colorScheme)
     }
   }
 

@@ -106,16 +106,16 @@ final class DemoAutopilot {
 
     // Resize sidebar divider smoothly and test native sidebar collapse/expand.
     for w in stride(from: CGFloat(224), through: CGFloat(288), by: 16) {
-      _ = NitroSplitDiagnostics.setSidebarDividerPosition(w, at: 0, in: contentView)
+      _ = NitroSplitDiagnostics.setSidebarDividerPosition(w, in: contentView)
       contentView.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       await sleepMs(Int(80 * scale))
     }
-    _ = NitroSplitDiagnostics.toggleSidebar(at: 0, in: contentView)
+    _ = NitroSplitDiagnostics.toggleSidebar(in: contentView)
     await sleepMs(Int(850 * scale))
-    _ = NitroSplitDiagnostics.toggleSidebar(at: 0, in: contentView)
+    _ = NitroSplitDiagnostics.toggleSidebar(in: contentView)
     await sleepMs(Int(550 * scale))
-    _ = NitroSplitDiagnostics.setSidebarDividerPosition(224, at: 0, in: contentView)
+    _ = NitroSplitDiagnostics.setSidebarDividerPosition(224, in: contentView)
     await sleepUntil(targetSeconds: 7.0 * scale)
 
     // SECTION 2: Inbox (100k List) & Toolbar Search (00:08.5 -> 00:17.5)

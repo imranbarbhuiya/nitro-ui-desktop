@@ -82,13 +82,11 @@ final class SheetHostController: NSViewController {
     titleLabel.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
     titleLabel.alignment = .center
     titleLabel.lineBreakMode = .byTruncatingTail
-    titleLabel.stringValue = headerTitle
     headerView.addSubview(titleLabel)
     closeButton.identifier = NSUserInterfaceItemIdentifier("NitroSheetCloseButton")
     closeButton.bezelStyle = .texturedRounded
     closeButton.isBordered = false
     closeButton.toolTip = NavigatorStrings.close
-    closeButton.contentTintColor = headerTint
     headerView.addSubview(closeButton)
     host.addSubview(headerView)
     updateChrome()

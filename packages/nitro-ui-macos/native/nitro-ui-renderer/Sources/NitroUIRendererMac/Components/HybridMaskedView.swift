@@ -83,20 +83,7 @@ final class NitroMaskedView: FlippedView {
   }
 
   private func buildSyncedLayerTree(for view: NSView, scale: CGFloat) -> CALayer {
-    if !view.wantsLayer {
-      view.wantsLayer = true
-    }
-    let layer: CALayer
-    if let flipped = view as? FlippedView {
-      layer = flipped.ensureLayer()
-    } else if let existing = view.layer {
-      layer = existing
-    } else {
-      let created = view.makeBackingLayer()
-      view.layer = created
-      layer = created
-    }
-
+    let layer = backingLayer(of: view)
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.contentsScale = scale
       // Not `layer.frame`: with a scale or rotation, that is the frame of the transformed box.
@@ -132,19 +119,7 @@ final class NitroMaskedView: FlippedView {
     let width = Int(ceil(label.bounds.width * scale))
     let height = Int(ceil(label.bounds.height * scale))
     guard width > 0, height > 0 else { return nil }
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let context = CGContext(
-      data: nil,
-      width: width,
-      height: height,
-      bitsPerComponent: 8,
-      bytesPerRow: width * 4,
-      space: colorSpace,
-      bitmapInfo: bitmapInfo
-    ) else {
-      return nil
-    }
+    guard let context = try? makeBitmapContext(width: width, height: height, purpose: "mask") else { return nil }
     context.scaleBy(x: scale, y: scale)
     context.translateBy(x: 0, y: label.bounds.height)
     context.scaleBy(x: 1, y: -1)

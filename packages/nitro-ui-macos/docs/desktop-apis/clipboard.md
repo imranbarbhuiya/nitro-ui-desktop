@@ -18,7 +18,7 @@ export function pastedText(): string {
 }
 ```
 
-Every `set` call clears the clipboard first, so the new value replaces everything that was there. `get` calls return `undefined` (or an empty array for files) when the clipboard holds nothing of that kind.
+Every `set` call clears the clipboard first, so the new value replaces everything that was there, and throws when the system rejects that value. `get` calls return `undefined` (or an empty array for files) when the clipboard holds nothing of that kind.
 
 ## HTML with a plain-text fallback
 

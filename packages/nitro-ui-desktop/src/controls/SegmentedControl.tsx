@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   processColor,
   registerView,
@@ -12,6 +12,8 @@ import type {
   SegmentedTrackingMode,
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopSegmentedControl } from '../specs/NativeDesktopSegmentedControl.nitro'
+import { controlPropsSetters } from './controlPropsSetters'
+import { useLatest } from './useLatest'
 
 interface NativeDesktopSegmentedControlHostProps extends Omit<SharedViewProps, 'children'> {
   segments: SegmentedSegment[]
@@ -39,15 +41,12 @@ const DesktopSegmentedControlHost = registerView(
   () => new NativeDesktopSegmentedControl(),
   {
     ...viewPropsSetters,
+    ...controlPropsSetters,
     segments: (view, value) => { view.segments = value },
     selectedIndex: (view, value) => { view.selectedIndex = value },
     selectedIndices: (view, value) => { view.selectedIndices = value },
     trackingMode: (view, value) => { view.trackingMode = value },
-    disabled: (view, value) => { view.disabled = value },
-    controlSize: (view, value) => { view.controlSize = value },
     tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
-    tooltip: (view, value) => { view.tooltip = value },
-    accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
@@ -84,10 +83,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
     ...viewProps
   } = props
 
-  const latestProps = useRef(props)
-  useLayoutEffect(() => {
-    latestProps.current = props
-  })
+  const latestProps = useLatest(props)
 
   const attachRef = useCallback((nativeView: NativeDesktopSegmentedControl | null) => {
     if (nativeView === null) {
@@ -103,7 +99,7 @@ export function SegmentedControl(props: SegmentedControlProps) {
       nativeView.setOnSelect(undefined)
       nativeView.setOnSelectedIndicesChange(undefined)
     }
-  }, [])
+  }, [latestProps])
 
   return (
     <DesktopSegmentedControlHost

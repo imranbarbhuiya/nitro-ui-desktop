@@ -1,18 +1,6 @@
 internal import AppKit
 internal import NitroModules
 
-private final class TapActionTarget: NSObject {
-  let onTrigger: () -> Void
-
-  init(onTrigger: @escaping () -> Void) {
-    self.onTrigger = onTrigger
-  }
-
-  @objc func handleTap(_ recognizer: NitroTapGestureRecognizer) {
-    onTrigger()
-  }
-}
-
 /// Custom AppKit tap recognizer matching UIKit's `UITapGestureRecognizer` semantics:
 /// - Transform-aware hit testing via `NitroViewGeometry`
 /// - Honors `numberOfTapsRequired`, on every Nth click of a run, and `numberOfTouchesRequired` (> 1 never fires for a
@@ -162,7 +150,7 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
 
 final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGestureRecognizer, RelatedGestureRecognizer {
   let gestureRecognizer = NitroTapGestureRecognizer()
-  private var actionTarget: TapActionTarget?
+  private var actionTarget: GestureActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridTapGestureRecognizerSpec, any HybridViewSpec), Bool>)?
   var shouldRecognizeSimultaneouslyWith: (any Callback<(any HybridTapGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
@@ -174,7 +162,7 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
 
   override init() throws {
     try super.init()
-    let target = TapActionTarget { [weak self] in
+    let target = GestureActionTarget { [weak self] in
       self?.handleTap()
     }
     actionTarget = target
@@ -183,7 +171,7 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
     }
     gestureRecognizer.delegate = relationDelegate
     gestureRecognizer.target = target
-    gestureRecognizer.action = #selector(TapActionTarget.handleTap(_:))
+    gestureRecognizer.action = #selector(GestureActionTarget.handle(_:))
     gestureRecognizer.accessibilityPressHandler = { [weak self] in
       guard let self, self.gestureRecognizer.isEnabled, self.owner != nil else { return false }
       self.gestureRecognizer.movePointerToCenter()
@@ -210,10 +198,8 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
   var numberOfTapsRequired: Double {
     get { Double(gestureRecognizer.numberOfTapsRequired) }
     set {
-      do {
-        gestureRecognizer.numberOfTapsRequired = try gestureCount(newValue, atLeast: 1, name: "numberOfTapsRequired")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureCount(newValue, atLeast: 1, name: "numberOfTapsRequired") {
+        gestureRecognizer.numberOfTapsRequired = value
       }
     }
   }
@@ -221,10 +207,8 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
   var numberOfTouchesRequired: Double {
     get { Double(gestureRecognizer.numberOfTouchesRequired) }
     set {
-      do {
-        gestureRecognizer.numberOfTouchesRequired = try gestureCount(newValue, atLeast: 1, name: "numberOfTouchesRequired")
-      } catch {
-        UIErrorHandler.report(error)
+      if let value = gestureCount(newValue, atLeast: 1, name: "numberOfTouchesRequired") {
+        gestureRecognizer.numberOfTouchesRequired = value
       }
     }
   }

@@ -260,13 +260,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
 
   func setMenu(items: [FlatMenuItem], onClick: any Callback<String, Void>) throws {
     guard !isRemoved else { return }
-    let built = try DesktopMenuBuilder.buildMenu(title: "TrayMenu", items: items) { id in
-      do {
-        try onClick.callSync(id)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    let built = try DesktopMenuBuilder.buildMenu(title: "TrayMenu", items: items) { try onClick.callSync($0) }
 
     if isOpeningMenu, let currentMenu = self.menu {
       // Allow setOnClick handlers to rebuild menu items dynamically as the menu opens.
@@ -292,6 +286,10 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   }
 
   func clearMenu() throws {
+    detachMenu()
+  }
+
+  private func detachMenu() {
     if let existing = self.menu {
       if isOpeningMenu {
         existing.cancelTrackingWithoutAnimation()
@@ -343,12 +341,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   }
 
   private func invokeClickListener(_ button: TrayClickButton) {
-    guard let clickListener else { return }
-    do {
-      try clickListener.callSync(button)
-    } catch {
-      DesktopErrorHandler.report(error)
-    }
+    DesktopErrorHandler.reporting { try clickListener?.callSync(button) }
   }
 
   fileprivate func handleMenuWillOpen(_ openingMenu: NSMenu) {
@@ -395,21 +388,10 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
       reloadCleanupID = nil
     }
     clickListener = nil
-    if let existing = menu {
-      if isOpeningMenu {
-        existing.cancelTrackingWithoutAnimation()
-      }
-      if Self.activeTrayMenuForTesting === existing {
-        Self.activeTrayMenuForTesting = nil
-      }
-      existing.delegate = nil
-    }
-    menu = nil
-    menuTarget = nil
+    detachMenu()
     menuDelegate.owner = nil
     buttonTarget.owner = nil
     if let item = statusItem {
-      item.menu = nil
       item.button?.target = nil
       item.button?.action = nil
       NSStatusBar.system.removeStatusItem(item)

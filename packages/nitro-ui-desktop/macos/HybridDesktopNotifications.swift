@@ -21,7 +21,7 @@ private class DesktopNotificationCenterDelegateBase: NSObject {
 private final class DesktopNotificationCenterDelegate: DesktopNotificationCenterDelegateBase {
   nonisolated(unsafe) static let shared = DesktopNotificationCenterDelegate()
 
-  private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
+  private var listeners = OrderedListeners<any Callback<NotificationClickEvent, Void>>()
   /// Clicks that arrived while no listener was registered, such as the click that launched the app.
   private let clickEvents = EventQueue<NotificationClickEvent>()
 
@@ -47,14 +47,12 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
     if center.delegate !== self {
       center.delegate = self
     }
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
   }
 
   @MainActor
   func addListener(_ listener: any Callback<NotificationClickEvent, Void>) -> DesktopSubscription {
     ensureInstalled()
-    let token = UUID()
-    listeners[token] = listener
+    let token = listeners.add(listener)
     if !clickEvents.isEmpty {
       // Deliver after `onClick` returns, like a click that arrives later.
       DispatchQueue.main.async { [weak self] in
@@ -63,7 +61,7 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
       }
     }
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.listeners.removeValue(forKey: token)
+      self?.listeners.remove(token)
     })
   }
 
@@ -74,13 +72,7 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
 
   @MainActor
   private func emit(_ event: NotificationClickEvent) {
-    for listener in listeners.values {
-      do {
-        try listener.callSync(event)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    listeners.forEach { try $0.callSync(event) }
   }
 
   @MainActor
@@ -141,7 +133,7 @@ private actor NotificationCategoryStore {
   static let shared = NotificationCategoryStore()
   private static let identifierPrefix = "nitro.desktop.category."
 
-  private var lastUpdate: Task<Void, Never>?
+  private var lastUpdate: Task<Void, any Error>?
   /// Categories this process added recently. A request shown right away is briefly neither pending
   /// nor delivered after `add` returns, so these are kept even when the system does not list them.
   private static let recentCapacity = 32
@@ -170,20 +162,15 @@ private actor NotificationCategoryStore {
       }
     }
     let keep = Set(recentCategoryIDs)
-    let step = Task { () -> Result<Void, any Error> in
-      await previous?.value
+    let step = Task {
+      _ = await previous?.result
       if let category {
         await Self.replaceUnusedCategories(adding: category, keeping: keep)
       }
-      do {
-        try await UNUserNotificationCenter.current().add(request)
-        return .success(())
-      } catch {
-        return .failure(error)
-      }
+      try await UNUserNotificationCenter.current().add(request)
     }
-    lastUpdate = Task { _ = await step.value }
-    try await step.value.get()
+    lastUpdate = step
+    try await step.value
   }
 
   private static func replaceUnusedCategories(adding category: UNNotificationCategory, keeping recent: Set<String>) async {
