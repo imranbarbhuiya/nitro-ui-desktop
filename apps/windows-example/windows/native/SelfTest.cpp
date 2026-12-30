@@ -1858,7 +1858,14 @@ private:
            m.opacity == 1 && m.underChildren && m.tint == baseTint && std::abs(m.luminosityOpacity - baseLuminosity) < 0.001 && m.hitTestable &&
                std::abs(m.cornerRadius - radius) < 0.01,
            materialText(m) + format("; card corners %.1f", radius));
-    checkGlassBlur(card);
+    // Windows draws the material a few frames after the card: until then the card shows the bare stripes.
+    waitUntilFor(3000, [card] { return glassStep(card) < 40; }, [this, done, card, dark, baseTint, baseLuminosity](bool) {
+      checkGlassBlur(card);
+      checkGlassTint(card, dark, baseTint, baseLuminosity, done);
+    });
+  }
+
+  void checkGlassTint(GlassView* card, bool dark, uint32_t baseTint, double baseLuminosity, Done done) {
     const auto plain = glassBand(card);
     screenshot(dark ? L"glass-regular-dark.png" : L"glass-regular-light.png", [this, done, card, dark, baseTint, baseLuminosity, plain] {
       const std::string tinted = "glass: tintColor tints the material by its alpha, over animationDuration, and clearing it restores the plain material";
@@ -1945,6 +1952,25 @@ private:
                                 "fallback #%06X (Windows draws no acrylic here, with transparency effects on: no GPU effects, or no backdrop)",
                                 low[0], low[1], low[2], high[0], high[1], high[2], m.fallback),
                          true};
+  }
+
+  /** The largest change of a color channel between neighbouring pixels along the band that `glassBand` averages. */
+  static int glassStep(GlassView* card) {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto shot = printClient(window);
+    POINT from = pointIn(*card, 0.2, 0.15);
+    POINT to = pointIn(*card, 0.8, 0.15);
+    ScreenToClient(window, &from);
+    ScreenToClient(window, &to);
+    int largest = 0;
+    for (int x = from.x; x < to.x; ++x) {
+      const uint32_t left = shot.at(x, from.y);
+      const uint32_t right = shot.at(x + 1, from.y);
+      for (const int shift : {0, 8, 16}) {
+        largest = std::max(largest, std::abs(static_cast<int>((left >> shift) & 0xff) - static_cast<int>((right >> shift) & 0xff)));
+      }
+    }
+    return largest;
   }
 
   /** The card's composed color, averaged along a band near its top (above its label), from a fifth to four fifths across. */
