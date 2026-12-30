@@ -4,13 +4,13 @@ import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { requestedPort } from '#tooling/devServerPort'
+import { launchArguments } from '#tooling/launchArguments'
 import { runCapture } from '#tooling/run'
 import { serveOnHost } from '../src/loopbackServer'
 import {
   assertDevServerReachable,
   checkDevServer,
   effectiveServerURL,
-  launchArguments,
   normalizedServerURL,
   openFreshLog,
   parseServerURL,
@@ -18,7 +18,7 @@ import {
   serverFileURL,
 } from '../src/runApp'
 import { followAppLog, portDeniedMessage } from '../src/start'
-import { devServerURL, launchCommand, launchKeys, REFUSED_KEYS, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
+import { devServerURL, launchKeys, REFUSED_KEYS, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
 
 async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -56,8 +56,7 @@ describe('start', () => {
       ['D', 'shift+d'],
     ])
     expect(keys[0]!.command).toEqual(['bun.exe', 'cli.ts', 'run', '--root', 'C:\\My App', '--server', 'http://127.0.0.1:9000'])
-    expect(keys[1]!.command).toEqual(launchCommand({ bun: 'bun.exe', cli: 'cli.ts', root: 'C:\\My App', port: '9000', skipBuild: true }))
-    expect(keys[1]!.command.at(-1)).toBe('--skip-build')
+    expect(keys[1]!.command).toEqual(['bun.exe', 'cli.ts', 'run', '--root', 'C:\\My App', '--server', 'http://127.0.0.1:9000', '--skip-build'])
   })
 
   test('takes the iOS and Android keys out of the dev server, saying where those apps run', () => {
@@ -96,7 +95,7 @@ describe('start', () => {
     ])
   })
 
-  test('a server started through the preload patch listens on 127.0.0.1', () => {
+  test('returns the real server, listening on 127.0.0.1', () => {
     const bun = { serve: Bun.serve }
     serveOnHost('127.0.0.1', bun)
     const server = bun.serve({ port: 0, fetch: () => new Response('ok') })

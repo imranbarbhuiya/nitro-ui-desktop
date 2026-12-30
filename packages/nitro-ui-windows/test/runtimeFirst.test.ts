@@ -4,9 +4,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
-import { packageDirectory } from '#tooling/packageDirectory'
-import { runCapture } from '#tooling/run'
-import { packageRoot } from '../src/packageDirectory'
+import { runBundleWorker } from '../../desktop-tooling/test/runBundleWorker'
 
 const RUNTIME_STUB = `globalThis.runtimeRuns = (globalThis.runtimeRuns ?? 0) + 1
 globalThis.console = { info: (message) => { globalThis.logged.push(message) } }
@@ -49,7 +47,6 @@ async function bundleAndRun({ entrySource, entryName = 'app.ts', runtime = 'dire
   const canonical = realpathSync.native(await mkdtemp(join(tmpdir(), 'nitro-windows-runtime-first-')))
   const root = shortRoot ? shortPath(canonical) : canonical
   try {
-    const bundlerDir = packageDirectory('nitro-ui-bundler', [packageRoot()])
     // A stand-in for nitro-ui-runtime, which needs the native modules: it installs `console` like the real one.
     if (runtime === 'direct') {
       await writePackage(join(root, 'node_modules/nitro-ui-runtime'), 'nitro-ui-runtime', RUNTIME_STUB)
@@ -63,41 +60,18 @@ async function bundleAndRun({ entrySource, entryName = 'app.ts', runtime = 'dire
     await writeFile(join(root, 'first.ts'), `console.info('first module')\nexport {}\n`)
     const entry = join(root, entryName)
     await writeFile(entry, entrySource)
-    const output = join(root, 'bundle.js')
-    const result = await runCapture(
-      [
-        process.execPath,
-        '--preload',
-        resolve(import.meta.dir, '../src/preload.ts'),
-        resolve(import.meta.dir, '../src/bundleWorker.ts'),
-        '--bundler', bundlerDir,
-        '--mode', 'debug',
-        '--entry', entry,
-        '--output', output,
-        '--asset-catalog', join(root, 'assets'),
-        '--react-compiler', 'false',
-        '--root', root,
-        '--plugins', '[]',
-      ],
-      {
-        cwd: packageRoot(),
-        env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDir },
-      },
-    )
-    if (result.exitCode !== 0) {
-      throw new Error(`bundleWorker failed (${result.exitCode}):\n${result.stdout}\n${result.stderr}`)
-    }
+    const code = await runBundleWorker({ cli: resolve(import.meta.dir, '../src'), bundlerVariable: 'NITRO_UI_WINDOWS_BUNDLER_DIRECTORY', root: root, entry: entry })
     const context = createContext({ logged: [] })
     runInContext('delete globalThis.console', context)
     expect(runInContext('typeof console', context)).toBe('undefined')
-    runInContext(await Bun.file(output).text(), context)
+    runInContext(code, context)
     return { logged: runInContext('logged', context), runtimeRuns: runInContext('globalThis.runtimeRuns', context) }
   } finally {
     await rm(canonical, { recursive: true, force: true })
   }
 }
 
-describe('nitro-ui-runtime in a Windows bundle (always built without a dev server)', () => {
+describe('nitro-ui-runtime in a bundle built without the dev server', () => {
   test('runs before a module the entry imports ahead of it', async () => {
     const run = await bundleAndRun({ entrySource: `import './first'\nimport 'nitro-ui-runtime'\nconsole.info('entry')\n` })
     expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })

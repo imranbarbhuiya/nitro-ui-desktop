@@ -56,20 +56,6 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
   NitroUIDev: ['HybridDevBundles', 'HybridDevErrors', 'HybridDevLoadingView', 'HybridDevMenu', 'HybridDevToast'],
 }
 
-/** The headers of the classes above that live in this package's native/ directory, by library. */
-export const NATIVE_IMPLEMENTATION_DIRECTORIES: Readonly<Record<string, string>> = {
-  NitroUICore: 'nitro-ui-core/include/NitroUICore',
-  NitroUIRenderer: 'nitro-ui-renderer/include/NitroUIRenderer',
-  NitroUINavigation: 'nitro-ui-navigation/include/NitroUINavigation',
-  NitroGlass: 'nitro-ui-glass/include/NitroGlass',
-  NitroLinks: 'nitro-links/include/NitroLinks',
-  NitroDesktop: 'nitro-desktop/include/NitroDesktop',
-  NitroUISwiftUI: 'nitro-ui-swiftui/include/NitroUISwiftUI',
-  NitroWidgets: 'nitro-ui-widgets/include/NitroWidgets',
-  NitroUINetworking: 'nitro-networking/include/NitroUINetworking',
-  NitroUIDev: 'nitro-ui-dev/include/NitroUIDev',
-}
-
 /** Implementations that come from the upstream package instead of native/. */
 export const UPSTREAM_IMPLEMENTATIONS = new Set(['HybridNativeURL', 'HybridNativeURLSearchParams'])
 

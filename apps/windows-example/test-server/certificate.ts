@@ -26,7 +26,6 @@ function oid(dotted: string) {
 }
 const utcTime = (date: Date) => der(0x17, Buffer.from(`${date.toISOString().replace(/[-:T]/g, '').slice(2, 14)}Z`))
 
-/** A throwaway self-signed certificate for 127.0.0.1, made in memory: no client trusts it, nothing is installed. */
 export function selfSignedCertificate() {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const name = sequence(der(0x31, sequence(oid('2.5.4.3'), der(0x0c, Buffer.from('nitro-ui loopback test')))))

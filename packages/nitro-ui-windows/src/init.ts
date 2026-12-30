@@ -1,12 +1,13 @@
 import { basename, join } from 'node:path'
+import { formatIssues } from '#tooling/appConfig'
 import { fileExists } from '#tooling/files'
 import { appManifestSchema, updateGitignore, updatePackageScripts, writeIfMissing, type InitResult } from '#tooling/init'
 import { readPackageManifest } from '#tooling/packageDirectory'
+import { escapeXml } from '#tooling/xml'
 import {
   DEFAULT_MINIMUM_WINDOWS,
   deriveAppId,
   deriveExecutableName,
-  formatIssues,
   readOptionalAppConfig,
   WINDOWS_CONFIG_PATH,
   windowsConfigSchema,
@@ -33,15 +34,6 @@ export const WINDOWS_SCRIPTS = {
 export const WINDOWS_GITIGNORE_ENTRIES = ['.nitro/windows/', 'windows/build/', 'windows/dist/']
 
 export const APP_MANIFEST_PATH = 'windows/app.manifest'
-
-export function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;')
-}
 
 /**
  * The application manifest embedded in the executable: Windows 10/11 compatibility, per-monitor v2 DPI awareness (crisp

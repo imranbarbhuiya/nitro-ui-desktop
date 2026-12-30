@@ -50,7 +50,7 @@ function parseMarker(contents: string): z.infer<typeof markerSchema> | undefined
   return marker.success ? marker.data : undefined
 }
 
-function isRunning(pid: number): boolean {
+export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true

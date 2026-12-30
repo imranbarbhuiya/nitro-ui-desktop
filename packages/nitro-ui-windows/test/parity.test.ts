@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { parseSync } from 'rolldown/utils'
 import { packageDirectory } from '#tooling/packageDirectory'
+import { specFiles, specMembers } from '../../desktop-tooling/test/specMembers'
 import { UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { packageRoot } from '../src/packageDirectory'
 
@@ -28,53 +29,6 @@ interface Row {
   notes: string
 }
 
-function walkNitroSpecs(dir: string): string[] {
-  const out: string[] = []
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return out
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      out.push(...walkNitroSpecs(full))
-    } else if (entry.endsWith('.nitro.ts')) {
-      out.push(full)
-    }
-  }
-  return out.sort()
-}
-
-/** `package::Spec::member` for every member of every spec class, as PARITY.md spells them. */
-function specMemberKeys(): string[] {
-  const keys: string[] = []
-  for (const packageName of TRACKED_PACKAGES) {
-    for (const file of walkNitroSpecs(join(packageDirectory(packageName, [packageRoot()]), 'src'))) {
-      const parsed = parseSync(file, readFileSync(file, 'utf8'))
-      for (const statement of parsed.program.body) {
-        const decl = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
-        if (decl === null || decl === undefined || decl.type !== 'ClassDeclaration' || decl.id === null) {
-          continue
-        }
-        for (const member of decl.body.body) {
-          if (member.type !== 'MethodDefinition' && member.type !== 'PropertyDefinition') {
-            continue
-          }
-          const key = member.key
-          const name = key.type === 'Identifier' ? key.name : key.type === 'Literal' ? String(key.value) : undefined
-          if (name === undefined) continue
-          const prefix = member.static ? 'static ' : ''
-          const suffix = member.type === 'MethodDefinition' && member.kind !== 'constructor' ? '()' : ''
-          keys.push(`${packageName}::${decl.id.name}::${prefix}${name}${suffix}`)
-        }
-      }
-    }
-  }
-  return keys
-}
-
 /**
  * `package::Spec` -> the implementation class names its platform decorators give (`className: 'HybridFonts'`), for
  * every spec class the app constructs. Classes without one (View, GestureRecognizer) come from factories.
@@ -82,7 +36,7 @@ function specMemberKeys(): string[] {
 function specImplementationClasses(): Map<string, Set<string>> {
   const classes = new Map<string, Set<string>>()
   for (const packageName of TRACKED_PACKAGES) {
-    for (const file of walkNitroSpecs(join(packageDirectory(packageName, [packageRoot()]), 'src'))) {
+    for (const file of specFiles(packageDirectory(packageName, [packageRoot()]))) {
       const source = readFileSync(file, 'utf8')
       const parsed = parseSync(file, source)
       let previousEnd = 0
@@ -103,27 +57,13 @@ function specImplementationClasses(): Map<string, Set<string>> {
   return classes
 }
 
-/** Every file under `dir` whose name ends with one of `extensions`. */
-function walkFiles(dir: string, extensions: readonly string[]): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      out.push(...walkFiles(full, extensions))
-    } else if (extensions.some((extension) => entry.endsWith(extension))) {
-      out.push(full)
-    }
-  }
-  return out
-}
-
 /**
  * The spec classes Windows implements: the classes listed in implementations.ts, and every class in native/ built on a
  * spec or its generated stub (`: public HybridContainerViewStub`), such as the views `Application.createView` makes.
  */
 function implementedSpecs(): Set<string> {
   const specs = new Set([...Object.values(WINDOWS_IMPLEMENTATIONS).flat(), ...UPSTREAM_IMPLEMENTATIONS].map((name) => name.replace(/^Hybrid/, '')))
-  for (const file of walkFiles(resolve(import.meta.dir, '../native'), ['.hpp', '.h', '.cpp'])) {
+  for (const file of new Bun.Glob('**/*.{hpp,h,cpp}').scanSync({ cwd: resolve(import.meta.dir, '../native'), absolute: true })) {
     for (const match of readFileSync(file, 'utf8').matchAll(/public\s+(?:virtual\s+)?Hybrid(\w+?)(?:Stub|Spec)\b/g)) {
       specs.add(match[1] ?? '')
     }
@@ -186,7 +126,7 @@ describe('PARITY.md drift check', () => {
     const duplicates = parity.rows.filter((row) => seen.has(row.key) || (seen.add(row.key), false)).map((row) => row.key)
     expect(duplicates).toEqual([])
 
-    const specKeys = specMemberKeys()
+    const specKeys = TRACKED_PACKAGES.flatMap((name) => specMembers(packageDirectory(name, [packageRoot()])).map((member) => `${name}::${member}`))
     expect(specKeys.length).toBeGreaterThan(200)
     const specSet = new Set(specKeys)
     expect(specKeys.filter((key) => seen.has(key) === false)).toEqual([])

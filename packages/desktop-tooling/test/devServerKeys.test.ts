@@ -69,12 +69,12 @@ describe('interceptKeypresses', () => {
     const handled: string[] = []
     const heard: unknown[][] = []
     stream.on('keypress', (...args: unknown[]) => heard.push(args))
-    const restore = interceptKeypresses(stream, (text) => {
+    interceptKeypresses(stream, (text) => {
       if (taken.includes(text) === false) return false
       handled.push(text)
       return true
     })
-    return { stream: stream, handled: handled, heard: heard, restore: restore }
+    return { stream: stream, handled: handled, heard: heard }
   }
 
   test('takes its keys from listeners attached before and after it', () => {
@@ -145,14 +145,6 @@ describe('interceptKeypresses', () => {
     expect(heard).not.toContain('D')
     stream.destroy()
   })
-
-  test('stops intercepting when restored', () => {
-    const { stream, handled, heard, restore } = setUp(['d'])
-    restore()
-    stream.emit('keypress', 'd', key('d'))
-    expect(handled).toEqual([])
-    expect(heard).toHaveLength(1)
-  })
 })
 
 describe('addHelpLines', () => {
@@ -207,17 +199,15 @@ describe('interceptHelp', () => {
   test('rewrites the help and passes everything else through', () => {
     const printed: unknown[][] = []
     const target = { log: (...args: unknown[]) => void printed.push(args) }
-    const restore = interceptHelp(target, macKeys)
+    interceptHelp(target, macKeys)
 
     target.log(help)
     target.log('Reload requested.')
     target.log('%s and %s', help, 2)
     const error = new Error('build failed')
     target.log(error)
-    restore()
-    target.log(help)
 
-    expect(printed).toEqual([[addHelpLines(help, macKeys)], ['Reload requested.'], ['%s and %s', help, 2], [error], [help]])
+    expect(printed).toEqual([[addHelpLines(help, macKeys)], ['Reload requested.'], ['%s and %s', help, 2], [error]])
   })
 
   test('puts the added keys where the removed iOS keys were', () => {
@@ -292,41 +282,7 @@ describe('startKeyCommand', () => {
     }
   }
 
-  test.skipIf(process.platform === 'win32')('stop ends the command and the processes it started', async () => {
-    const pidFile = join(tmpdir(), `nitro-key-command-${process.pid}.pid`)
-    // The shell starts a child of its own, like `run` starts a compiler, and waits for it.
-    const command = startKeyCommand(['/bin/sh', '-c', `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`], {
-      cwd: import.meta.dir,
-      env: process.env,
-    })
-    try {
-      let grandchild = 0
-      for (let attempt = 0; attempt < 100 && grandchild === 0; attempt += 1) {
-        await Bun.sleep(20)
-        // The file exists before the shell has written the PID to it.
-        grandchild = Number(await Bun.file(pidFile).text().catch(() => ''))
-      }
-      expect(grandchild).toBeGreaterThan(0)
-      expect(isRunning(grandchild)).toBe(true)
-
-      command.stop()
-      await command.exited
-      for (let attempt = 0; attempt < 50 && isRunning(grandchild); attempt += 1) await Bun.sleep(20)
-      expect(isRunning(grandchild)).toBe(false)
-      // Stopping again after it exited is harmless.
-      command.stop()
-    } finally {
-      await rm(pidFile, { force: true })
-    }
-  })
-
-  test.skipIf(process.platform === 'win32')('settles when the command exits on its own', async () => {
-    const command = startKeyCommand(['/usr/bin/true'], { cwd: import.meta.dir, env: process.env })
-    await command.exited
-    command.stop()
-  })
-
-  test.skipIf(process.platform !== 'win32')('stop ends the command and the processes it started on Windows', async () => {
+  test('stop ends the command and the processes it started', async () => {
     const pidFile = join(tmpdir(), `nitro-key-command-${process.pid}.pid`)
     // The command starts a child of its own, like `run` starts a compiler, and waits for it.
     const child = `const c = Bun.spawn([process.execPath, '-e', 'await Bun.sleep(30000)']); await Bun.write(${JSON.stringify(pidFile)}, String(c.pid)); await c.exited`
@@ -335,6 +291,7 @@ describe('startKeyCommand', () => {
       let grandchild = 0
       for (let attempt = 0; attempt < 250 && grandchild === 0; attempt += 1) {
         await Bun.sleep(20)
+        // The file can exist before the PID is written to it.
         grandchild = Number(await Bun.file(pidFile).text().catch(() => ''))
       }
       expect(grandchild).toBeGreaterThan(0)
@@ -344,13 +301,14 @@ describe('startKeyCommand', () => {
       await command.exited
       for (let attempt = 0; attempt < 250 && isRunning(grandchild); attempt += 1) await Bun.sleep(20)
       expect(isRunning(grandchild)).toBe(false)
+      // Stopping again after it exited is harmless.
       command.stop()
     } finally {
       await rm(pidFile, { force: true })
     }
   })
 
-  test.skipIf(process.platform !== 'win32')('settles when the command exits on its own on Windows', async () => {
+  test('settles when the command exits on its own', async () => {
     const command = startKeyCommand([process.execPath, '-e', '0'], { cwd: import.meta.dir, env: process.env })
     await command.exited
     command.stop()

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { parseSync } from 'rolldown/utils'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { packageDirectory } from '#tooling/packageDirectory'
+import { specMembers } from '../../desktop-tooling/test/specMembers'
 import { packageRoot } from '../src/packageDirectory'
 
 const VALID_STATUSES = new Set(['works', 'Mac equivalent', 'no-op by design', 'missing'])
@@ -19,66 +19,6 @@ const TRACKED_PACKAGES = [
   'nitro-ui-swiftui',
   'nitro-ui-widgets',
 ] as const
-
-interface SpecMemberEntry {
-  packageName: string
-  specName: string
-  member: string
-}
-
-function walkNitroSpecs(dir: string): string[] {
-  const out: string[] = []
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return out
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry)
-    const st = statSync(full)
-    if (st.isDirectory()) {
-      out.push(...walkNitroSpecs(full))
-    } else if (entry.endsWith('.nitro.ts')) {
-      out.push(full)
-    }
-  }
-  return out.sort()
-}
-
-function extractSpecMembersFromPackages(): SpecMemberEntry[] {
-  const results: SpecMemberEntry[] = []
-  for (const packageName of TRACKED_PACKAGES) {
-    const specFiles = walkNitroSpecs(join(packageDirectory(packageName, [packageRoot()]), 'src'))
-    for (const file of specFiles) {
-      const source = readFileSync(file, 'utf8')
-      const parsed = parseSync(file, source)
-      for (const statement of parsed.program.body) {
-        const decl = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
-        if (decl === null || decl === undefined || decl.type !== 'ClassDeclaration' || decl.id === null) {
-          continue
-        }
-        const specName = decl.id.name
-        for (const member of decl.body.body) {
-          if (member.type !== 'MethodDefinition' && member.type !== 'PropertyDefinition') {
-            continue
-          }
-          const key = member.key
-          const rawName = key.type === 'Identifier' ? key.name : key.type === 'Literal' ? String(key.value) : undefined
-          if (rawName === undefined) continue
-          const prefix = member.static ? 'static ' : ''
-          const suffix = member.type === 'MethodDefinition' && member.kind !== 'constructor' ? '()' : ''
-          results.push({
-            packageName: packageName,
-            specName: specName,
-            member: `${prefix}${rawName}${suffix}`,
-          })
-        }
-      }
-    }
-  }
-  return results
-}
 
 function parseParityMarkdown(markdown: string): {
   entries: Map<string, string>
@@ -145,27 +85,10 @@ describe('PARITY.md drift check', () => {
     expect(parsed.invalidStatuses).toEqual([])
     expect(parsed.duplicateKeys).toEqual([])
 
-    const specMembers = extractSpecMembersFromPackages()
-    expect(specMembers.length).toBeGreaterThan(200)
-
-    const specKeys = new Set<string>()
-    const missingFromDoc: string[] = []
-    for (const item of specMembers) {
-      const key = `${item.packageName}::${item.specName}::${item.member}`
-      specKeys.add(key)
-      if (parsed.entries.has(key) === false) {
-        missingFromDoc.push(key)
-      }
-    }
-
-    const staleInDoc: string[] = []
-    for (const key of parsed.entries.keys()) {
-      if (specKeys.has(key) === false) {
-        staleInDoc.push(key)
-      }
-    }
-
-    expect(missingFromDoc).toEqual([])
-    expect(staleInDoc).toEqual([])
+    const specKeys = TRACKED_PACKAGES.flatMap((name) => specMembers(packageDirectory(name, [packageRoot()])).map((member) => `${name}::${member}`))
+    expect(specKeys.length).toBeGreaterThan(200)
+    expect(specKeys.filter((key) => parsed.entries.has(key) === false)).toEqual([])
+    const specSet = new Set(specKeys)
+    expect([...parsed.entries.keys()].filter((key) => specSet.has(key) === false)).toEqual([])
   })
 })

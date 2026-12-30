@@ -1,19 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readMacOSConfig, readOptionalAppConfig } from '../src/config'
 import { initMacOS } from '../src/init'
-
-async function withApp(body: (root: string) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), 'nitro-macos-config-errors-'))
-  try {
-    await mkdir(join(root, 'macos'), { recursive: true })
-    await body(root)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}
+import { withApp } from './withApp'
 
 describe('config file errors', () => {
   test('lists each problem on its own line under the file path', async () => {

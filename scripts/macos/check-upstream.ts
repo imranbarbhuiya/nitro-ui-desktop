@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { MAC_CORE_OVERRIDES, SHARED_CORE_TARGETS, SHARED_DEV_SWIFT_FILES, SHARED_RUNTIME_SWIFT_FILES, SHARED_RUNTIME_TARGETS } from '../../packages/nitro-ui-macos/src/prepare'
 import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/versions'
@@ -50,15 +51,11 @@ export const BUNDLER_FILES = [
 ] as const
 
 const PackageJsonSchema = z.object({
-  name: z.string().optional(),
-  version: z.string().optional(),
   dependencies: z.record(z.string(), z.string()).optional(),
   peerDependencies: z.record(z.string(), z.string()).optional(),
 })
 
 interface ExtractedPackage {
-  name: string
-  version: string
   directory: string | undefined
 }
 
@@ -74,48 +71,29 @@ interface SpecMemberInfo {
   file: string
 }
 
-function parseCliArgs(argv: string[]): { targetVersion: string; baseVersion: string } {
-  let targetVersion: string | undefined
-  let baseVersion = SUPPORTED_NITRO_UI_VERSION
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]
-    if (arg === undefined) continue
-    if (arg === '--help' || arg === '-h') {
-      console.log(
-        [
-          'Usage: bun scripts/macos/check-upstream.ts <target-version> [--from <base-version>]',
-          '',
-          `Compares npm tarballs for NitroUI packages against --from (default: ${SUPPORTED_NITRO_UI_VERSION}).`,
-          'Exits non-zero when Mac bump work is required, and 0 when no relevant changes exist.',
-        ].join('\n'),
-      )
-      process.exit(0)
-    }
-    if (arg === '--from') {
-      const next = argv[i + 1]
-      if (next === undefined || next.startsWith('-')) {
-        throw new Error('--from requires a NitroUI version (for example: --from 0.2.1).')
-      }
-      baseVersion = next
-      i += 1
-      continue
-    }
-    if (arg.startsWith('-')) {
-      throw new Error(`Unknown option: ${arg}`)
-    }
-    if (targetVersion === undefined) {
-      targetVersion = arg
-    } else {
-      throw new Error(`Unexpected extra argument: ${arg}`)
-    }
+function parseCliArgs(args: string[]): { targetVersion: string; baseVersion: string } {
+  const { values, positionals } = parseArgs({
+    args: args,
+    allowPositionals: true,
+    options: { from: { type: 'string', default: SUPPORTED_NITRO_UI_VERSION }, help: { type: 'boolean', short: 'h', default: false } },
+  })
+  if (values.help) {
+    console.log(
+      [
+        'Usage: bun scripts/macos/check-upstream.ts <target-version> [--from <base-version>]',
+        '',
+        `Compares npm tarballs for NitroUI packages against --from (default: ${SUPPORTED_NITRO_UI_VERSION}).`,
+        'Exits non-zero when Mac bump work is required, and 0 when no relevant changes exist.',
+      ].join('\n'),
+    )
+    process.exit(0)
   }
-
+  const [targetVersion, ...extra] = positionals
   if (targetVersion === undefined) {
     throw new Error('Missing target NitroUI version. Example: bun scripts/macos/check-upstream.ts 0.5.0 --from 0.4.0')
   }
-
-  return { targetVersion: targetVersion, baseVersion: baseVersion }
+  if (extra.length > 0) throw new Error(`Unexpected extra argument: ${extra.join(' ')}`)
+  return { targetVersion: targetVersion, baseVersion: values.from }
 }
 
 async function fetchAndExtractTarball(
@@ -126,7 +104,7 @@ async function fetchAndExtractTarball(
   const url = `https://registry.npmjs.org/${pkgName}/-/${pkgName}-${version}.tgz`
   const response = await fetch(url)
   if (response.status === 404) {
-    return { name: pkgName, version: version, directory: undefined }
+    return { directory: undefined }
   }
   if (!response.ok) {
     throw new Error(`Failed to fetch ${url}: HTTP ${response.status} ${response.statusText}`)
@@ -148,7 +126,7 @@ async function fetchAndExtractTarball(
     throw new Error(`Failed to extract ${tarPath}: ${stderr.trim()}`)
   }
 
-  return { name: pkgName, version: version, directory: extractDir }
+  return { directory: extractDir }
 }
 
 async function listAllFiles(rootDir: string, currentDir: string = rootDir): Promise<string[]> {

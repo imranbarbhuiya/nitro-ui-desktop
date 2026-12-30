@@ -25,25 +25,26 @@ export class CommandFailedError extends Error {
 
 export const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
+/** Calls `handle` for each signal that would stop the CLI, in place of its default action. Returns a function that undoes it. */
+function onSignals(handle: (signal: NodeJS.Signals) => void): () => void {
+  for (const signal of FORWARDED_SIGNALS) process.on(signal, handle)
+  return () => {
+    for (const signal of FORWARDED_SIGNALS) process.off(signal, handle)
+  }
+}
+
 /**
  * Sends the signals that would stop the CLI to `child` instead, so the child shuts down on its own terms and the CLI
  * can wait for it and exit with its status. Returns a function that stops forwarding.
  */
 export function forwardSignals(child: { kill(signal: NodeJS.Signals): void }): () => void {
-  const handlers = FORWARDED_SIGNALS.map((signal) => {
-    const handler = (): void => {
-      try {
-        child.kill(signal)
-      } catch {
-        // The child already exited.
-      }
+  return onSignals((signal) => {
+    try {
+      child.kill(signal)
+    } catch {
+      // The child already exited.
     }
-    process.on(signal, handler)
-    return { signal: signal, handler: handler }
   })
-  return () => {
-    for (const { signal, handler } of handlers) process.off(signal, handler)
-  }
 }
 
 /**
@@ -53,15 +54,11 @@ export function forwardSignals(child: { kill(signal: NodeJS.Signals): void }): (
  */
 export function stopOnSignals(child: { kill(signal: NodeJS.Signals): void }): () => void {
   let stopping = false
-  const stop = (): void => {
+  return onSignals(() => {
     if (stopping) return
     stopping = true
     child.kill('SIGTERM')
-  }
-  for (const signal of FORWARDED_SIGNALS) process.on(signal, stop)
-  return () => {
-    for (const signal of FORWARDED_SIGNALS) process.off(signal, stop)
-  }
+  })
 }
 
 /**
@@ -69,14 +66,7 @@ export function stopOnSignals(child: { kill(signal: NodeJS.Signals): void }): ()
  * a signal's default action ends the process without them. Returns a function that undoes it.
  */
 export function exitOnSignals(): () => void {
-  const handlers = FORWARDED_SIGNALS.map((signal) => {
-    const handler = (): void => process.exit(128 + (constants.signals[signal] ?? 0))
-    process.on(signal, handler)
-    return { signal: signal, handler: handler }
-  })
-  return () => {
-    for (const { signal, handler } of handlers) process.off(signal, handler)
-  }
+  return onSignals((signal) => process.exit(128 + (constants.signals[signal] ?? 0)))
 }
 
 /** Runs a command with its output streamed to the terminal. */
@@ -91,6 +81,17 @@ export async function run(command: string[], options: RunOptions): Promise<void>
   })
   const status = await child.exited
   if (status !== 0) throw new CommandFailedError(command, status)
+}
+
+/** Starts a tool with no input and its output readable. */
+function spawnPiped(command: string[], options: Pick<RunOptions, 'cwd' | 'env'>) {
+  return Bun.spawn(command, {
+    cwd: options.cwd,
+    env: options.env ?? process.env,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
 }
 
 async function readInterleaved(streams: ReadableStream<Uint8Array>[]): Promise<string> {
@@ -114,13 +115,7 @@ export async function runQuiet(
   options: RunOptions & { filter?: SuccessOutputFilter },
 ): Promise<void> {
   if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
-  const child = Bun.spawn(command, {
-    cwd: options.cwd,
-    env: options.env ?? process.env,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
+  const child = spawnPiped(command, options)
   const [output, status] = await Promise.all([readInterleaved([child.stdout, child.stderr]), child.exited])
   if (status !== 0) {
     if (output.trim() !== '') console.error(output.trimEnd())
@@ -139,13 +134,7 @@ export async function runLines(
   options: RunOptions & { onLine: (line: string) => void },
 ): Promise<{ status: number; output: string }> {
   if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
-  const child = Bun.spawn(command, {
-    cwd: options.cwd,
-    env: options.env ?? process.env,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
+  const child = spawnPiped(command, options)
   const lines: string[] = []
   const take = (line: string) => {
     lines.push(line)
@@ -173,13 +162,7 @@ export async function runCapture(
     env?: Record<string, string | undefined>
   },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const child = Bun.spawn(command, {
-    cwd: options.cwd,
-    env: options.env ?? process.env,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
+  const child = spawnPiped(command, options)
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),

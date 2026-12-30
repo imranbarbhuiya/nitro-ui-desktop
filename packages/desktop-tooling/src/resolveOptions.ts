@@ -9,9 +9,9 @@ const extensions = ['.tsx', '.ts', '.jsx', '.js', '.json']
  * iOS file comes before the plain one because `Platform.select` also falls back to its `ios` value on desktop. The suffix
  * counts before the extension, so `Panel.macos.ts` wins over `Panel.tsx`. Other bundles keep the bundler's own order.
  */
-export function desktopResolveOptions<Desktop extends DesktopPlatform>(
-  desktop: Desktop,
-  platform: 'ios' | 'android' | NoInfer<Desktop> | undefined,
+export function desktopResolveOptions(
+  desktop: DesktopPlatform,
+  platform: 'ios' | 'android' | undefined,
 ): NonNullable<InputOptions['resolve']> {
   let resolved: string[]
   if (platform === undefined) resolved = extensions

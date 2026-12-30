@@ -2,12 +2,14 @@ import { realpathSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { bundleWorkerCommand } from '#tooling/bundle'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import type { WidgetDeclaration } from '#tooling/widgetSource'
 import { showNothing, stripAnsi } from '#tooling/toolOutput'
 import { CommandFailedError, run, runCapture, runLines, runQuiet } from '#tooling/run'
-import { escapeXml, type ResolvedMacOSConfig } from './config'
+import { escapeXml } from '#tooling/xml'
+import { plistDocument, type ResolvedMacOSConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
 import { verifyMacOSToolchain } from './toolchain'
@@ -20,7 +22,7 @@ type BuildConfiguration = 'debug' | 'release'
 interface BuildOptions {
   root: string
   release: boolean
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   clean?: boolean
@@ -36,23 +38,10 @@ interface BuildResult {
   config: ResolvedMacOSConfig
 }
 
-function defaultArch(): BuildArch {
-  return process.arch === 'x64' ? 'x86_64' : 'arm64'
-}
-
 export function parseArch(value: string | undefined): BuildArch {
-  if (value === undefined) return defaultArch()
+  if (value === undefined) return process.arch === 'x64' ? 'x86_64' : 'arm64'
   if (value === 'arm64' || value === 'x86_64') return value
   throw new Error(`Unsupported architecture "${value}". Use "arm64" or "x86_64".`)
-}
-
-export function parseJobs(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined
-  const parsed = Number(value)
-  if (Number.isInteger(parsed) === false || parsed < 1) {
-    throw new Error(`Invalid --jobs value "${value}". Expected a positive integer.`)
-  }
-  return parsed
 }
 
 async function compileStaticFrameworkIncremental(options: {
@@ -330,11 +319,7 @@ export async function syncInfoPlist(options: {
   if (sourcePlist !== undefined) {
     await copyFile(sourcePlist, plistDestination)
   } else {
-    const generated = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
+    const generated = plistDocument(`  <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
@@ -343,10 +328,7 @@ export async function syncInfoPlist(options: {
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>
-  <string>NSApplication</string>
-</dict>
-</plist>
-`
+  <string>NSApplication</string>`)
     await writeChanged(plistDestination, generated)
   }
 
@@ -385,17 +367,6 @@ interface WidgetData {
 export function widgetDataLocation(config: Pick<ResolvedMacOSConfig, 'appGroup' | 'bundleId'>, signed: boolean): WidgetData {
   if (signed && config.appGroup !== undefined) return { key: 'NitroUIAppGroup', value: config.appGroup }
   return { key: 'NitroUIWidgetData', value: `Library/Application Support/${config.bundleId}/NitroWidgets` }
-}
-
-function plistDocument(body: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-${body}
-</dict>
-</plist>
-`
 }
 
 /**
@@ -603,11 +574,10 @@ export async function cleanScratchDirectory(scratchDir: string, root: string): P
 }
 
 export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
-  const { root, release, verbose } = options
+  const { root, release, arch, verbose } = options
   const configuration: BuildConfiguration = release ? 'release' : 'debug'
-  const arch = options.arch ?? defaultArch()
 
-  const toolchain = await verifyMacOSToolchain(root)
+  const sdkVersion = await verifyMacOSToolchain(root)
   const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false, envFile: options.envFile })
   const { config, nativeDirectory, widgets } = prepared
   const bundleInputs = await resolveBundleInputs(root, config)
@@ -621,43 +591,25 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   await mkdir(bundleDir, { recursive: true })
 
   const bundlerDir = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
-  const preloadPath = resolve(import.meta.dir, 'preload.ts')
-  const workerPath = resolve(import.meta.dir, 'bundleWorker.ts')
-  const entryPath = resolve(root, config.entry)
   const assetCatalogPath = join(bundleDir, 'NitroUIImages.xcassets')
 
   const bundleResourceName = release ? 'main.hbc' : 'main.js'
   const bundleFile = join(bundleDir, bundleResourceName)
-  const frameworkSource = release ? join(bundleDir, 'NitroUIFramework.c') : undefined
-  // Kept next to the bundle, outside the app, like the iOS build keeps it in DERIVED_FILE_DIR.
-  const sourceMapFile = release ? join(bundleDir, 'main.hbc.map') : undefined
+  // The source map is kept next to the bundle, outside the app, like the iOS build keeps it in DERIVED_FILE_DIR.
+  const releaseOutputs = release ? { frameworkSource: join(bundleDir, 'NitroUIFramework.c'), sourceMap: join(bundleDir, 'main.hbc.map') } : undefined
 
-  const workerArgs = [
-    process.execPath,
-    '--preload',
-    preloadPath,
-    workerPath,
-    '--bundler',
-    bundlerDir,
-    '--mode',
-    configuration,
-    '--entry',
-    entryPath,
-    '--output',
-    bundleFile,
-    '--asset-catalog',
-    assetCatalogPath,
-    '--react-compiler',
-    String(config.reactCompiler),
-    '--root',
-    resolve(root),
-    '--plugins',
-    JSON.stringify(config.bundlerPlugins),
-  ]
-  if (options.envFile !== undefined) workerArgs.push('--env-file', options.envFile)
-  if (frameworkSource !== undefined && sourceMapFile !== undefined) {
-    workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', sourceMapFile)
-  }
+  const bundleCommand = bundleWorkerCommand({
+    cli: import.meta.dir,
+    bundler: bundlerDir,
+    root: resolve(root),
+    entry: resolve(root, config.entry),
+    output: bundleFile,
+    assetCatalog: assetCatalogPath,
+    reactCompiler: config.reactCompiler,
+    plugins: config.bundlerPlugins,
+    envFile: options.envFile,
+    release: releaseOutputs,
+  })
 
   const swiftBaseArgs = [
     'swift',
@@ -675,7 +627,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const binPath = runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
 
   try {
-    await run(workerArgs, {
+    await run(bundleCommand, {
       cwd: root,
       verbose: verbose,
       env: {
@@ -694,10 +646,10 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     swiftBuildArgs.push('-j', String(options.jobs))
   }
   swiftBuildArgs.push('--product', config.product)
-  if (frameworkSource !== undefined) {
+  if (releaseOutputs !== undefined) {
     const objectFile = await compileStaticFrameworkIncremental({
       root: root,
-      frameworkSource: frameworkSource,
+      frameworkSource: releaseOutputs.frameworkSource,
       objectFile: join(bundleDir, `NitroUIFramework-${arch}.o`),
       flagsStampPath: join(bundleDir, `NitroUIFramework-${arch}.flags`),
       arch: arch,
@@ -751,7 +703,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     root: root,
     binary: executablePath,
     minimumMacOS: config.minimumMacOS,
-    sdkVersion: toolchain.sdkVersion,
+    sdkVersion: sdkVersion,
     verbose: verbose,
   })
   if (release) {
@@ -795,7 +747,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
       bundleFile: await bundleWidgets({ root: root, config: config, release: release, directory: bundleDir, envFile: options.envFile }),
       bundleDir: bundleDir,
       contentsDir: contentsDir,
-      sdkVersion: toolchain.sdkVersion,
+      sdkVersion: sdkVersion,
       release: release,
       identity: options.signIdentity,
       verbose: verbose,

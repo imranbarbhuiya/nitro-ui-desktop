@@ -1,8 +1,7 @@
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import { bundlerPluginEntrySchema, type BundlerPluginEntry } from './config'
+import { bundlerPluginEntrySchema, type BundlerPluginEntry } from './appConfig'
 
 const appPluginsSchema = z.object({
   root: z.string(),
@@ -48,6 +47,7 @@ const { values } = parseArgs({
   args: process.argv.slice(2),
   options: {
     bundler: { type: 'string' },
+    'runtime-first': { type: 'string' },
     mode: { type: 'string' },
     entry: { type: 'string' },
     output: { type: 'string' },
@@ -62,6 +62,7 @@ const { values } = parseArgs({
 })
 
 const bundlerDir = values.bundler
+const runtimeFirst = values['runtime-first']
 const mode = values.mode
 const entry = values.entry
 const output = values.output
@@ -74,13 +75,13 @@ const plugins = values.plugins
 const envFile = values['env-file']
 
 if (
-  bundlerDir === undefined || mode === undefined || entry === undefined || output === undefined ||
+  bundlerDir === undefined || runtimeFirst === undefined || mode === undefined || entry === undefined || output === undefined ||
   assetCatalog === undefined || root === undefined || plugins === undefined
 ) {
-  throw new Error('bundleWorker requires --bundler, --mode, --entry, --output, --asset-catalog, --root, and --plugins.')
+  throw new Error('bundleWorker requires --bundler, --runtime-first, --mode, --entry, --output, --asset-catalog, --root, and --plugins.')
 }
-// The bundler runs these before NitroUI's own plugins: `runtimeFirst`, then the app's bundler plugins from app.json.
-const runtimeFirstPlugin: BundlerPluginEntry = [fileURLToPath(new URL('./runtimeFirst.ts', import.meta.url)), { entry: entry, root: root }]
+// The bundler runs these before NitroUI's own plugins: the CLI's runtimeFirst.ts, then the app's bundler plugins from app.json.
+const runtimeFirstPlugin: BundlerPluginEntry = [runtimeFirst, { entry: entry, root: root }]
 const appPlugins = { root: root, entries: [runtimeFirstPlugin, ...z.array(bundlerPluginEntrySchema).parse(JSON.parse(plugins))] }
 
 if (mode === 'release') {

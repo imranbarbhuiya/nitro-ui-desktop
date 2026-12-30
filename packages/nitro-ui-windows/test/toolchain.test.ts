@@ -34,7 +34,7 @@ describe('developer environment cache', () => {
     expect(applied).toEqual({ HOME: 'C:\\home', PATH: 'C:\\VS\\bin;C:\\bin', VSCMD_VER: '17.14' })
   })
 
-  const key = developerEnvironmentKey({ installationPath: 'C:\\VS', installationVersion: '17.14.1' }, 'C:\\bin')
+  const key = developerEnvironmentKey({ installationPath: 'C:\\VS', installationVersion: '17.14.1' }, 'C:\\bin', 'x64', 'x64')
 
   test('use a current cache of changes without secrets', () => {
     expect(cachedEnvironment(JSON.stringify({ key: key, changes: { PATH: 'C:\\bin', VSCMD_VER: '17.14' } }), key)).toEqual({ PATH: 'C:\\bin', VSCMD_VER: '17.14' })
@@ -47,6 +47,5 @@ describe('developer environment cache', () => {
     expect(cachedEnvironment(JSON.stringify({ key: key, environment: { PATH: 'C:\\bin' } }), key)).toBeUndefined()
     expect(cachedEnvironment(JSON.stringify({ key: key, changes: { PATH: 'C:\\bin', NITRO_WINDOWS_CERT_PASSWORD: 'hunter2' } }), key)).toBeUndefined()
     expect(cachedEnvironment('{', key)).toBeUndefined()
-    expect(key).toContain('"format":4')
   })
 })

@@ -142,7 +142,7 @@ No build at <path>. Build the app first with `nitro-ui-macos build`.
 ### Invalid flags
 
 ```text
-Invalid port "abc". Expected an integer between 1 and 65535.
+Invalid --port "abc". Expected an integer between 1 and 65535.
 Unsupported architecture "arm64e". Use "arm64" or "x86_64".
 Invalid --jobs value "0". Expected a positive integer.
 Pass either --build-only or --skip-build, not both.

@@ -133,33 +133,7 @@ async function stageNitroUICore(stageRoot: string, destinationDir: string, sourc
   }
 
   const coreSwiftDir = join(sourcesDir, 'NitroUICore')
-  await mkdir(coreSwiftDir, { recursive: true })
-  const upstreamCoreFiles = await readdir(join(sourceDir, 'Sources/NitroUICore'))
-  const expectedSwift = new Set<string>()
-  for (const file of upstreamCoreFiles) {
-    if (file.startsWith('.')) continue
-    expectedSwift.add(file)
-    if (MAC_CORE_OVERRIDES.has(file)) {
-      await linkPath(
-        join(coreSwiftDir, file),
-        join(overlayRoot, 'nitro-ui-core/Sources/NitroUICoreMac', file),
-        stageRoot,
-      )
-    } else {
-      await linkPath(join(coreSwiftDir, file), join(sourceDir, 'Sources/NitroUICore', file), stageRoot)
-    }
-  }
-  for (const overrideFile of MAC_CORE_OVERRIDES) {
-    if (expectedSwift.has(overrideFile) === false) {
-      expectedSwift.add(overrideFile)
-      await linkPath(
-        join(coreSwiftDir, overrideFile),
-        join(overlayRoot, 'nitro-ui-core/Sources/NitroUICoreMac', overrideFile),
-        stageRoot,
-      )
-    }
-  }
-  await pruneUnexpectedEntries(stageRoot, coreSwiftDir, expectedSwift)
+  await stageMergedDirectory(stageRoot, coreSwiftDir, join(sourceDir, 'Sources/NitroUICore'), join(overlayRoot, 'nitro-ui-core/Sources/NitroUICoreMac'))
   await pruneUnexpectedEntries(stageRoot, sourcesDir, new Set(['NitroUICore', ...SHARED_CORE_TARGETS]))
   await pruneUnexpectedEntries(stageRoot, destinationDir, new Set(['Package.swift', 'Sources', 'nitrogen', 'third-party']))
 }

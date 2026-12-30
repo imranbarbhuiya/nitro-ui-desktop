@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
 import { z } from 'zod'
+import { bundlerPluginEntrySchema } from '#tooling/appConfig'
 import { displayPath } from '#tooling/files'
 import { runHarnessTests } from '#tooling/harness'
 import { exitOnSignals } from '#tooling/run'
 import { resetAppOutput } from './appLogs'
-import { bundlerPluginEntrySchema } from './config'
 import { buildLaunchArgs, launchEnvironment, sendSignal, stopRunningApp } from './runApp'
 
 const optionsSchema = z.object({

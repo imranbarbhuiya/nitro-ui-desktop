@@ -3,9 +3,10 @@ import { closeSync, openSync, rmSync } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isDesktopDevServer } from '#tooling/devServerMarker'
+import { isDesktopDevServer, isRunning } from '#tooling/devServerMarker'
 import { DEFAULT_DEV_SERVER_PORT } from '#tooling/devServerPort'
 import { displayPath, fileExists } from '#tooling/files'
+import { launchArguments } from '#tooling/launchArguments'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { hostArch, runsOn } from './arch'
 import { buildWindows, configurationName, executablePath, type BuildArch, type BuildConfiguration } from './build'
@@ -209,16 +210,6 @@ export async function assertDevServerReachable(serverURL: string, starting: () =
   }
 }
 
-/** The app's arguments: in Debug, the dev server to load from (or none), then the ones given after `--`. */
-export function launchArguments(options: { release: boolean; noDevServer?: boolean; serverURL: string; appArgs: readonly string[] }): string[] {
-  const args: string[] = []
-  if (options.release === false) {
-    if (options.noDevServer === true) args.push('-NitroUINoDevServer', 'YES')
-    else args.push('-NitroUIDevServerURL', options.serverURL)
-  }
-  return [...args, ...options.appArgs]
-}
-
 /**
  * Opens a new, empty app log at `path` for writing. The old one is deleted first rather than truncated, so a new file
  * (a new file ID) tells `start`'s follower to read from the beginning even when the new log has already outgrown the
@@ -266,15 +257,6 @@ async function runningInstances(executable: string): Promise<number[]> {
   return instancesOf(executable, parseProcessList(result.stdout))
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function waitForExit(pids: readonly number[], milliseconds: number): Promise<number[]> {
   const deadline = Date.now() + milliseconds
   let remaining = pids.filter(isRunning)
@@ -301,7 +283,7 @@ export async function stopRunningInstances(executable: string): Promise<number[]
 }
 
 /** Prints what is appended to `path` until `done` resolves, then whatever is left. */
-export async function followFile(path: string, done: Promise<unknown>, write: (text: string) => void = (text) => process.stdout.write(text)): Promise<void> {
+export async function followFile(path: string, done: Promise<unknown>): Promise<void> {
   const file = await open(path, 'r')
   const decoder = new TextDecoder()
   const buffer = Buffer.alloc(64 * 1024)
@@ -317,13 +299,13 @@ export async function followFile(path: string, done: Promise<unknown>, write: (t
         const { bytesRead } = await file.read(buffer, 0, buffer.length, position)
         if (bytesRead === 0) break
         position += bytesRead
-        write(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }))
+        process.stdout.write(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }))
       }
       if (wasFinished) break
       await Bun.sleep(100)
     }
     const rest = decoder.decode()
-    if (rest !== '') write(rest)
+    if (rest !== '') process.stdout.write(rest)
   } finally {
     await file.close()
   }

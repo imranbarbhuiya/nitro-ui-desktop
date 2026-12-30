@@ -3,11 +3,11 @@ import { copyFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
 import { z } from 'zod'
+import { parseConfigContents } from '#tooling/appConfig'
 import { fileExists, isMissingFile, writeChanged } from '#tooling/files'
 import { packageDirectory, readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { run } from '#tooling/run'
 import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
-import { parseConfigContents } from './config'
 
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/)
 const versionSchema = z.object({ version: z.string() })
@@ -72,7 +72,6 @@ interface NativeModuleOverrides {
 export interface SkippedMacModule {
   packageName: string
   name: string
-  directory: string
   reason: string
 }
 
@@ -268,16 +267,7 @@ async function findCandidateDirectories(
 
   for (const name of dependencyNames) {
     const searchPaths = require.resolve.paths(`${name}/package.json`) ?? []
-    let packagePath = await findDependencyManifest(name, searchPaths)
-    if (packagePath === undefined) {
-      const resolvedDir = tryPackageDirectory(name, [root])
-      if (resolvedDir !== undefined) {
-        const candidate = join(resolvedDir, 'package.json')
-        if (await fileExists(candidate)) {
-          packagePath = candidate
-        }
-      }
-    }
+    const packagePath = await findDependencyManifest(name, searchPaths)
     if (packagePath === undefined) {
       if (optionalDependencies?.[name] !== undefined) continue
       throw new Error(`Cannot find app dependency ${name}. Install dependencies before preparing the app.`)
@@ -347,7 +337,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: 'excluded in macos/config.json',
       })
       continue
@@ -382,7 +371,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: 'no Package.swift found',
       })
       continue
@@ -393,7 +381,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: 'Package.swift does not declare macOS support. To try it anyway, add it to nativeModules.include in macos/config.json',
       })
       continue
@@ -405,7 +392,6 @@ export async function discoverMacModules(
       skipped.push({
         packageName: entry.packageName,
         name: name,
-        directory: directory,
         reason: `${relative(directory, iosImport.file)} imports ${iosImport.framework}, which macOS doesn't have`,
       })
       continue

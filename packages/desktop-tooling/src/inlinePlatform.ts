@@ -11,9 +11,15 @@ export type DesktopPlatform = 'macos' | 'windows'
  *
  * The reconciler host config disposes an Image view when React deletes it, on iOS only. An image view on a hidden screen
  * keeps its bitmap on iOS and on both desktop renderers, so without the dispose a view deleted there would keep it until
- * the garbage collector frees the view.
+ * the garbage collector frees the view: on macOS a view deleted on a hidden screen gets no native signal, and on Windows
+ * a view that leaves the tree lets go of what its loader gave it, but not of an `Image` object it shows.
  */
-export const rendererIOSModules: readonly RegExp[] = [/[\\/]nitro-ui-renderer[\\/]src[\\/]NitroRendererHostConfig\.ts$/]
+export const rendererIOSModules: readonly RegExp[] = [
+  /[\\/]nitro-ui-renderer[\\/]src[\\/]NitroRendererHostConfig\.ts$/,
+  // These do nothing or throw off iOS. macOS has WidgetKit and SwiftUI too, and Windows draws the same widgets on the
+  // Widgets Board.
+  /[\\/]nitro-ui-(?:widgets|swiftui)[\\/]src[\\/][^\\/]+\.ts$/,
+]
 
 const corePlatformModulePattern = /(?:^|[\\/])nitro-ui-core[\\/]src[\\/]Platform\.(?:ts|js|mjs)$/
 
@@ -37,16 +43,16 @@ const statementLists = new Set(['Program', 'BlockStatement', 'StaticBlock', 'Swi
  * Replaces `Platform.OS` and `Platform.select(...)` for `desktop` bundles (falling back to `ios` when `desktop` is absent)
  * and overrides the runtime `nitro-ui-core` Platform module for non-inlined dynamic accesses.
  *
- * Desktop CLIs bundle with the unmodified bundler's `'ios'` platform, so `'ios'` (and `desktop`) bundles are redirected to
- * `desktop` while `'android'` stays unchanged.
+ * Desktop CLIs bundle with the unmodified bundler's `'ios'` platform, so `'ios'` bundles are redirected to `desktop`
+ * while `'android'` stays unchanged.
  *
  * In a module whose path matches one of `iosModules`, the inlined `Platform` reads as `'ios'` in a desktop bundle. That
  * is for a framework module that turns behaviour on with `Platform.OS === 'ios'` when the desktop renderer has the same
  * behaviour and needs it on too.
  */
-export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
-  desktop: Desktop,
-  platform: 'ios' | 'android' | NoInfer<Desktop>,
+export function inlineDesktopPlatform(
+  desktop: DesktopPlatform,
+  platform: 'ios' | 'android',
   iosModules: readonly RegExp[] = [],
 ): Plugin {
   const effectivePlatform: DesktopPlatform | 'android' = platform === 'android' ? 'android' : desktop

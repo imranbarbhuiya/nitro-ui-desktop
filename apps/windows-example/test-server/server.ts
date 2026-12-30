@@ -19,9 +19,6 @@ import { type ExifForm, icoAround, makeBmp, makeDeepPng, makeGif, makeIco, makeJ
 const port = Number(process.env.PORT ?? 0)
 const rawHeadersPort = Number(process.env.RAW_HEADERS_PORT ?? 0)
 
-// A 1x1 transparent PNG, which starts with the PNG signature.
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
-
 type SocketData = { path: string; params: URLSearchParams }
 
 // httpbin reports request headers in Title-Case, like X-Test-Header.
@@ -202,7 +199,7 @@ for (const [name, minVersion, maxVersion] of [['tls10', 'TLSv1', 'TLSv1'], ['tls
 // Raw TCP endpoints, on loopback: `wire` records the request head exactly as it arrived (Bun.serve normalizes headers),
 // and `stall` completes a WebSocket handshake, then stops reading, so the client's sends block once the buffers fill.
 const wire = { port: 0, heads: [] as string[] }
-const stall = { port: 0, connections: 0 }
+const stall = { port: 0 }
 
 /** Calls `onHead` with the request head once the blank line after it arrived. */
 function readHead(socket: Socket, onHead: (head: string) => void) {
@@ -230,7 +227,6 @@ wireServer.listen(0, '127.0.0.1', () => {
 
 const stallServer = createNetServer((socket) => {
   readHead(socket, (head) => {
-    stall.connections++
     const key = /^sec-websocket-key:\s*(.+)$/im.exec(head)?.[1]?.trim() ?? ''
     const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
@@ -370,7 +366,6 @@ const server = Bun.serve<SocketData>({
       const remaining = Number.parseInt(second ?? '1', 10) || 1
       return new Response(null, { status: 302, headers: { Location: remaining > 1 ? `/redirect/${remaining - 1}` : '/get' } })
     }
-    if (path === '/image/png') return new Response(png, { headers: { 'Content-Type': 'image/png' } })
     if (first === 'bytes') {
       const size = Math.max(0, Number.parseInt(second ?? '0', 10) || 0)
       const bytes = new Uint8Array(size)

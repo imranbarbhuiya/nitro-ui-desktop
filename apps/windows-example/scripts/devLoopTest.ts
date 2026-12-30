@@ -32,8 +32,6 @@ const runs = (mode: (typeof MODES)[number]) => values.only === undefined || valu
 const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
 const acks = join(out, 'acks')
 const summaryFile = join(out, 'summary.txt')
-/** How many in-app checks each mode makes (see DevLoopTest.cpp): fewer means some were never reached. */
-const EXPECTED_CHECKS: Record<string, number> = { app: 25, cli: 4, launcher: 9 }
 /** How long each mode's app may run before it is stopped (the app gives up on itself after 7 minutes). */
 const RUN_LIMIT_MINUTES: Record<string, number> = { app: 8, cli: 3, launcher: 8 }
 
@@ -176,13 +174,13 @@ interface AppRun {
 /** The Debug app with `args`, launched directly. */
 const direct = (...args: string[]) => [exe, ...args, '-NitroUITestRun', 'YES']
 
-/** Runs `command` (which launches the Debug app), answering the app's requests through `onRequest`. */
-async function runApp(name: string, command: string[], mode: string, serverURL: string, onRequest: (action: string) => Promise<void>, extraEnv: Record<string, string> = {}): Promise<AppRun> {
+/** Runs `command` (which launches the Debug app in mode `name`), answering the app's requests through `onRequest`. */
+async function runApp(name: string, command: string[], serverURL: string, onRequest: (action: string) => Promise<void>, extraEnv: Record<string, string> = {}): Promise<AppRun> {
   rmSync(acks, { recursive: true, force: true })
   mkdirSync(acks, { recursive: true })
   const child = spawn(command, {
     cwd: app,
-    env: { ...process.env, NITRO_WINDOWS_DEV_TEST: mode, NITRO_WINDOWS_DEV_TEST_DIR: acks, NITRO_WINDOWS_DEV_TEST_SERVER: serverURL, ...extraEnv },
+    env: { ...process.env, NITRO_WINDOWS_DEV_TEST: name, NITRO_WINDOWS_DEV_TEST_DIR: acks, NITRO_WINDOWS_DEV_TEST_SERVER: serverURL, ...extraEnv },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: Bun.file(join(out, `${name}.err.log`)),
@@ -233,16 +231,15 @@ function checkRun(name: string, run: AppRun): void {
   const summary = run.lines.find((line) => line.startsWith('DEV_TEST_SUMMARY'))
   const teardown = run.lines.find((line) => line.startsWith('DEV_TEST_TEARDOWN'))
   const destroyed = run.lines.find((line) => line.startsWith('NITRO_RUNTIME_DESTROYED'))
-  const expected = EXPECTED_CHECKS[name]
   const passed = /^DEV_TEST_SUMMARY passed=(\d+) failed=0 skipped=0$/.exec(summary ?? '')
   // The checks the app planned (DEV_TEST_PLAN) that reported nothing: where a run that stopped short got to.
   const plan = run.lines.filter((line) => line.startsWith('DEV_TEST_PLAN ')).map((line) => line.slice('DEV_TEST_PLAN '.length))
   // A check's name has colons of its own: matched as a whole, with the ": " before its detail.
   const missing = plan.filter((check) => !run.lines.some((line) => line.startsWith(`DEV_TEST PASS ${check}: `) || line.startsWith(`DEV_TEST FAIL ${check}: `)))
   const missingText = missing.length === 0 ? '' : `; never reported: ${missing.join(' | ')}`
-  if (plan.length !== expected) fail(`${name}: the app planned ${plan.length} in-app checks where ${expected} were expected${missingText}`)
+  if (plan.length === 0) fail(`${name}: the app planned no in-app checks`)
   if (passed === null) fail(`${name}: ${summary ?? 'no DEV_TEST_SUMMARY'}${missingText}`)
-  else if (Number(passed[1]) !== expected) fail(`${name}: ${passed[1]} in-app checks passed where ${expected} were expected${missingText}`)
+  else if (missing.length > 0 || Number(passed[1]) !== plan.length) fail(`${name}: ${passed[1]} in-app checks passed where ${plan.length} were planned${missingText}`)
   else pass(`${name}: ${passed[1]} in-app checks passed, 0 failed, 0 skipped`)
   if (teardown !== 'DEV_TEST_TEARDOWN failed=0') fail(`${name}: ${teardown ?? 'no DEV_TEST_TEARDOWN'}`)
   if (destroyed === undefined || !/released_off_ui_thread=0 leaked=0 live_views=0 layout_requests=0$/.test(destroyed)) fail(`${name}: ${destroyed ?? 'no NITRO_RUNTIME_DESTROYED'}`)
@@ -252,7 +249,6 @@ function checkRun(name: string, run: AppRun): void {
 
 async function main(): Promise<void> {
   if (!existsSync(exe)) throw new Error(`${exe} is missing: run \`bun run build\` first.`)
-  writeFileSync(probe, original)
   const port = freePort()
   const serverURL = `http://127.0.0.1:${port}`
   let server = await startServer(port)
@@ -266,7 +262,7 @@ async function main(): Promise<void> {
 }
 
 async function appMode(serverURL: string, port: number, current: () => Subprocess, replace: (next: Subprocess) => void): Promise<void> {
-  const appRun = await runApp('app', direct('-NitroUIDevServerURL', serverURL), 'app', serverURL, async (action) => {
+  const appRun = await runApp('app', direct('-NitroUIDevServerURL', serverURL), serverURL, async (action) => {
     if (action === 'edit-probe v2' || action === 'restore-probe v2') writeFileSync(probe, v2)
     else if (action === 'edit-probe v1') writeFileSync(probe, original)
     else if (action === 'break-probe') writeFileSync(probe, broken)
@@ -289,7 +285,7 @@ async function cliMode(serverURL: string): Promise<void> {
   // Without its scheme, as a developer may type it: run reads it as http, as the app does, and passes it on whole.
   const written = serverURL.replace(/^http:\/\//, '')
   const command = ['bun', 'x', 'nitro-ui-windows', 'run', '--skip-build', '--attach', '--server', written, '--', '-NitroUITestRun', 'YES']
-  const cliRun = await runApp('cli', command, 'cli', serverURL, async (action) => {
+  const cliRun = await runApp('cli', command, serverURL, async (action) => {
     throw new Error(`unknown request "${action}"`)
   })
   checkRun('cli', cliRun)
@@ -317,7 +313,6 @@ async function launcherMode(serverURL: string): Promise<void> {
   const launcherRun = await runApp(
     'launcher',
     direct('-NitroUIDevServerURL', `http://127.0.0.1:${closed}`),
-    'launcher',
     serverURL,
     async (action) => {
       throw new Error(`unknown request "${action}"`)

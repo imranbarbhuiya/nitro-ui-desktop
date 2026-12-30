@@ -18,7 +18,7 @@ interface TestOptions {
   testTimeout?: string
   launchTimeout?: string
   reuseServers?: boolean
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   /** Replaces the app's `.env` files. */

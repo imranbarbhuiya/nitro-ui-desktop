@@ -16,17 +16,15 @@ const UPSTREAM_REPOSITORY = 'margelo/nitro-ui'
 /** The upstream app the suite belongs to. The suite keeps its path here, as its tests import upstream packages by relative path. */
 export const SUITE_APP = 'apps/example'
 /** The parts of the suite in the upstream repository: the test files, the servers its networking tests call, and the app's public environment. */
-export const SUITE_MEMBERS = [`${SUITE_APP}/__tests__`, `${SUITE_APP}/test-server`, `${SUITE_APP}/.env`] as const
+const SUITE_MEMBERS = [`${SUITE_APP}/__tests__`, `${SUITE_APP}/test-server`, `${SUITE_APP}/.env`] as const
 const STAMP_FILE = 'VERSION'
 
 /**
- * The upstream commit of each NitroUI release whose suite has been read and may run here: the commit the release's
- * `v<version>` tag pointed to at the time. Add a release only after reading what changed in the suite and its test
- * servers since the last one (packages/nitro-ui-macos/CONTRIBUTING.md).
+ * The upstream commit of the NitroUI release whose suite has been read and may run here: the commit the release's
+ * `v<version>` tag pointed to at the time. Put a new release in its place only after reading what changed in the suite
+ * and its test servers since the last one (packages/nitro-ui-macos/CONTRIBUTING.md).
  */
 export const UPSTREAM_SUITE_COMMITS: Readonly<Record<string, string>> = {
-  '0.5.0': '0d462c76e77fdb9225004b9da276f9e939e2ec42',
-  '0.6.1': '069a53a5bb62a13b3ad681419e7ad5a87550131a',
   '0.8.0': '3cb76308541e0ff621db7cb95c15f9bd9ba5d631',
 }
 
@@ -209,15 +207,11 @@ export function parseSkipList(contents: string, path: string): SkipList {
   return result.data
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
-}
-
 /** A test file pattern that matches every file in `folder` except the listed ones. The harness only includes files by pattern. */
 export function suiteFilePattern(folder: string, files: SkipList['files']): string {
-  const prefix = `^${escapeRegExp(folder)}/`
+  const prefix = `^${RegExp.escape(folder)}/`
   if (files.length === 0) return prefix
-  return `${prefix}(?!(?:${files.map((entry) => escapeRegExp(entry.file)).join('|')})$)`
+  return `${prefix}(?!(?:${files.map((entry) => RegExp.escape(entry.file)).join('|')})$)`
 }
 
 /** The name the harness matches `--test-name-pattern` against. */
@@ -231,7 +225,7 @@ function fullTestName(entry: SkipEntry): string {
  */
 export function skipTestNamePattern(entries: readonly SkipEntry[]): string | undefined {
   if (entries.length === 0) return undefined
-  const names = entries.map((entry) => escapeRegExp(fullTestName(entry)))
+  const names = entries.map((entry) => RegExp.escape(fullTestName(entry)))
   return `^(?!(?:${names.join('|')})$)`
 }
 

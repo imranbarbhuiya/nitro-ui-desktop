@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { displayPath } from '#tooling/files'
+import { displayPath, isMissingFile } from '#tooling/files'
 import { processStartTime } from './windowsProcess'
 
 /** How to sign: a .pfx file (its password in NITRO_WINDOWS_CERT_PASSWORD), a certificate in the user's store, or a test certificate. */
@@ -461,7 +461,10 @@ export function parseImportRecord(text: string | undefined): RecordedImport[] {
 }
 
 async function readImportRecord(path: string): Promise<RecordedImport[]> {
-  return parseImportRecord(await readFile(path, 'utf8').catch(() => undefined))
+  return parseImportRecord(await readFile(path, 'utf8').catch((error: unknown) => {
+    if (isMissingFile(error)) return undefined
+    throw new Error(`Could not read ${path}, which lists the certificates an earlier \`package\` imported: make it readable and run \`package\` again.`, { cause: error })
+  }))
 }
 
 async function writeImportRecord(path: string, imports: readonly RecordedImport[]): Promise<void> {
@@ -500,8 +503,8 @@ const START_TIME_TOLERANCE_MS = 1000
 
 /**
  * Whether the `package` that wrote an entry still runs: a process with its ID runs, and started when the entry says
- * (an ID Windows has given to another process since does not count). An entry with no start time (written by an
- * earlier version) goes by the ID alone.
+ * (an ID Windows has given to another process since does not count). An entry with no start time (Windows
+ * did not give it) goes by the ID alone.
  */
 export function ownerRunning(entry: RecordedImport, startTimes: ReadonlyMap<number, number>, self = process.pid): boolean {
   if (entry.pid === undefined) return false

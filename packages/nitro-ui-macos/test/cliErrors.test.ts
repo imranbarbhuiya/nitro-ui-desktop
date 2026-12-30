@@ -3,12 +3,12 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
-import { assertDevServerReachable, buildLaunchArgs } from '../src/runApp'
+import { buildLaunchArgs } from '../src/runApp'
 import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
-describe('CLI error diagnostics (A9)', () => {
+describe('CLI error diagnostics', () => {
   test('missing macos/ folder exits non-zero with one clear message', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-missing-'))
     try {
@@ -39,7 +39,7 @@ describe('CLI error diagnostics (A9)', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-    // The real `xcrun --show-sdk-version` runs first and takes about 4 s on a cold CI runner.
+    // The real `xcrun --show-sdk-version` runs alongside and takes about 4 s on a cold CI runner.
   }, 30_000)
 
   test('port already in use gives one clear message and non-zero exit', async () => {
@@ -65,33 +65,6 @@ describe('CLI error diagnostics (A9)', () => {
       }
     } finally {
       blocker.stop(true)
-    }
-  })
-
-  test('dev server not running gives one clear message and non-zero exit', async () => {
-    const probe = Bun.listen({
-      hostname: '127.0.0.1',
-      port: 0,
-      socket: { data() {} },
-    })
-    const closedPort = probe.port
-    probe.stop(true)
-
-    const url = `http://127.0.0.1:${closedPort}`
-    await expect(assertDevServerReachable(url)).rejects.toThrow(`Dev server is not running at ${url}`)
-
-    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-nodev-'))
-    try {
-      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'no-dev-app' }))
-      const result = await runCapture(
-        [process.execPath, binPath, 'run', '--root', dir, '--server', url],
-        { cwd: dir },
-      )
-      expect(result.exitCode).not.toBe(0)
-      expect(result.stderr.trim()).toContain(`Dev server is not running at ${url}`)
-      expect(result.stderr.trim().split('\n')).toHaveLength(1)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
     }
   })
 

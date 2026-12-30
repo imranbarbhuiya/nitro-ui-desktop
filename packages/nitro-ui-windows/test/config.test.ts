@@ -2,14 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { formatIssues } from '#tooling/appConfig'
 import {
   deriveAppId,
   deriveExecutableName,
-  formatIssues,
   fourPartVersion,
   readWindowsConfig,
   windowsConfigSchema,
-  windowsFileNameIssue,
 } from '../src/config'
 import { WINDOWS_APP_SDK_VERSION } from '../src/windowsAppSdk'
 
@@ -64,8 +63,8 @@ describe('helpers', () => {
   })
 
   test('derive an executable name and app id from a display name', () => {
-    expect(windowsFileNameIssue(deriveExecutableName('My: "App"?'))).toBeUndefined()
-    expect(deriveAppId('My App')).toMatch(/^[A-Za-z0-9][A-Za-z0-9.-]{2,49}$/)
+    expect(deriveExecutableName('My: "App"?')).toBe('My App')
+    expect(deriveAppId('My App')).toBe('com.example.my-app')
   })
 })
 

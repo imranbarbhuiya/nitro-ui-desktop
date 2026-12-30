@@ -1,35 +1,14 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { displayPath, isMissingFile } from '#tooling/files'
+import { appConfigSchema, parseConfigContents, readAppConfig, type BundlerPluginEntry } from '#tooling/appConfig'
+import { isMissingFile } from '#tooling/files'
 import { isPublisher, PUBLISHER_FORMAT } from './distinguishedName'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 /** Windows 10 2004, the oldest Windows with all that the runtime needs: `Intl` uses its ICU. */
 const OLDEST_MINIMUM_WINDOWS_BUILD = 19041
 export const DEFAULT_MINIMUM_WINDOWS = `10.0.${OLDEST_MINIMUM_WINDOWS_BUILD}.0`
-
-/** One line per problem, such as `  appId: ...`. */
-export function formatIssues(error: z.ZodError): string {
-  return error.issues
-    .map((issue) => (issue.path.length === 0 ? `  ${issue.message}` : `  ${issue.path.join('.')}: ${issue.message}`))
-    .join('\n')
-}
-
-/** Parses JSON or JSONC file contents against a schema, naming the file and each problem when they don't match. */
-export function parseConfigContents<T extends z.ZodType>(path: string, contents: string, schema: T): z.output<T> {
-  let parsed: unknown
-  try {
-    parsed = Bun.JSONC.parse(contents)
-  } catch (error) {
-    throw new Error(`Could not parse ${displayPath(path)}: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  const result = schema.safeParse(parsed)
-  if (result.success === false) {
-    throw new Error(`Invalid ${displayPath(path)}:\n${formatIssues(result.error)}`)
-  }
-  return result.data
-}
 
 const RESERVED_FILE_NAMES = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\..*)?$/i
 
@@ -44,11 +23,10 @@ export function windowsFileNameIssue(value: string): string | undefined {
   return undefined
 }
 
-/** `10.0.<build>.<revision>`, as the MSIX `MinVersion` and the app manifest want it. */
-export function parseWindowsVersion(value: string): { build: number; revision: number } | undefined {
-  const match = /^10\.0\.(\d+)\.(\d+)$/.exec(value)
-  if (match === null) return undefined
-  return { build: Number(match[1]), revision: Number(match[2]) }
+/** The build number of a `10.0.<build>.<revision>` version, as the MSIX `MinVersion` wants it, or undefined when invalid. */
+function windowsBuild(value: string): number | undefined {
+  const match = /^10\.0\.(\d+)\.\d+$/.exec(value)
+  return match === null ? undefined : Number(match[1])
 }
 
 /** `1`, `1.2`, `1.2.3`, or `1.2.3.4` as the four-part version Windows wants (`1.2.3.0`), or undefined when invalid. */
@@ -70,7 +48,7 @@ export const windowsConfigSchema = z.strictObject({
   }),
   /** Window title and the name shown in Windows. Defaults to `name`. */
   displayName: z.string().trim().min(1, 'displayName must not be empty').optional(),
-  /** Application identity (the MSIX package name later), such as `com.example.myapp`. */
+  /** Application identity (the MSIX package name), such as `com.example.myapp`. */
   appId: z.string().regex(
     /^[A-Za-z0-9][A-Za-z0-9.-]{2,49}$/,
     'appId must be 3 to 50 letters, digits, dots, or hyphens (e.g. com.example.myapp)',
@@ -85,10 +63,10 @@ export const windowsConfigSchema = z.strictObject({
   }),
   /** Oldest Windows version the app runs on. */
   minimumWindows: z.string().default(DEFAULT_MINIMUM_WINDOWS).superRefine((value, ctx) => {
-    const parsed = parseWindowsVersion(value)
-    if (parsed === undefined) {
+    const build = windowsBuild(value)
+    if (build === undefined) {
       ctx.addIssue({ code: 'custom', message: `minimumWindows must be a version like "${DEFAULT_MINIMUM_WINDOWS}"` })
-    } else if (parsed.build < OLDEST_MINIMUM_WINDOWS_BUILD) {
+    } else if (build < OLDEST_MINIMUM_WINDOWS_BUILD) {
       ctx.addIssue({ code: 'custom', message: `minimumWindows must be 10.0.${OLDEST_MINIMUM_WINDOWS_BUILD}.0 or newer (Windows 10 2004)` })
     }
   }),
@@ -111,27 +89,8 @@ export const windowsConfigSchema = z.strictObject({
 
 type WindowsConfig = z.infer<typeof windowsConfigSchema>
 
-/** An entry of app.json's `bundler.plugins`: a module path or package name, optionally with JSON options. */
-export const bundlerPluginEntrySchema = z.union([z.string().min(1), z.tuple([z.string().min(1), z.unknown()])])
-
-export type BundlerPluginEntry = z.infer<typeof bundlerPluginEntrySchema>
-
-const optionalAppConfigSchema = z.object({
-  name: z.string().min(1).optional(),
-  layoutEngine: z.string().min(1).default('nitro-ui-layout-starlight'),
-  reactCompiler: z.boolean().default(true),
-  entry: z.string().min(1).default('src/index.tsx'),
-  bundler: z.object({
-    plugins: z.array(bundlerPluginEntrySchema).default([]),
-  }).prefault({}),
-  modules: z.array(z.string().min(1)).default(['Modules/*']),
+const optionalAppConfigSchema = appConfigSchema.extend({
   scheme: z.string().regex(/^[A-Za-z][A-Za-z0-9+.-]{1,38}$/, 'scheme must be a URL scheme such as "myapp", at most 39 characters long').optional(),
-  widgets: z.string().min(1).default('widgets'),
-  // The dev server `start` runs takes the iOS project for its `i` key.
-  ios: z.object({
-    project: z.string().min(1).default('ios/NitroUI.xcodeproj'),
-    scheme: z.string().min(1).default('NitroUI'),
-  }).prefault({}),
 })
 
 type OptionalAppConfig = z.infer<typeof optionalAppConfigSchema>
@@ -166,16 +125,8 @@ export function deriveExecutableName(appName: string): string {
   return cleaned
 }
 
-export async function readOptionalAppConfig(root: string): Promise<OptionalAppConfig> {
-  const path = join(root, 'app.json')
-  let raw: string
-  try {
-    raw = await readFile(path, 'utf8')
-  } catch (error) {
-    if (isMissingFile(error)) return optionalAppConfigSchema.parse({})
-    throw error
-  }
-  return parseConfigContents(path, raw, optionalAppConfigSchema)
+export function readOptionalAppConfig(root: string): Promise<OptionalAppConfig> {
+  return readAppConfig(root, optionalAppConfigSchema)
 }
 
 export const WINDOWS_CONFIG_PATH = 'windows/config.json'

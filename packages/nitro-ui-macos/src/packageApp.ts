@@ -8,7 +8,7 @@ import { codesignOutput, hdiutilOutput, staplerOutput } from './toolOutput'
 
 interface PackageOptions {
   root: string
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   signIdentity?: string
@@ -18,11 +18,6 @@ interface PackageOptions {
   /** Replaces the app's `.env` files. */
   envFile?: string
   verbose?: boolean
-}
-
-interface PackageResult {
-  appBundlePath: string
-  dmgPath?: string
 }
 
 interface DistributeOptions {
@@ -100,7 +95,7 @@ export async function distributeApp(options: DistributeOptions): Promise<string 
   return dmgPath
 }
 
-export async function packageMacOS(options: PackageOptions): Promise<PackageResult> {
+export async function packageMacOS(options: PackageOptions): Promise<void> {
   const { root, arch, jobs, scratchPath, signIdentity, notarizeProfile, output, noDmg, verbose } = options
 
   if (notarizeProfile !== undefined && signIdentity === undefined) {
@@ -134,5 +129,4 @@ export async function packageMacOS(options: PackageOptions): Promise<PackageResu
     verbose: verbose,
   })
   if (dmgPath !== undefined) console.log(`Packaged DMG: ${displayPath(dmgPath)}`)
-  return { appBundlePath: built.appBundlePath, dmgPath: dmgPath }
 }

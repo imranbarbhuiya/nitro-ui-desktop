@@ -76,7 +76,7 @@ export function verifyPackageHash(pin: PinnedPackage, data: Uint8Array, source: 
   if (actual !== pin.sha512) {
     throw new Error(
       `${pin.id} ${pin.version} from ${source} has SHA-512 ${actual}, expected ${pin.sha512}. ` +
-      'Refusing to use it. Delete the file if it is a broken download and run the command again.',
+      'Refusing to use it. Run the command again if the download was broken.',
     )
   }
 }
@@ -89,9 +89,10 @@ export function packageCacheRoot(env: Record<string, string | undefined> = proce
 }
 
 /** The global NuGet packages folder, which Visual Studio and `dotnet restore` fill; reused to skip a download. */
-export function globalNuGetFolder(env: Record<string, string | undefined> = process.env): string {
-  if (env.NUGET_PACKAGES !== undefined && env.NUGET_PACKAGES !== '') return env.NUGET_PACKAGES
-  return join(env.USERPROFILE ?? homedir(), '.nuget', 'packages')
+function globalNuGetFolder(): string {
+  const { NUGET_PACKAGES: folder } = process.env
+  if (folder !== undefined && folder !== '') return folder
+  return join(process.env.USERPROFILE ?? homedir(), '.nuget', 'packages')
 }
 
 const MARKER = '.nitro-ui-windows.sha512'

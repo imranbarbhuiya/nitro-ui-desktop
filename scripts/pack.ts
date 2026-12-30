@@ -90,11 +90,16 @@ function assertNoWorkspaceSpecifiers(manifest: Record<string, unknown>): void {
 
 /**
  * Git-tracked files under `directory` and their parent folders, relative to it, so a dirty checkout can't leak
- * untracked files into a tarball. `undefined` outside a git checkout.
+ * untracked files into a tarball. `undefined` outside a git checkout, such as an unpacked source archive.
  */
 function trackedPaths(directory: string): Set<string> | undefined {
-  const result = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: directory, stdout: 'pipe', stderr: 'ignore' })
-  if (result.exitCode !== 0) return undefined
+  // In English, to tell a folder outside a checkout from a git that failed in one.
+  const result = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: directory, env: { ...process.env, LC_ALL: 'C' }, stdout: 'pipe', stderr: 'pipe' })
+  if (result.exitCode !== 0) {
+    const problem = result.stderr.toString().trim()
+    if (problem.includes('not a git repository')) return undefined
+    throw new Error(`git could not list the tracked files in ${directory}: ${problem}`)
+  }
   const paths = new Set<string>()
   for (const file of result.stdout.toString().split('\0')) {
     if (file === '') continue

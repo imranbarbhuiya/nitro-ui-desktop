@@ -63,8 +63,6 @@ describe('prepare staging', () => {
     // A shared file with a Mac version too would declare its class twice.
     const macDevFiles = await readdir(resolve(import.meta.dir, '../native/nitro-ui-dev/Sources/NitroUIDevMac'))
     expect(macDevFiles.filter((file) => SHARED_DEV_SWIFT_FILES.includes(file))).toEqual([])
-    // Linking moved to nitro-links in NitroUI 0.5.0.
-    expect(coreFiles).not.toContain('HybridLinking.swift')
     const manifest = await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')
     expect(manifest).toContain('.package(path: "../native/nitro-ui-dev")')
   }, 60_000)

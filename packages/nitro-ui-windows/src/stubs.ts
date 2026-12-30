@@ -46,8 +46,6 @@ export interface StubFile {
 
 export interface StubReport {
   lib: string
-  /** Spec mixins written. */
-  mixins: number
   /** Implementation classes that throw on Windows. */
   throwing: string[]
   /** Implementation classes the Windows target provides. */
@@ -141,7 +139,7 @@ export function generateStubs(libraries: readonly GeneratedLibrary[]): { files: 
   const reports: StubReport[] = []
   for (const library of libraries) {
     const output: StubFile[] = []
-    const report: StubReport = { lib: library.lib, mixins: 0, throwing: [], implemented: [] }
+    const report: StubReport = { lib: library.lib, throwing: [], implemented: [] }
 
     for (const spec of [...specs.values()].filter((candidate) => candidate.lib === library.lib).sort((a, b) => a.name.localeCompare(b.name))) {
       const bindings = library.bindings.get(`Hybrid${spec.name}SpecClass.cpp`) ?? ''
@@ -157,7 +155,6 @@ ${members}
 };
 `
       output.push({ path: `${library.lib}/Hybrid${spec.name}Stub.hpp`, contents: stubHeader([`<${library.lib}/Hybrid${spec.name}Spec.hpp>`], library.namespace, body) })
-      report.mixins++
     }
 
     for (const [file, source] of [...library.bindings].sort(([a], [b]) => a.localeCompare(b))) {

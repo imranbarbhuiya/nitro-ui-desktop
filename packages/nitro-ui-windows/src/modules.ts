@@ -1,9 +1,9 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
+import { parseConfigContents } from '#tooling/appConfig'
 import { directoryExists, fileExists, isMissingFile } from '#tooling/files'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
-import { parseConfigContents } from './config'
 import { verifyDesktopPackageVersion } from './versions'
 
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/)
@@ -133,21 +133,14 @@ export async function discoverModules(options: {
   const skipped: SkippedModule[] = []
   const seen = new Set<string>()
   const excluded = new Set(options.exclude)
+  const debugModules: readonly string[] = DEBUG_MODULES
 
-  for (const name of FRAMEWORK_MODULES) {
+  for (const name of [...FRAMEWORK_MODULES, ...DEBUG_MODULES]) {
     const directory = tryPackageDirectory(name, searchRoots)
     if (directory === undefined) throw new Error(`Cannot find required package "${name}". Run \`bun install\`.`)
     const module = await toModule(name, directory, true)
     if (module === undefined) throw new Error(`${name} has no nitro.json.`)
-    modules.push(module)
-    seen.add(name)
-  }
-  for (const name of DEBUG_MODULES) {
-    const directory = tryPackageDirectory(name, searchRoots)
-    if (directory === undefined) throw new Error(`Cannot find required package "${name}". Run \`bun install\`.`)
-    const module = await toModule(name, directory, true)
-    if (module === undefined) throw new Error(`${name} has no nitro.json.`)
-    modules.push({ ...module, debugOnly: true })
+    modules.push(debugModules.includes(name) ? { ...module, debugOnly: true } : module)
     seen.add(name)
   }
 

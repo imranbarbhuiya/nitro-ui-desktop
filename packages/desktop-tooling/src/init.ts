@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { fileExists, isMissingFile, pathExists } from './files'
@@ -18,7 +18,7 @@ export interface InitResult {
 export async function writeIfMissing(
   root: string,
   relativePath: string,
-  contents: string,
+  contents: string | Uint8Array,
   result: InitResult,
 ): Promise<void> {
   const fullPath = join(root, relativePath)
@@ -28,22 +28,6 @@ export async function writeIfMissing(
   }
   await mkdir(dirname(fullPath), { recursive: true })
   await writeFile(fullPath, contents)
-  result.created.push(relativePath)
-}
-
-export async function copyIfMissing(
-  root: string,
-  relativePath: string,
-  sourcePath: string,
-  result: InitResult,
-): Promise<void> {
-  const fullPath = join(root, relativePath)
-  if (await pathExists(fullPath)) {
-    result.skipped.push(relativePath)
-    return
-  }
-  await mkdir(dirname(fullPath), { recursive: true })
-  await copyFile(sourcePath, fullPath)
   result.created.push(relativePath)
 }
 

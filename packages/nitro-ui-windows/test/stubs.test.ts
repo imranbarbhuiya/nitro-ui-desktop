@@ -178,13 +178,13 @@ public:
   test('skips implementations the Windows target writes itself', () => {
     const result = generateStubs([{ ...renderer, handWritten: new Set(['HybridLabel']) }])
     expect(result.files.get('NitroUIRenderer')?.map((entry) => entry.path)).not.toContain('NitroUIRenderer/HybridLabel.hpp')
-    expect(result.reports[0]).toEqual({ lib: 'NitroUIRenderer', mixins: 2, throwing: [], implemented: ['HybridLabel'] })
+    expect(result.reports[0]).toEqual({ lib: 'NitroUIRenderer', throwing: [], implemented: ['HybridLabel'] })
   })
 
   test('reports what throws', () => {
     expect(reports).toEqual([
-      { lib: 'NitroUIRenderer', mixins: 2, throwing: ['HybridLabel'], implemented: [] },
-      { lib: 'NitroUINavigation', mixins: 1, throwing: ['HybridNavigationStack'], implemented: [] },
+      { lib: 'NitroUIRenderer', throwing: ['HybridLabel'], implemented: [] },
+      { lib: 'NitroUINavigation', throwing: ['HybridNavigationStack'], implemented: [] },
     ])
   })
 

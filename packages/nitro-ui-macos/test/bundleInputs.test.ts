@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveBundleInputs } from '../src/build'
 import type { ResolvedMacOSConfig } from '../src/config'
+import { withApp } from './withApp'
 
 const baseConfig: ResolvedMacOSConfig = {
   name: 'App',
@@ -19,19 +19,8 @@ const baseConfig: ResolvedMacOSConfig = {
   bundlerPlugins: [],
   modules: [],
   iosProject: 'ios/NitroUI.xcodeproj',
-  iosScheme: 'NitroUI',
   harnessServers: [],
   widgets: 'widgets',
-}
-
-async function withApp(body: (root: string) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), 'nitro-macos-inputs-'))
-  try {
-    await mkdir(join(root, 'macos'), { recursive: true })
-    await body(root)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
 }
 
 describe('bundle inputs from macos/config.json', () => {

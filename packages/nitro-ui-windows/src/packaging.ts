@@ -1,11 +1,12 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, join, relative, win32 } from 'node:path'
+import { basename, join, win32 } from 'node:path'
 import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
+import { escapeXml } from '#tooling/xml'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runsOn, runtimeIdentifier, type WindowsArch } from './arch'
-import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
+import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, listFiles, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readAppIcon } from './appIcon'
 import { comClassId } from './comClassId'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
@@ -53,12 +54,12 @@ export const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'm
  * The `CRT_FILES` an `arch` app needs. ARM64 code has no use for `vcruntime140_1.dll` (x64's exception handling): the
  * ARM64 redist's copy is ARM64EC, for x64 code in an ARM64X process, and an ARM64 process cannot load it.
  */
-export function crtFilesFor(arch: WindowsArch = 'x64'): string[] {
+export function crtFilesFor(arch: WindowsArch): string[] {
   return arch === 'arm64' ? CRT_FILES.filter((file) => file !== 'vcruntime140_1.dll') : [...CRT_FILES]
 }
 
 /** The `CRT_FILES` a C++ runtime folder lacks, given its entries (names compared as Windows does, case aside). */
-export function missingCrtFiles(entries: Iterable<string>, arch: WindowsArch = 'x64'): string[] {
+export function missingCrtFiles(entries: Iterable<string>, arch: WindowsArch): string[] {
   const present = new Set([...entries].map((entry) => entry.toLowerCase()))
   return crtFilesFor(arch).filter((file) => !present.has(file))
 }
@@ -107,10 +108,6 @@ export function parseFragment(xml: string): InProcessServer[] {
 export function presentServers(servers: readonly InProcessServer[], files: Iterable<string>): InProcessServer[] {
   const present = new Set([...files].map((file) => file.toLowerCase()))
   return servers.filter((server) => present.has(server.path.toLowerCase()))
-}
-
-function escapeXml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 }
 
 /**
@@ -258,8 +255,7 @@ export function appxManifest(options: {
   desktop?: boolean
   /** Only for apps with widgets the Widgets Board can show. */
   widgets?: PackagedWidgets
-  /** x64 when left out. */
-  arch?: WindowsArch
+  arch: WindowsArch
 }): string {
   const { config, desktop, widgets } = options
   const extensions = options.servers
@@ -321,7 +317,7 @@ ${comServers.join('\n')}
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   ${namespaces.map((name) => `xmlns:${name}="${EXTENSION_NAMESPACES[name]}"\n  `).join('')}IgnorableNamespaces="${['uap', 'rescap', ...namespaces].join(' ')}">
-  <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
+  <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
     <PublisherDisplayName>${escapeXml(publisherDisplayName(config.publisher))}</PublisherDisplayName>
@@ -366,7 +362,7 @@ export function placeholderLogo(size: number, rgb: readonly [number, number, num
 }
 
 /** `<Name>-<version>-<x64|arm64>`: the folder, zip and MSIX base name under `windows/dist/`. */
-export function packageBaseName(config: Pick<ResolvedWindowsConfig, 'name' | 'version'>, arch: WindowsArch = 'x64'): string {
+export function packageBaseName(config: Pick<ResolvedWindowsConfig, 'name' | 'version'>, arch: WindowsArch): string {
   return `${config.name}-${config.version}-${arch}`
 }
 
@@ -464,10 +460,9 @@ export function vcRuntimeNote(crtFolder: string, files: readonly string[]): stri
  * package's licence and notices (WinUI's NOTICE.txt included), WebView2's licence and notice when its DLL ships, and a
  * note on the C++ runtime. Names are `<package>.<file>`.
  */
-async function addLicenses(layout: string, runtimePackages: readonly string[], packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<string[]> {
+async function addLicenses(layout: string, runtimePackages: readonly string[], packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<void> {
   const licenses = join(layout, 'licenses')
   await mkdir(licenses, { recursive: true })
-  const written: string[] = []
   const sources: string[] = [...runtimePackages]
   if (await fileExists(join(layout, 'Microsoft.Web.WebView2.Core.dll'))) sources.push('Microsoft.Web.WebView2')
   for (const id of sources) {
@@ -475,17 +470,9 @@ async function addLicenses(layout: string, runtimePackages: readonly string[], p
     if (directory === undefined) throw new Error(`Internal error: ${id} was not restored.`)
     const files = (await readdir(directory)).filter(isLicenseFile)
     if (files.length === 0) throw new Error(`${id} has no licence file in ${displayPath(directory)}, so it cannot be redistributed with its terms.`)
-    for (const file of files) {
-      const name = `${id}.${file}`
-      await cp(join(directory, file), join(licenses, name))
-      written.push(name)
-    }
+    for (const file of files) await cp(join(directory, file), join(licenses, `${id}.${file}`))
   }
-  if (crt.files.length > 0) {
-    await writeFile(join(licenses, 'Microsoft.VCRuntime.txt'), vcRuntimeNote(crt.folder, crt.files))
-    written.push('Microsoft.VCRuntime.txt')
-  }
-  return written
+  if (crt.files.length > 0) await writeFile(join(licenses, 'Microsoft.VCRuntime.txt'), vcRuntimeNote(crt.folder, crt.files))
 }
 
 export interface PackageOptions {
@@ -502,25 +489,6 @@ export interface PackageOptions {
   verbose?: boolean
 }
 
-export interface PackageResult {
-  /** The self-contained folder (every format lays it out, or the MSIX's layout). */
-  layout: string
-  /** The .zip or .msix, when the format makes one. */
-  artifact?: string
-  /** The exported public certificate when --test-cert signed it. */
-  testCertificate?: { cerPath: string; thumbprint: string }
-}
-
-async function listFiles(directory: string, base = directory): Promise<string[]> {
-  const files: string[] = []
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...(await listFiles(path, base)))
-    else files.push(relative(base, path))
-  }
-  return files
-}
-
 async function directorySize(directory: string): Promise<number> {
   let total = 0
   for (const file of await listFiles(directory)) total += (await stat(join(directory, file))).size
@@ -532,18 +500,11 @@ function megabytes(bytes: number): string {
 }
 
 interface PackagingTools {
-  binDirectory: string
   /** The newest `Microsoft.VC*.CRT` folder of Visual Studio's redist (VC143 for 2022, VC145 for 2026). */
   crtDirectory: string
   /** Its DLLs, all shipped. */
   crtFiles: string[]
   tool(name: (typeof PACKAGING_TOOLS)[number]): string
-}
-
-async function filterAsync<T>(items: readonly T[], keep: (item: T) => Promise<boolean>): Promise<T[]> {
-  const kept: T[] = []
-  for (const item of items) if (await keep(item)) kept.push(item)
-  return kept
 }
 
 /** The Windows SDK tools and the C++ runtime for `arch` `package` needs, checked before it builds (which takes minutes). */
@@ -566,11 +527,12 @@ async function packagingTools(root: string, arch: WindowsArch): Promise<Packagin
   const crtEntries = await readdir(crt)
   const missingCrt = missingCrtFiles(crtEntries, arch)
   if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "${vsCppComponentName(arch)}" in the Visual Studio Installer.`)
+  // Only those an `arch` process loads: the ARM64 redist also has an ARM64EC vcruntime140_1.dll (see crtFilesFor).
+  const crtFiles: string[] = []
+  for (const file of crtDlls(crtEntries)) if (peLoadsAs(new Uint8Array(await readFile(join(crt, file))), arch)) crtFiles.push(file)
   return {
-    binDirectory: binDirectory,
     crtDirectory: crt,
-    // Only those an `arch` process loads: the ARM64 redist also has an ARM64EC vcruntime140_1.dll (see crtFilesFor).
-    crtFiles: await filterAsync(crtDlls(crtEntries), async (file) => peLoadsAs(new Uint8Array(await readFile(join(crt, file))), arch)),
+    crtFiles: crtFiles,
     tool: (name) => win32.join(binDirectory, name),
   }
 }
@@ -674,14 +636,14 @@ async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch
   const problem = outputStampProblem(recorded, current, displayPath(executable))
   if (problem !== undefined) throw new Error(problem)
   const features = recordedFeaturesSchema.parse(recorded)
-  return { executablePath: executable, desktop: features.desktop, widgets: features.widgets, config: config, configuration: 'Release', arch: arch }
+  return { executablePath: executable, desktop: features.desktop, widgets: features.widgets, config: config }
 }
 
 /**
  * Lays out a Release build with the Windows App Runtime next to it, so it runs on a PC without the runtime installed,
  * and makes a zip, an MSIX, or only the folder from it, signed when a certificate is given.
  */
-export async function packageWindows(options: PackageOptions): Promise<PackageResult> {
+export async function packageWindows(options: PackageOptions): Promise<void> {
   if (process.platform !== 'win32') throw new Error('nitro-ui-windows package runs on Windows.')
   const { root } = options
   // Everything that can fail without building is checked first: the build takes minutes.
@@ -702,7 +664,7 @@ export async function packageWindows(options: PackageOptions): Promise<PackageRe
   try {
     if (lock !== undefined) await removeLeftovers(root)
     if (options.signing === undefined) lock?.release()
-    return await packageLocked(options, password)
+    await packageLocked(options, password)
   } finally {
     lock?.release()
   }
@@ -725,7 +687,7 @@ async function removeLeftovers(root: string): Promise<void> {
   }
 }
 
-async function packageLocked(options: PackageOptions, password: string | undefined): Promise<PackageResult> {
+async function packageLocked(options: PackageOptions, password: string | undefined): Promise<void> {
   const { root } = options
   const msix = options.format === 'msix'
   const arch = options.arch ?? (await hostArch())
@@ -836,20 +798,17 @@ async function packageLocked(options: PackageOptions, password: string | undefin
   } else {
     lines.push(`  Signed with ${signer.description}${options.timestampUrl === undefined ? ' (no timestamp: the signature expires with the certificate)' : ''}.`)
   }
-  let testCert: PackageResult['testCertificate']
   if (signer?.cerPath !== undefined) {
-    testCert = { cerPath: signer.cerPath, thumbprint: signer.thumbprint }
-    lines.push(`  Test certificate ${testCert.thumbprint} (Cert:\\CurrentUser\\My), public part: ${displayPath(testCert.cerPath)}.`)
+    lines.push(`  Test certificate ${signer.thumbprint} (Cert:\\CurrentUser\\My), public part: ${displayPath(signer.cerPath)}.`)
     lines.push(
       ...(msix
         ? [
           '  To install the MSIX on a test PC, trust the certificate there first, from an administrator PowerShell:',
-          `    Import-Certificate -FilePath "${testCert.cerPath}" -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople`,
+          `    Import-Certificate -FilePath "${signer.cerPath}" -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople`,
         ]
         : ['  Only for trying the signing flow: no other PC trusts this signature.']),
-      `  Remove it and its private key from this PC when done: Remove-Item Cert:\\CurrentUser\\My\\${testCert.thumbprint} -DeleteKey`,
+      `  Remove it and its private key from this PC when done: Remove-Item Cert:\\CurrentUser\\My\\${signer.thumbprint} -DeleteKey`,
     )
   }
   console.log(lines.join('\n'))
-  return { layout: layout, artifact: artifact, testCertificate: testCert }
 }

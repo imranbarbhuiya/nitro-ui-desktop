@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
-import { join, resolve, win32 } from 'node:path'
+import { join, resolve, sep, win32 } from 'node:path'
 import { z } from 'zod'
+import { bundleWorkerCommand } from '#tooling/bundle'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
@@ -46,17 +47,6 @@ export interface BuildResult {
   desktop: boolean
   widgets: WidgetDeclaration[]
   config: ResolvedWindowsConfig
-  configuration: BuildConfiguration
-  arch: BuildArch
-}
-
-export function parseJobs(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined
-  const parsed = Number(value)
-  if (Number.isInteger(parsed) === false || parsed < 1) {
-    throw new Error(`Invalid --jobs value "${value}". Expected a positive integer.`)
-  }
-  return parsed
 }
 
 export function configurationName(release: boolean): BuildConfiguration {
@@ -64,12 +54,12 @@ export function configurationName(release: boolean): BuildConfiguration {
 }
 
 /** Where `build` puts the executable: `windows/build/<Debug|Release>/<name>.exe` for x64, `windows/build/arm64/<...>` for ARM64. */
-export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration, arch: BuildArch): string {
   return join(outputDirectoryFor(root, configuration, arch), `${config.name}.exe`)
 }
 
 /** A configuration's CMake build directory in the stage: `build/<debug|release>` for x64, `build/<debug|release>-arm64`. */
-export function buildDirectoryName(configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+export function buildDirectoryName(configuration: BuildConfiguration, arch: BuildArch): string {
   return `${configuration.toLowerCase()}${stageSuffix(arch)}`
 }
 
@@ -103,7 +93,7 @@ export interface OutputStamp {
 }
 
 /** Where `build` records the output stamp of a configuration (in the stage, so nothing extra lands next to the exe). */
-export function outputStampPath(root: string, configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+export function outputStampPath(root: string, configuration: BuildConfiguration, arch: BuildArch): string {
   return join(root, STAGE_DIRECTORY, 'build', buildDirectoryName(configuration, arch), 'nitro-output.json')
 }
 
@@ -127,16 +117,12 @@ export function outputStamp(options: { cliVersion: string; config: ResolvedWindo
   }
 }
 
-async function filesUnder(directory: string, prefix: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
-    if (isMissingFile(error)) return []
-    throw error
-  })
+/** Every file under `directory`, as paths relative to it. */
+export async function listFiles(directory: string): Promise<string[]> {
   const files: string[] = []
-  for (const entry of entries) {
-    const path = `${prefix}/${entry.name}`
-    if (entry.isDirectory()) files.push(...(await filesUnder(join(directory, entry.name), path)))
-    else files.push(path)
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) files.push(...(await listFiles(join(directory, entry.name))).map((file) => join(entry.name, file)))
+    else files.push(entry.name)
   }
   return files
 }
@@ -146,7 +132,10 @@ export async function outputHashes(outputDirectory: string, config: Pick<Resolve
   const allowlist = buildOutputAllowlist(config)
   const files: string[] = []
   for (const file of [...allowlist.required, ...allowlist.optional]) if (await fileExists(join(outputDirectory, file))) files.push(file)
-  for (const directory of allowlist.directories) files.push(...(await filesUnder(join(outputDirectory, directory), directory)))
+  for (const directory of allowlist.directories) {
+    if ((await directoryExists(join(outputDirectory, directory))) === false) continue
+    for (const file of await listFiles(join(outputDirectory, directory))) files.push(`${directory}/${file.split(sep).join('/')}`)
+  }
   const hashes: Record<string, string> = {}
   for (const file of files.sort()) hashes[file] = await sha256File(join(outputDirectory, ...file.split('/')))
   return hashes
@@ -198,7 +187,7 @@ export function configureCommand(options: {
   bundleFile: string
   frameworkSource?: string
   symbolsDirectory?: string
-  arch?: BuildArch
+  arch: BuildArch
 }): string[] {
   return [
     options.cmake,
@@ -209,7 +198,7 @@ export function configureCommand(options: {
     '-G',
     'Ninja',
     `-DCMAKE_BUILD_TYPE=${options.configuration}`,
-    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, toolchainFileName(options.arch ?? 'x64'))}`,
+    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, toolchainFileName(options.arch))}`,
     `-DCMAKE_MAKE_PROGRAM=${options.ninja}`,
     `-DPython_EXECUTABLE=${options.python}`,
     `-DNITRO_APP_OUTPUT_DIRECTORY=${options.outputDirectory}`,
@@ -380,7 +369,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     throw new Error('nitro-ui-windows build needs Windows 10 or 11 (x64 or ARM64). Run `nitro-ui-windows doctor` there.')
   }
   const { config, stageRoot } = prepared
-  const environment = prepared.toolchain.dev.environment
+  const environment = prepared.toolchain.environment
   const cmake = findOnPath('cmake', environment)
   const ninja = findOnPath('ninja', environment)
   const python = findPython(environment)
@@ -393,36 +382,22 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   await mkdir(bundleDirectory, { recursive: true })
   const bundlerDirectory = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
   const bundleFile = join(bundleDirectory, options.release ? 'main.hbc' : 'main.js')
-  const frameworkSource = options.release ? join(bundleDirectory, 'NitroUIFramework.c') : undefined
+  const releaseOutputs = options.release ? { frameworkSource: join(bundleDirectory, 'NitroUIFramework.c'), sourceMap: join(bundleDirectory, 'main.hbc.map') } : undefined
   // The long spelling of the app folder: a module reached through a link resolves to it, and the bundler tells modules
   // apart by path, so an 8.3 short spelling (a project under a temp folder, say) would bundle such a module twice.
   const appRoot = realpathSync.native(resolve(root))
-  const workerArgs = [
-    process.execPath,
-    '--preload',
-    resolve(import.meta.dir, 'preload.ts'),
-    resolve(import.meta.dir, 'bundleWorker.ts'),
-    '--bundler',
-    bundlerDirectory,
-    '--mode',
-    lower,
-    '--entry',
-    resolve(appRoot, config.entry),
-    '--output',
-    bundleFile,
-    '--asset-catalog',
-    join(bundleDirectory, 'assets'),
-    '--react-compiler',
-    String(config.reactCompiler),
-    '--root',
-    appRoot,
-    '--plugins',
-    JSON.stringify(config.bundlerPlugins),
-  ]
-  if (options.envFile !== undefined) workerArgs.push('--env-file', options.envFile)
-  if (frameworkSource !== undefined) {
-    workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', join(bundleDirectory, 'main.hbc.map'))
-  }
+  const bundleCommand = bundleWorkerCommand({
+    cli: import.meta.dir,
+    bundler: bundlerDirectory,
+    root: appRoot,
+    entry: resolve(appRoot, config.entry),
+    output: bundleFile,
+    assetCatalog: join(bundleDirectory, 'assets'),
+    reactCompiler: config.reactCompiler,
+    plugins: config.bundlerPlugins,
+    envFile: options.envFile,
+    release: releaseOutputs,
+  })
   const bundlerEnvironment = {
     ...withoutCertPassword(process.env),
     NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDirectory,
@@ -430,7 +405,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
   }
   const bundleStarted = performance.now()
-  await run(workerArgs, { cwd: root, verbose: verbose, env: bundlerEnvironment })
+  await run(bundleCommand, { cwd: root, verbose: verbose, env: bundlerEnvironment })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
   const widgetBundle = join(outputDirectory, widgetBundleName(options.release))
@@ -458,7 +433,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     python: python,
     outputDirectory: outputDirectory,
     bundleFile: bundleFile,
-    frameworkSource: frameworkSource,
+    frameworkSource: releaseOutputs?.frameworkSource,
     symbolsDirectory: options.symbols,
     arch: arch,
   })
@@ -506,5 +481,5 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config), desktop: desktop, widgets: prepared.widgets })
   await writeFile(outputStampPath(root, configuration, arch), `${JSON.stringify(record, null, 2)}\n`)
   console.log(`Built ${displayPath(executable)} (${configuration}, ${arch}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
-  return { executablePath: executable, desktop: desktop, widgets: prepared.widgets, config: config, configuration: configuration, arch: arch }
+  return { executablePath: executable, desktop: desktop, widgets: prepared.widgets, config: config }
 }

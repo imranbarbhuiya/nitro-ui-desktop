@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
 import { directoryExists, displayPath, fileExists } from '#tooling/files'
+import { launchArguments } from '#tooling/launchArguments'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { appExecutablePath, appOutputPath, resetAppOutput, streamAppLogs } from './appLogs'
 import { buildMacOS, type BuildArch } from './build'
@@ -14,7 +15,7 @@ import { WIDGET_PRODUCT } from './widgets'
 interface RunAppOptions {
   root: string
   release: boolean
-  arch?: BuildArch
+  arch: BuildArch
   jobs?: number
   scratchPath?: string
   skipBuild?: boolean
@@ -67,18 +68,7 @@ export function buildLaunchArgs(options: {
   serverURL: string
   appArgs?: string[]
 }): string[] {
-  const args: string[] = [options.executablePath]
-  if (options.release === false) {
-    if (options.noDevServer === true) {
-      args.push('-NitroUINoDevServer', 'YES')
-    } else {
-      args.push('-NitroUIDevServerURL', options.serverURL)
-    }
-  }
-  if (options.appArgs !== undefined && options.appArgs.length > 0) {
-    args.push(...options.appArgs)
-  }
-  return args
+  return [options.executablePath, ...launchArguments(options)]
 }
 
 /** Flushes Foundation's stdout on every write, so output reaches the log file as it happens. */

@@ -1,8 +1,9 @@
+import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { formatIssues } from '#tooling/appConfig'
 import { fileExists } from '#tooling/files'
 import {
   appManifestSchema,
-  copyIfMissing,
   updateAgentsMd,
   updateGitignore,
   updatePackageScripts,
@@ -10,14 +11,14 @@ import {
   type InitResult,
 } from '#tooling/init'
 import { readPackageManifest } from '#tooling/packageDirectory'
+import { escapeXml } from '#tooling/xml'
 import {
   deriveBundleId,
   deriveProductName,
   escapeSwiftString,
-  escapeXml,
-  formatIssues,
   macOSConfigSchema,
   macOSPlatformClause,
+  plistDocument,
   readOptionalAppConfig,
 } from './config'
 import { packageRoot } from './packageDirectory'
@@ -66,16 +67,16 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
 
   const rawName = options.name ?? appConfig.name ?? fallbackName
   const product = deriveProductName(rawName)
-  const rawBundleId = options.bundleId ?? deriveBundleId(rawName)
-  const validated = macOSConfigSchema.safeParse({
+  const config = {
     name: rawName,
     product: product,
-    bundleId: rawBundleId,
+    bundleId: options.bundleId ?? deriveBundleId(rawName),
     version: '1.0.0',
     buildNumber: '1',
     minimumMacOS: '13.0',
     icon: 'macos/AppIcon.icns',
-  })
+  }
+  const validated = macOSConfigSchema.safeParse(config)
   if (validated.success === false) {
     const source = options.name !== undefined
       ? '--name'
@@ -89,30 +90,13 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
       'Pass --name <Name> to choose the app name, and --bundle-id <id> for the bundle ID.',
     )
   }
-  const appName = validated.data.name
-  const bundleId = validated.data.bundleId
-  const minimumMacOS = validated.data.minimumMacOS
-  const swiftAppName = escapeSwiftString(appName)
-  const xmlAppName = escapeXml(appName)
+  const swiftAppName = escapeSwiftString(config.name)
+  const xmlAppName = escapeXml(config.name)
   const xmlProduct = escapeXml(product)
-  const xmlBundleId = escapeXml(bundleId)
-  const xmlMinMacOS = escapeXml(minimumMacOS)
+  const xmlBundleId = escapeXml(config.bundleId)
+  const xmlMinMacOS = escapeXml(config.minimumMacOS)
 
   const result: InitResult = { created: [], skipped: [] }
-
-  const configContents = `${JSON.stringify(
-    {
-      name: appName,
-      product: product,
-      bundleId: bundleId,
-      version: '1.0.0',
-      buildNumber: '1',
-      minimumMacOS: minimumMacOS,
-      icon: 'macos/AppIcon.icns',
-    },
-    undefined,
-    2,
-  )}\n`
 
   const packageSwift = `// swift-tools-version: 6.4
 
@@ -120,7 +104,7 @@ import PackageDescription
 
 let package = Package(
   name: "${product}",
-  platforms: [${macOSPlatformClause(minimumMacOS)}],
+  platforms: [${macOSPlatformClause(config.minimumMacOS)}],
   dependencies: [
     .package(path: "../.nitro/macos/NitroUIApp"),
   ],
@@ -179,11 +163,7 @@ struct ${product}Main {
 }
 `
 
-  const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
+  const infoPlist = plistDocument(`  <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
   <string>${xmlAppName}</string>
@@ -208,22 +188,12 @@ struct ${product}Main {
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>
-  <string>NSApplication</string>
-</dict>
-</plist>
-`
+  <string>NSApplication</string>`)
 
-  const entitlementsPlist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.security.network.client</key>
-  <true/>
-</dict>
-</plist>
-`
+  const entitlementsPlist = plistDocument(`  <key>com.apple.security.network.client</key>
+  <true/>`)
 
-  await writeIfMissing(root, 'macos/config.json', configContents, result)
+  await writeIfMissing(root, 'macos/config.json', `${JSON.stringify(config, undefined, 2)}\n`, result)
   await writeIfMissing(root, 'macos/Package.swift', packageSwift, result)
   await writeIfMissing(root, `macos/Sources/${product}/main.swift`, mainSwift, result)
   await writeIfMissing(root, 'macos/Info.plist', infoPlist, result)
@@ -231,11 +201,11 @@ struct ${product}Main {
 
   const templateIcon = join(packageRoot(), 'templates/AppIcon.icns')
   if (await fileExists(templateIcon)) {
-    await copyIfMissing(root, 'macos/AppIcon.icns', templateIcon, result)
+    await writeIfMissing(root, 'macos/AppIcon.icns', await readFile(templateIcon), result)
   }
 
   const templateSkill = join(packageRoot(), 'templates/agents/skills/nitro-ui-macos/SKILL.md')
-  await copyIfMissing(root, SKILL_RELATIVE_PATH, templateSkill, result)
+  await writeIfMissing(root, SKILL_RELATIVE_PATH, await readFile(templateSkill), result)
 
   const agentsStatus = await updateAgentsMd(
     root,

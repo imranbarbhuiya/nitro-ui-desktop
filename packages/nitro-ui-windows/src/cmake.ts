@@ -35,11 +35,6 @@ export interface CMakeProjectOptions {
 /** The executable target. Its file name comes from `OUTPUT_NAME`, so any app name works. */
 export const APP_TARGET = 'NitroWindowsApp'
 
-/** A CMake target name for a C++ library: letters, digits and underscores only. */
-export function cmakeTargetName(lib: string): string {
-  return lib.replace(/[^A-Za-z0-9_]/g, '_')
-}
-
 /** The Windows SDK the build compiles against: midl and its UnionMetadata come from it. */
 export interface WindowsSdk {
   /** The Windows Kits root, such as `C:\Program Files (x86)\Windows Kits\10`. */
@@ -58,7 +53,7 @@ export function toolchainFileName(arch: WindowsArch): string {
  * lld, and llvm-rc from one LLVM, plus the Windows SDK whose midl compiles the renderer's IDL. The same LLVM builds
  * either: the MSVC and Windows SDK libraries it links come from the developer environment the build runs in (LIB).
  */
-export function toolchainFile(llvmBin: string, sdk: WindowsSdk, arch: WindowsArch = 'x64'): string {
+export function toolchainFile(llvmBin: string, sdk: WindowsSdk, arch: WindowsArch): string {
   const tool = (name: string) => cmakeQuote(`${toCMakePath(llvmBin)}/${name}.exe`)
   // ARM64 says so to CMake too: a cross-compile when this PC is x64, where Hermes' build then imports its host
   // compilers (as it does anyway) rather than build them.
@@ -105,10 +100,10 @@ export function cmakeLists(options: CMakeProjectOptions): string {
   // Linking, DesktopShell and a widget's links use the same URL policy and Explorer launcher, even when installed separately.
   if (desktop || widgets || winui.some((entry) => entry.lib === 'NitroLinks')) winuiSources.push('  "${NITRO_WINDOWS}/src/ShellLauncher.cpp"')
   const winuiLibrariesToLink = [...new Set(winui.flatMap((entry) => entry.libraries ?? []))].map((library) => ` ${library}`).join('')
-  const moduleTargets = options.modules.filter((module) => module.debugOnly !== true).map((module) => cmakeTargetName(module.lib))
+  const moduleTargets = options.modules.filter((module) => module.debugOnly !== true).map((module) => module.lib)
   const otherModules = others
     .filter((module) => module.debugOnly !== true)
-    .map((module) => `nitro_windows_module(${cmakeTargetName(module.lib)} ${cmakeQuote(module.lib)})`)
+    .map((module) => `nitro_windows_module(${module.lib} ${cmakeQuote(module.lib)})`)
     .join('\n')
   const debugModules = options.modules.filter((module) => module.debugOnly === true)
   const debugSection = debugModules.length === 0 ? '' : `
@@ -119,9 +114,9 @@ export function cmakeLists(options: CMakeProjectOptions): string {
 string(TOLOWER "\${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)
 if(NITRO_BUILD_TYPE STREQUAL "debug")
   target_compile_definitions(${APP_TARGET} PRIVATE NITRO_WINDOWS_DEV_TOOLS)
-${debugModules.map((module) => `  nitro_windows_module(${cmakeTargetName(module.lib)} ${cmakeQuote(module.lib)})`).join('\n')}
+${debugModules.map((module) => `  nitro_windows_module(${module.lib} ${cmakeQuote(module.lib)})`).join('\n')}
 ${debugModules
-  .flatMap((module) => winuiDebug.map((entry) => `  target_include_directories(${cmakeTargetName(module.lib)} PUBLIC "\${NITRO_WINDOWS}/${entry.directory}/include")`))
+  .flatMap((module) => winuiDebug.map((entry) => `  target_include_directories(${module.lib} PUBLIC "\${NITRO_WINDOWS}/${entry.directory}/include")`))
   .join('\n')}
 ${winuiDebug.length === 0 ? '' : `  add_library(NitroWindowsDevUI STATIC
 ${sourceLines(winuiDebug).map((line) => `  ${line}`).join('\n')})
@@ -130,8 +125,8 @@ ${winuiDebug.map((entry) => `  target_include_directories(NitroWindowsDevUI PUBL
   # The dev loader downloads bundles through the WinHTTP session and request policy fetch uses.
   target_include_directories(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-networking/src")
   target_precompile_headers(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
-  target_link_libraries(NitroWindowsDevUI PUBLIC NitroWindowsUI ${debugModules.map((module) => cmakeTargetName(module.lib)).join(' ')}${[...new Set(winuiDebug.flatMap((entry) => entry.libraries ?? []))].map((library) => ` ${library}`).join('')})
-`}  target_link_libraries(${APP_TARGET} PRIVATE ${[...debugModules.map((module) => cmakeTargetName(module.lib)), ...(winuiDebug.length === 0 ? [] : ['NitroWindowsDevUI'])].join(' ')})
+  target_link_libraries(NitroWindowsDevUI PUBLIC NitroWindowsUI ${debugModules.map((module) => module.lib).join(' ')}${[...new Set(winuiDebug.flatMap((entry) => entry.libraries ?? []))].map((library) => ` ${library}`).join('')})
+`}  target_link_libraries(${APP_TARGET} PRIVATE ${[...debugModules.map((module) => module.lib), ...(winuiDebug.length === 0 ? [] : ['NitroWindowsDevUI'])].join(' ')})
 endif()
 `
 
@@ -308,7 +303,7 @@ set(NITRO_UI_CORE_WINDOWS_SOURCES
   "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridPerformance.cpp"
   "\${NITRO_WINDOWS}/nitro-ui-core/src/HybridTimers.cpp")
 nitro_windows_sources(\${NITRO_UI_CORE_WINDOWS_SOURCES})
-add_library(${cmakeTargetName(core.lib)} STATIC
+add_library(${core.lib} STATIC
   \${NITRO_UI_CORE_GENERATED}
   "\${NITRO_UI_CORE}/third-party/ada/src/ada.cpp"
   "\${NITRO_UI_CORE}/Sources/NitroUIURL/HybridNativeURL.cpp"
@@ -316,11 +311,11 @@ add_library(${cmakeTargetName(core.lib)} STATIC
   "\${NITRO_UI_CORE}/Sources/NitroUICallbacks/CallbackBatch.cpp"
   "\${NITRO_UI_CORE}/Sources/NitroUIErrors/UncaughtErrorReporter.cpp"
   \${NITRO_UI_CORE_WINDOWS_SOURCES})
-target_compile_definitions(${cmakeTargetName(core.lib)} PRIVATE ADA_INCLUDE_URL_PATTERN=0)
-target_include_directories(${cmakeTargetName(core.lib)}
+target_compile_definitions(${core.lib} PRIVATE ADA_INCLUDE_URL_PATTERN=0)
+target_include_directories(${core.lib}
   PUBLIC "\${NITRO_WINDOWS}/nitro-ui-core/include" "\${NITRO_UI_CORE}/Sources/NitroUIErrors/include" "\${NITRO_UI_CORE}/Sources/NitroUICallbacks/include"
   PRIVATE "\${NITRO_UI_CORE}/third-party/ada/include" "\${NITRO_UI_CORE}/Sources/NitroUIURL/include")
-target_link_libraries(${cmakeTargetName(core.lib)} PUBLIC NitroWindowsGeneratedHeaders NitroModules NitroUISimdUTF)
+target_link_libraries(${core.lib} PUBLIC NitroWindowsGeneratedHeaders NitroModules NitroUISimdUTF)
 
 ${otherModules}
 
@@ -334,7 +329,7 @@ add_library(NitroUIRuntimeWindows STATIC \${NITRO_RUNTIME_WINDOWS_SOURCES})
 target_include_directories(NitroUIRuntimeWindows PUBLIC
   "\${NITRO_WINDOWS}/nitro-ui-runtime/include"
   "\${NITRO_UI_RUNTIME}/Sources/NitroUIRuntimeCxx/include")
-target_link_libraries(NitroUIRuntimeWindows PUBLIC ${cmakeTargetName(core.lib)} NitroUILayout NitroLayoutProvider NitroModules hermesvm_a jsi)
+target_link_libraries(NitroUIRuntimeWindows PUBLIC ${core.lib} NitroUILayout NitroLayoutProvider NitroModules hermesvm_a jsi)
 
 # ---------------------------------------------------------------------------- WinUI 3
 # The renderer's XAML panel is a WinRT class (native/nitro-ui-renderer/idl/NitroPanel.idl): midl compiles the IDL to a
@@ -395,7 +390,7 @@ target_include_directories(NitroWindowsUI PUBLIC
   "\${NITRO_WINUI_COMPONENT}"
   "\${NITRO_NUGET}/Microsoft.WindowsAppSDK.WinUI/include")
 target_precompile_headers(NitroWindowsUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
-target_link_libraries(NitroWindowsUI PUBLIC ${cmakeTargetName(core.lib)} NitroWindowsGeneratedHeaders NitroModules NitroUILayout WindowsApp dwmapi${winuiLibrariesToLink})
+target_link_libraries(NitroWindowsUI PUBLIC ${core.lib} NitroWindowsGeneratedHeaders NitroModules NitroUILayout WindowsApp dwmapi${winuiLibrariesToLink})
 
 # ---------------------------------------------------------------------------- App
 # The WinUI host, the module registration, and the app's own native sources (windows/native, staged by prepare).

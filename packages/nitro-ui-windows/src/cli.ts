@@ -1,11 +1,9 @@
 #!/usr/bin/env bun
-import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { isMissingFile } from '#tooling/files'
+import { appRoot, parseJobs, parsePort } from '#tooling/cliArguments'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch, type WindowsArch } from './arch'
-import { parseJobs } from './build'
 import { unexpectedArguments } from './runApp'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
@@ -88,16 +86,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
 
 /** `--arch`, checked; undefined (the PC's own architecture) when left out. */
 function archOption(value: string | undefined): WindowsArch | undefined {
-  return value === undefined ? undefined : parseArch(value, 'x64')
-}
-
-function appRoot(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch (error) {
-    if (isMissingFile(error)) throw new Error(`Directory not found: ${path}`)
-    throw error
-  }
+  return value === undefined ? undefined : parseArch(value)
 }
 
 try {
@@ -236,16 +225,8 @@ try {
         break
       }
       case 'start': {
-        let port: number | undefined
-        if (values.port !== undefined) {
-          // Decimal digits only: Number() would also take 0x50, 1e3 or 80.0.
-          port = /^\d+$/.test(values.port) ? Number(values.port) : Number.NaN
-          if (Number.isInteger(port) === false || port < 1 || port > 65535) {
-            throw new Error(`Invalid --port "${values.port}". Expected an integer between 1 and 65535.`)
-          }
-        }
         const { startWindowsDevServer } = await import('./start')
-        await startWindowsDevServer({ root: root, port: port, envFile: envFile })
+        await startWindowsDevServer({ root: root, port: parsePort(values.port), envFile: envFile })
         break
       }
       case 'create': {
