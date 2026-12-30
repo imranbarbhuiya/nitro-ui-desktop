@@ -4180,8 +4180,6 @@ private:
   void checkMotionOff(Done done) {
     // With Windows' animation effects off (emulated: the self-test does not change the setting), the changes apply at
     // once and the run completes as it starts.
-    // The box shown again is at opacity 1 while the screen's last fade went to 0.25: back in step, so this Fade changes it.
-    motionAction("motionStopInside", {0});
     HybridAnimator::overrideAnimationsEnabled(false);
     const auto before = HybridAnimator::stats();
     press(L"Fade", [this, done, before](bool pressed) {
