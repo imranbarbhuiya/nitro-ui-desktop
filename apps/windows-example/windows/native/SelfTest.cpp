@@ -17742,6 +17742,15 @@ private:
         GetWindowTextW(window, text, 128);
         return winrt::to_string(text);
       };
+      /** Those of `labels` that the closed pop-up button draws. */
+      const auto drawn = [window](const wchar_t* name, std::vector<std::wstring> labels) {
+        const auto combo = test::named<Controls::ComboBox>(window, name);
+        std::string found;
+        for (const auto& label : labels) {
+          if (test::find<Controls::TextBlock>(combo, [&](const Controls::TextBlock& text) { return text.Text() == label && text.ActualWidth() > 0; })) found += winrt::to_string(label);
+        }
+        return found;
+      };
       const auto drag = [=, this](Done next) {
         const std::string name = "a slider that is not continuous reports a drag once";
         const auto slider = test::named<Controls::Slider>(window, L"Held slider");
@@ -17999,6 +18008,24 @@ private:
             postKeyDown(inputSite(window), VK_UP, true);
             postKeyUp(inputSite(window), VK_UP);
           }, "single=43|"),
+          same("pop-up buttons in a scroll view show their selection", [=] {
+            return drawn(L"Scrolled pop-up", {L"Inbox", L"Archive", L"Trash"}) + ", " + drawn(L"Scrolled plain pop-up", {L"No badge", L"One"});
+          }, "Archive, No badge"),
+          same("and end a label they have no room for in an ellipsis", [=] {
+            std::string found;
+            for (const auto* name : {L"Narrow pop-up", L"Narrow icon pop-up"}) {
+              const auto label = test::find<Controls::TextBlock>(test::named<Controls::ComboBox>(window, name), [](const Controls::TextBlock& text) { return text.Text() == L"A folder with a long name"; });
+              found += !label ? "missing " : label.IsTextTrimmed() ? "trimmed " : "cut ";
+            }
+            return found;
+          }, "trimmed trimmed "),
+          keys("and open their list to choose from", [=] { test::named<Controls::ComboBox>(window, L"Scrolled pop-up").IsDropDownOpen(true); },
+               [=] { test::named<Controls::ComboBox>(window, L"Scrolled pop-up").SelectedIndex(3); }, "folder=\"trash\"|"),
+          [=](Done next) {
+            test::named<Controls::ComboBox>(window, L"Scrolled pop-up").IsDropDownOpen(false);
+            AppHost::after(3 * kLateReport, next);
+          },
+          same("and show the one chosen", [=] { return drawn(L"Scrolled pop-up", {L"Inbox", L"Archive", L"Trash"}); }, "Trash"),
           same("date pickers show their date", days, "5/15 5/15; in May"),
           act("desktopControlsLastDay", 10),
           same("a date after the last day allowed shows as that day", days, "5/10 5/10; in April"),

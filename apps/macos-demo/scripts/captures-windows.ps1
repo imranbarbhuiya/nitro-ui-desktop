@@ -26,18 +26,18 @@ $exe = Join-Path $PSScriptRoot '..\windows\build\Release\NitroUIDesktopLab.exe'
 if (-not (Test-Path $exe)) { throw "$exe doesn't exist. Run ``bun run windows:build:release`` first." }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-# The sidebar and appearance buttons, by their accessible names.
+# The sidebar's buttons and the appearance segments, which are toggle buttons, by their accessible names.
 $screens = [ordered]@{ inbox = 'Inbox 100k'; 'liquid-glass' = 'Glass'; composer = 'Composer'; desktop = 'Desktop' }
 $themes = [ordered]@{ light = 'Light'; dark = 'Dark' }
 
-function Invoke-Button($root, $name) {
+function Get-Button($root, $name, $pattern) {
   $element = [Windows.Automation.AutomationElement]
   $condition = New-Object Windows.Automation.AndCondition (
     (New-Object Windows.Automation.PropertyCondition ($element::NameProperty, $name)),
     (New-Object Windows.Automation.PropertyCondition ($element::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
   $button = $root.FindFirst('Descendants', $condition)
   if (-not $button) { throw "The window has no '$name' button." }
-  $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $button.GetCurrentPattern($pattern::Pattern)
 }
 
 function Save-Window($window, $file) {
@@ -86,9 +86,9 @@ try {
   Start-Sleep 3
   $root = [Windows.Automation.AutomationElement]::FromHandle($window)
   foreach ($theme in $themes.Keys) {
-    Invoke-Button $root $themes[$theme]
+    (Get-Button $root $themes[$theme] ([Windows.Automation.TogglePattern])).Toggle()
     foreach ($screen in $screens.Keys) {
-      Invoke-Button $root $screens[$screen]
+      (Get-Button $root $screens[$screen] ([Windows.Automation.InvokePattern])).Invoke()
       Start-Sleep -Milliseconds 1500
       Save-Window $window (Join-Path $Out "screen-$screen-$theme.png")
     }

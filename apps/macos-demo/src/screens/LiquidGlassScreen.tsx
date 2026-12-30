@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { isMacOS } from 'nitro-ui-desktop'
+import {
+  Button,
+  isMacOS,
+  PopUpButton,
+  SegmentedControl,
+  Slider,
+  Switch,
+  type SegmentedSegment,
+  type SelectOption,
+} from 'nitro-ui-desktop'
 import {
   isLiquidGlassSupported,
   LiquidGlassContainerView,
@@ -17,15 +26,6 @@ import {
   type ViewRef,
 } from 'nitro-ui-renderer'
 import { Card, SectionHeading } from '../components/DemoPrimitives'
-import {
-  Button,
-  PopUpButton,
-  SegmentedControl,
-  Slider,
-  Switch,
-  type SegmentedSegment,
-  type SelectOption,
-} from '../controls'
 import type { DemoTheme } from '../theme'
 
 /** `nitro-ui-glass` draws Liquid Glass on macOS and acrylic on Windows. */

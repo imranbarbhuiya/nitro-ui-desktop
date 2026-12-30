@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isMacOS } from 'nitro-ui-desktop'
+import { Button, isMacOS } from 'nitro-ui-desktop'
 import {
   Image,
   List,
@@ -12,7 +12,6 @@ import {
 } from 'nitro-ui-renderer'
 import { MetricTile, SectionHeading } from '../components/DemoPrimitives'
 import { ListMetrics } from '../components/ListMetrics'
-import { Button } from '../controls'
 import type { DemoTheme } from '../theme'
 import { getProceduralAvatarPool } from '../utils/avatars'
 
