@@ -726,6 +726,10 @@ void nitro_example::printStackOf(HANDLE thread) {
   }
   void* frames[kMostFrames];
   const USHORT count = framesOf(thread, frames);
+  const Report report;
+  if (!report.first) {
+    return;
+  }
   const DbgHelpUse use;
   const bool symbols = use.entered && symbolsReady();
   for (USHORT index = 0; index < count; ++index) {
