@@ -9,10 +9,10 @@ import { RoutePending } from '@/components/route-pending';
 import { ogMeta, site } from '@/lib/site';
 import appCss from '@/styles/app.css?url';
 
-// The fonts every page shows above the fold, fetched alongside the stylesheet instead of after it.
 // Loaded the first time someone opens search, not on every page.
 const SearchDialog = lazy(() => import('@/components/search'));
 
+// The fonts every page shows above the fold, fetched alongside the stylesheet instead of after it.
 const fonts = [funnelSans, funnelDisplay, geistMono].map((href) => ({
 	rel: 'preload',
 	href,

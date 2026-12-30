@@ -22,5 +22,5 @@
 		}
 	},
 	"include": ["src", "vite", "scripts", "*.ts", "*.mts"],
-	"exclude": ["node_modules", "dist", ".wrangler", "mockups"]
+	"exclude": ["node_modules", "dist", ".wrangler"]
 }

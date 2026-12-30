@@ -2,6 +2,7 @@ import { Layers, RotateCcw, Monitor, Smartphone, Link2, Orbit } from 'lucide-rea
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Scenery } from './hero';
+import { reducedMotion } from './scenes/kit';
 import { captureFrames, SkyDefs, SkylogMac, SkylogPhone, SkylogWindows } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
@@ -16,8 +17,6 @@ import type {
 } from 'react';
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The drawn app's operable controls, in document order. Only one device takes focus at a time. */
 function appControls(rig: HTMLElement | null) {
@@ -38,9 +37,9 @@ function shownBy(app: SkylogState, change: keyof SkylogState) {
 	}
 }
 
-/** Keep the last choice for each device when switching between split and single views. */
 export type Desktop = 'mac' | 'win';
 export type Mobile = 'ios' | 'android';
+/** `desktop` and `mobile` keep the last choice of each kind, for the view that shows both; `device` is the latest. */
 export interface PlatformSelection {
 	readonly desktop: Desktop;
 	readonly mobile: Mobile;
@@ -139,7 +138,7 @@ export function Explorer({
 				rig?.classList.remove('scrubbing');
 				return;
 			}
-			if (duration === 0 || reducedMotion()) {
+			if (reducedMotion()) {
 				geometry.current.e = target;
 				layout();
 				return;

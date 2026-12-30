@@ -1,16 +1,11 @@
 import {
-	ArrowUpDown,
 	Check,
 	ChevronLeft,
 	ChevronRight,
-	FileText,
 	Hand,
 	Inbox,
-	Info,
 	LayoutGrid,
-	Link,
 	List,
-	Mail,
 	Map as MapIcon,
 	MapPin,
 	PanelLeft,
@@ -39,11 +34,6 @@ const symbols: Partial<Record<string, LucideIcon>> = {
 	'sidebar.leading': PanelLeft,
 	magnifyingglass: Search,
 	'hand.draw': Hand,
-	link: Link,
-	envelope: Mail,
-	'doc.richtext': FileText,
-	'info.circle': Info,
-	'arrow.up.arrow.down': ArrowUpDown,
 	'chevron.left': ChevronLeft,
 	'chevron.right': ChevronRight,
 	checkmark: Check,
@@ -63,7 +53,6 @@ export interface MenuEntry {
 	id: string;
 	label: string;
 	symbolName?: string;
-	disabled?: boolean;
 	isSeparator?: boolean;
 }
 
@@ -112,7 +101,7 @@ export function MacMenu({
 	const ref = useDismiss(onClose);
 
 	useEffect(() => {
-		ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
+		ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
 	}, [ref]);
 
 	return (
@@ -122,11 +111,9 @@ export function MacMenu({
 					<div className="mac-menu-sep" key={item.id} role="separator" />
 				) : (
 					<button
-						aria-disabled={item.disabled}
 						className="mac-menu-item"
 						key={item.id}
 						onClick={() => {
-							if (item.disabled) return;
 							onChoose(item.id, index);
 							onClose();
 						}}

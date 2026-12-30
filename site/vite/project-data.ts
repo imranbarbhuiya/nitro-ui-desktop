@@ -40,8 +40,6 @@ export interface BenchEntry {
 	warmStartMs?: number;
 	/** Physical footprint (private working set on Windows) with the 100,000-row list open. */
 	memoryMB?: number;
-	/** The same right after scrolling. */
-	memoryAfterScrollMB?: number;
 	/**
 	 * CPU time over 30 idle seconds. Where the run also measured the compositor (`dwm.exe` on Windows), this counts it
 	 * with the app's own processes, and `idleCpuOwnMs` has the app's processes alone. So do the two below.
@@ -56,8 +54,6 @@ export interface BenchEntry {
 	updateCpuOwnMs?: number;
 	/** Mounting 2,000 rows that aren't virtualized. */
 	mountMs?: number;
-	/** The 99th percentile frame while scrolling. */
-	scrollP99Ms?: number;
 	/** Frames per second while scrolling. */
 	scrollFps?: number;
 	/** The samples behind each median above, by measure. */
@@ -79,9 +75,8 @@ export interface BenchRun {
 	date?: string;
 	/** The NitroUI package measured, such as "nitro-ui-macos 0.0.6". */
 	version?: string;
-	/** The run's summary tables and its chart image, on GitHub. */
+	/** The run's summary tables, on GitHub. */
 	summaryUrl: string;
-	chartUrl: string;
 }
 
 /** The latest run on each platform. A platform is missing when the bench repository has no run for it, or couldn't be read at build time. */
@@ -113,17 +108,11 @@ const frameworks: Record<BenchPlatform, Partial<Record<string, { label: string; 
 /** Names for the frameworks a run lists but doesn't measure, by run id. */
 const notRunNames: Partial<Record<string, string>> = { 'react-native-windows': 'React Native for Windows' };
 
-/** The first capture of `pattern` in the first of `files` that has the file and a match. */
-async function readMatch(files: string[], pattern: RegExp, what: string) {
-	for (const file of files) {
-		const source = await readFile(path.join(repoRoot, file), 'utf8').catch((error: unknown) => {
-			if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-			throw error;
-		});
-		const match = source === undefined ? undefined : pattern.exec(source)?.[1];
-		if (match) return match;
-	}
-	throw new Error(`Couldn't read ${what} from ${files.join(' or ')}`);
+/** The first capture of `pattern` in `file`. */
+async function readMatch(file: string, pattern: RegExp, what: string) {
+	const match = pattern.exec(await readFile(path.join(repoRoot, file), 'utf8'))?.[1];
+	if (!match) throw new Error(`Couldn't read ${what} from ${file}`);
+	return match;
 }
 
 function stripMarkdown(text: string) {
@@ -165,7 +154,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		spread: {
 			warmStartMs: spread(row.warmStartFirstFrameMs),
 			memoryMB: spread(row.memBaselineFootprintMB),
-			memoryAfterScrollMB: spread(row.memAfterScrollFootprintMB),
 			idleCpuMs: spread(idle.total),
 			idleCpuOwnMs: spread(idle.own),
 			scrollCpuMs: spread(scroll.total),
@@ -173,7 +161,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 			updateCpuMs: spread(update.total),
 			updateCpuOwnMs: spread(update.own),
 			mountMs: spread(row.mountMs),
-			scrollP99Ms: spread(row.scrollP99Ms),
 			scrollFps: spread(row.scrollEffectiveFps),
 		},
 		id: row.app,
@@ -183,7 +170,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		sizeBytes: median(size?.appDiskBytes),
 		warmStartMs: median(row.warmStartFirstFrameMs),
 		memoryMB: median(row.memBaselineFootprintMB),
-		memoryAfterScrollMB: median(row.memAfterScrollFootprintMB),
 		idleCpuMs: median(idle.total),
 		idleCpuOwnMs: median(idle.own),
 		scrollCpuMs: median(scroll.total),
@@ -191,7 +177,6 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		updateCpuMs: median(update.total),
 		updateCpuOwnMs: median(update.own),
 		mountMs: median(row.mountMs),
-		scrollP99Ms: median(row.scrollP99Ms),
 		scrollFps: median(row.scrollEffectiveFps),
 	};
 }
@@ -233,7 +218,6 @@ async function readRun(imageAlt: string, chart: string, section: string): Promis
 		date: /\*\*Last updated\*\*:\s*(\d{4}-\d{2}-\d{2})/.exec(section)?.[1],
 		version: /nitro-ui-(?:macos|windows) \d[\w.-]*/.exec(imageAlt)?.[0],
 		summaryUrl: `${benchBlob}${folder}summary.md`,
-		chartUrl: `${benchBlob}${chart}`,
 	};
 }
 
@@ -284,13 +268,12 @@ export function projectData(): Plugin {
 				'utf8',
 			),
 			readMatch(
-				// Releases up to 0.0.6 kept the pin in nitro-ui-macos, and the deploy reads the latest release's copy.
-				['packages/desktop-tooling/src/versions.ts', `${guidesPackage}/src/versions.ts`],
+				'packages/desktop-tooling/src/versions.ts',
 				/SUPPORTED_NITRO_UI_VERSION\s*=\s*'([^']+)'/,
 				'the supported NitroUI version',
 			),
 			readMatch(
-				[`${guidesPackage}/src/config.ts`],
+				`${guidesPackage}/src/config.ts`,
 				/minimumMacOS:\s*z\.[\s\S]*?\.default\('([\d.]+)'\)/,
 				'the default minimumMacOS',
 			),

@@ -4,19 +4,10 @@ import monoFont from '@fontsource-variable/geist-mono/files/geist-mono-latin-wgh
 import { Renderer } from 'takumi-js/node';
 import { ImageResponse } from 'takumi-js/response';
 
-import { colors } from './og-art';
+import { colors, logoSvg, logoTile } from './og-art';
 import { site } from './site';
 
 import type { ReactNode } from 'react';
-
-/** The N monogram on its tile, as in `public/favicon.svg`. `rounded: false` fills the square, for icons the OS rounds. */
-function logoSvg(tile: string, rounded = true) {
-	return `data:image/svg+xml;utf8,${encodeURIComponent(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="${rounded ? 8 : 0}" fill="${tile}"/><rect x="7.5" y="8" width="4.6" height="16" rx="1.4" fill="#eceae4"/><rect x="19.9" y="8" width="4.6" height="16" rx="1.4" fill="#eceae4"/><path d="M7.5 8 L12.1 8 L24.5 24 L19.9 24 Z" fill="#a3bcff" stroke="${tile}" stroke-width="1.5" stroke-linejoin="round" paint-order="stroke" transform="translate(-0.7 -1)"/></svg>`,
-	)}`;
-}
-
-const logo = logoSvg('#2b303b');
 
 function fontBytes(dataUrl: string) {
 	return Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (char) => char.codePointAt(0)!);
@@ -101,7 +92,7 @@ export async function renderOgImage({
 		>
 			<div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, padding: '60px 0 56px 72px' }}>
 				<div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-					<img alt="" height={48} src={logo} width={48} />
+					<img alt="" height={48} src={logoTile} width={48} />
 					<span style={{ fontFamily: 'Funnel Display', fontSize: 31, fontWeight: 600 }}>{site.name}</span>
 					{crumbs.map((crumb) => (
 						<span key={crumb} style={{ display: 'flex', gap: 14, fontSize: 26, color: colors.muted }}>

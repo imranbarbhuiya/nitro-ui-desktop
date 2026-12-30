@@ -5,13 +5,13 @@ import { docsArt, parityArt } from '@/lib/og-art';
 import { renderOgImage } from '@/lib/og.server';
 import { parseParity } from '@/lib/parity';
 import { source } from '@/lib/source.server';
-import { slugsFromImageUrl, splat } from '@/lib/urls';
+import { fileSlugs } from '@/lib/urls';
 
 export const Route = createFileRoute('/og/docs/{$}.png')({
 	server: {
 		handlers: {
 			GET: async ({ params }) => {
-				const slugs = slugsFromImageUrl(splat(params._splat));
+				const slugs = fileSlugs(params._splat);
 				const page = source.getPage(slugs);
 				if (!page) return new Response('Not found', { status: 404 });
 				const [folder, child] = slugs;

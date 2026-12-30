@@ -11,7 +11,7 @@ import { PopupContent, PopupTrigger } from './twoslash';
 
 import type { MDXComponents } from 'mdx/types';
 
-export function getMDXComponents(components?: MDXComponents) {
+export function getMDXComponents() {
 	return {
 		...defaultMdxComponents,
 		...Twoslash,
@@ -28,11 +28,8 @@ export function getMDXComponents(components?: MDXComponents) {
 		ControlGallery,
 		ControlPreview,
 		BenchmarkChart,
-		...components,
 	} satisfies MDXComponents;
 }
-
-export const useMDXComponents = getMDXComponents;
 
 declare global {
 	type MDXProvidedComponents = ReturnType<typeof getMDXComponents>;

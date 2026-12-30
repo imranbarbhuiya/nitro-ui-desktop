@@ -16,13 +16,7 @@ function usePreloadDocs() {
 	useEffect(() => {
 		const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
 		if (connection?.saveData) return;
-		const preload = async () => {
-			try {
-				await router.preloadRoute({ to: '/docs/$', params: { _splat: '' } });
-			} catch {
-				// A failed preload costs nothing: the link still loads the page when it is followed.
-			}
-		};
+		const preload = () => void router.preloadRoute({ to: '/docs/$', params: { _splat: '' } });
 		if ('requestIdleCallback' in window) {
 			const handle = requestIdleCallback(preload, { timeout: 6_000 });
 			return () => cancelIdleCallback(handle);

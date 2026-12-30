@@ -41,8 +41,8 @@ const clean = (text: string) =>
 		.trim();
 
 /**
- * The parity document is one row per spec member, most of the old index. Its sections keep each member's name, so a
- * search for one still lands on its package's table; the notes are left to the page's own filter.
+ * The parity document has one row per spec member, which would be most of the index. Its sections keep only each
+ * member's name, so a search for one still lands on its package's table; the notes are left to the page's own filter.
  */
 async function paritySections(page: DocsPage): Promise<SearchSection[] | undefined> {
 	if (extraGuides[page.data.sourcePath]?.join('/') !== 'parity') return undefined;

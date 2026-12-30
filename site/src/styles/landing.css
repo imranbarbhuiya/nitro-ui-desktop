@@ -84,8 +84,6 @@
 		--app-control-hi: #55565f;
 		--app-blue: #2f7cf6;
 		--app-row: rgba(255, 255, 255, 0.04);
-		--sky-top: #0b1230;
-		--sky-bottom: #1d2a4c;
 		--win-window: #202020;
 		--win-accent: #60cdff;
 		--win-accent-ink: #00344d;
@@ -97,14 +95,6 @@
 		color: var(--ink);
 		font: 400 17px/1.55 var(--font);
 	}
-	*,
-	*::before,
-	*::after {
-		box-sizing: border-box;
-	}
-	a {
-		color: inherit;
-	}
 	code,
 	pre,
 	kbd {
@@ -112,10 +102,7 @@
 		font-variant-ligatures: none;
 	}
 	/* Inline code only: a command in a `pre` keeps the block's own size. */
-	p code,
-	li :not(pre) > code,
-	li > code,
-	dd code {
+	p code {
 		font-size: 0.88em;
 	}
 	:focus-visible {
@@ -163,7 +150,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-4);
+		gap: 16px;
 		height: var(--header-h);
 	}
 	.skip {
@@ -199,14 +186,6 @@
 		width: 30px;
 		height: 30px;
 	}
-	.brand small {
-		font: 500 var(--text-2xs) / 1 var(--mono);
-		letter-spacing: 0;
-		color: var(--muted);
-		padding: 4px 7px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-full);
-	}
 	.nav {
 		display: flex;
 		align-items: center;
@@ -234,46 +213,13 @@
 	.nav button {
 		cursor: pointer;
 	}
-	.nav > button:last-child,
-	.nav > div:last-child {
+	.nav > button:last-child {
 		margin-left: 6px;
 	}
 
 	footer p a {
 		text-decoration: underline;
 		text-underline-offset: 3px;
-	}
-	.cta {
-		margin-top: 26px;
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: center;
-		gap: 10px;
-		align-items: center;
-	}
-	.cmd {
-		display: inline-flex;
-		align-items: center;
-		background: var(--sunk);
-		border: 1px solid var(--line);
-		border-radius: var(--radius-md);
-		padding: 5px 5px 5px 14px;
-		font: 500 var(--text-sm) / 1 var(--mono);
-		max-width: 100%;
-	}
-	.cmd .prompt {
-		color: var(--faint);
-		margin-right: 8px;
-		user-select: none;
-	}
-	.cmd .text {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.cmd .copy {
-		margin-left: 14px;
-		flex: none;
 	}
 	.copy {
 		/* Wide enough for "Copied", so the button doesn't grow when its label changes. */
@@ -299,19 +245,6 @@
 	.copy[data-state='copied'] {
 		color: var(--l-toolbar);
 		border-color: color-mix(in srgb, var(--l-toolbar) 55%, transparent);
-	}
-	.copyable {
-		position: relative;
-		min-width: 0;
-	}
-	.copyable .copy {
-		position: absolute;
-		top: 8px;
-		right: 8px;
-	}
-	/* Room for the button, so a long command never runs under it. */
-	.copyable pre.code {
-		padding-right: 84px;
 	}
 	.walk {
 		margin-top: 14px;
@@ -376,19 +309,6 @@
 	}
 	.btn:active {
 		translate: 0 1px;
-	}
-	.btn.primary {
-		background: var(--accent);
-		color: var(--accent-ink);
-		box-shadow:
-			inset 0 1px 0 0 color-mix(in srgb, #fff 28%, transparent),
-			0 8px 24px -10px color-mix(in srgb, var(--accent) 70%, transparent);
-	}
-	.btn.primary:hover {
-		background: color-mix(in srgb, var(--accent) 88%, var(--ink));
-		box-shadow:
-			inset 0 1px 0 0 color-mix(in srgb, #fff 28%, transparent),
-			0 12px 30px -10px color-mix(in srgb, var(--accent) 85%, transparent);
 	}
 	.btn.quiet {
 		color: var(--ink);
@@ -1758,7 +1678,6 @@
 		justify-content: space-between;
 	}
 	.shell .copyable .copy {
-		position: static;
 		background: #ffffff0a;
 		border-color: #ffffff2b;
 		color: white;
@@ -1917,9 +1836,6 @@
 	/* the real app: captures the demo app writes while it runs */
 	.real {
 		margin: 40px 0 0;
-	}
-
-	.real:not(.real-fallback) {
 		display: grid;
 		grid-template-columns: 236px minmax(0, 1fr);
 		grid-template-rows: auto 1fr;
@@ -1981,7 +1897,7 @@
 		background: var(--accent);
 	}
 	@media (max-width: 900px) {
-		.real:not(.real-fallback) {
+		.real {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: repeat(3, auto);
 			gap: 16px;
@@ -2001,13 +1917,10 @@
 			font-size: 14px;
 		}
 	}
-	.real-shot,
-	.real-fallback > img {
+	.real-shot {
 		border: 1px solid var(--line);
 		border-radius: var(--radius-xl);
 		background: var(--stage);
-	}
-	.real-shot {
 		padding: clamp(12px, 2.6vw, 36px);
 		overflow: hidden;
 		animation: walk-in var(--dur-slow) ease-out;
@@ -2093,11 +2006,6 @@
 		.real-window input {
 			--handle: 32px;
 		}
-	}
-	.real-fallback > img {
-		display: block;
-		width: 100%;
-		height: auto;
 	}
 	.real figcaption {
 		display: flex;
@@ -2276,8 +2184,7 @@
 	dialog .dlg-bar button:hover {
 		border-color: var(--faint);
 	}
-	dialog video,
-	dialog img {
+	dialog video {
 		display: block;
 		width: 100%;
 		height: auto;
@@ -2378,26 +2285,9 @@
 		.wrap {
 			width: calc(100% - 32px);
 		}
-		.section-link {
-			display: none;
-		}
 		.brand {
 			font-size: 17px;
 			gap: 8px;
-		}
-		.cmd {
-			font-size: var(--text-xs);
-			padding-left: 12px;
-		}
-		.cmd .prompt {
-			display: none;
-		}
-		.cmd .copy {
-			margin-left: 8px;
-		}
-		.cta .btn {
-			flex: 1 1 auto;
-			justify-content: center;
 		}
 		pre.code {
 			font-size: 12.5px;
@@ -2441,7 +2331,6 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.plane,
-		.tag,
 		.switch,
 		.switch::after {
 			transition: none;

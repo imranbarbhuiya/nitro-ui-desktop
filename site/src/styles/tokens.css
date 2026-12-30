@@ -1,38 +1,19 @@
 /*
-	Design tokens shared by the landing page and the docs: one scale each for type, space, radius and motion, so a
-	new rule picks a step instead of a number. The colours live with their themes in app.css and landing.css.
+	Design tokens shared by the landing page and the docs: one scale each for type, radius and motion, so a new rule
+	picks a step instead of a number. The colours live with their themes in app.css and landing.css.
 */
 :root {
-	/* Type: a 1.2 scale around the 16px body, with two display steps for headlines. */
+	/* Type: small steps of 1 to 3px around the 16px body, larger ones for headings. */
 	--text-2xs: 0.75rem;
 	--text-xs: 0.8125rem;
 	--text-sm: 0.875rem;
 	--text-base: 1rem;
 	--text-md: 1.0625rem;
 	--text-lg: 1.25rem;
-	--text-xl: 1.5rem;
 	--text-2xl: 2rem;
 	--text-3xl: 2.75rem;
-	--text-4xl: 3.75rem;
-	--text-5xl: 4.75rem;
-
-	/* Space: multiples of 4px. */
-	--space-1: 4px;
-	--space-2: 8px;
-	--space-3: 12px;
-	--space-4: 16px;
-	--space-5: 20px;
-	--space-6: 24px;
-	--space-8: 32px;
-	--space-10: 40px;
-	--space-12: 48px;
-	--space-16: 64px;
-	--space-20: 80px;
-	--space-24: 96px;
-	--space-32: 128px;
 
 	/* Radius: controls, fields, cards, panels. */
-	--radius-xs: 4px;
 	--radius-sm: 6px;
 	--radius-md: 10px;
 	--radius-lg: 14px;

@@ -77,7 +77,7 @@ export default function TrayScene({ log, runs }: SceneProps) {
 			<button
 				aria-expanded={open}
 				aria-haspopup="menu"
-				className={cx('s-tray-item', open && 'open', fresh && 'fresh')}
+				className={cx('s-menus-title s-tray-item', open && 'open', fresh && 'added')}
 				data-menu-title="Sync"
 				onClick={(event) => {
 					setFocusFirst(event.detail === 0);
@@ -132,10 +132,10 @@ export default function TrayScene({ log, runs }: SceneProps) {
 					</>
 				}
 			>
-				<span className="s-tray-title">File</span>
-				<span className="s-tray-title">Edit</span>
-				<span className="s-tray-title">View</span>
-				<span className="s-tray-title">Window</span>
+				<span>File</span>
+				<span>Edit</span>
+				<span>View</span>
+				<span>Window</span>
 			</MenuBar>
 			{windows.map((window) => (
 				<Win

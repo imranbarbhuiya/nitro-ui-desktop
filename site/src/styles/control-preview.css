@@ -1,7 +1,4 @@
-/*
-	The drawn control previews on the control guides. The stage draws AppKit's look in the page's appearance;
-	the panel below edits the props and shows the code and the callbacks.
-*/
+/* The drawn control previews on the control guides. The stage draws AppKit's look in the page's appearance. */
 
 .cp {
 	--mac-window: #ececec;
@@ -241,7 +238,7 @@
 		0 0 0 4px var(--color-fd-foreground);
 }
 
-/* Every knob, the log and the code show the same ring for the keyboard. */
+/* Every knob and the code show the same ring for the keyboard. */
 .cp-knobs :is(button, select, input):focus-visible,
 .cp-code:focus-visible {
 	outline: 2px solid var(--color-fd-ring);
@@ -554,9 +551,7 @@
 	border-radius: var(--radius-md, 10px);
 	overflow: hidden;
 	background: var(--color-fd-card);
-	transition:
-		border-color var(--dur-fast, 120ms),
-		transform var(--dur-fast, 120ms);
+	transition: border-color var(--dur-fast, 120ms);
 }
 
 .cg-card:hover {
@@ -614,7 +609,6 @@
 }
 
 .cp-thumb .cp-stage {
-	display: grid;
 	height: 8.5rem;
 	min-height: 0;
 	padding: 0.75rem;
@@ -638,14 +632,9 @@
 }
 
 .cp-thumb .cp-stage:has(.mac-sidebar) {
-	grid-template-columns: auto 1fr;
 	place-items: stretch;
 	min-height: 0;
 	padding: 0;
-}
-
-.cp-thumb .mac-sidebar-content {
-	place-self: center;
 }
 
 /* Controls that are as wide as their box are drawn at a width that fits a card. */
@@ -655,10 +644,6 @@
 
 .cp-thumb .mac-sidebar {
 	zoom: 0.8;
-}
-
-.cp-thumb .mac-date-graphical {
-	zoom: 0.62;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -723,10 +708,6 @@
 	display: flex;
 	align-items: center;
 	gap: 14px;
-}
-
-.mac-label {
-	font-size: 13px;
 }
 
 .mac-anchor {
@@ -859,7 +840,6 @@
 	color: #fff;
 }
 
-.mac-segmented-momentary .mac-segment:not(:disabled):active,
 .mac-segment:not(:disabled):not(.is-selected):active {
 	background: var(--mac-pressed);
 }
@@ -1192,10 +1172,6 @@
 	background: var(--mac-accent);
 	color: #fff;
 	outline: none;
-}
-
-.mac-menu-item[aria-disabled='true'] {
-	opacity: 0.4;
 }
 
 .mac-menu-check {
@@ -1563,7 +1539,6 @@
 	background: var(--mac-fill);
 }
 
-.mac-sidebar:focus-visible .mac-sidebar-row.is-selected,
 .mac-sidebar:focus .mac-sidebar-row.is-selected {
 	background: var(--mac-accent);
 	color: #fff;
@@ -1614,7 +1589,6 @@
 	top: 70%;
 	left: 40%;
 	min-width: 130px;
-	color: var(--mac-text);
 }
 
 .mac-sidebar-content {
@@ -1636,7 +1610,6 @@
 		0 0 0 0.5px rgba(0, 0, 0, 0.3),
 		0 12px 40px rgba(0, 0, 0, 0.22);
 	overflow: hidden;
-	font-size: 13px;
 }
 
 .mac-titlebar {

@@ -131,7 +131,7 @@ export function SourceListPreview() {
 					if (next) select(next.id);
 				}}
 				role="tree"
-				style={props.tintColor ? { '--tint': props.tintColor } : undefined}
+				style={{ '--tint': props.tintColor }}
 				tabIndex={0}
 			>
 				{visible.map((row) =>

@@ -1,8 +1,9 @@
 import { Inbox, SlidersHorizontal, Layers, PanelsTopLeft, PenLine, Monitor } from 'lucide-react';
 import { useState } from 'react';
 
-import poster from '@/assets/desktop-lab-poster-720.webp';
-import posterLarge from '@/assets/desktop-lab-poster-1440.webp';
+import macManifest from '@/assets/captures/manifest.json';
+import windowsManifest from '@/assets/captures/windows/manifest.json';
+import poster from '@/assets/desktop-lab-poster-1440.webp';
 import video from '@/assets/desktop-lab.mp4';
 import { repositoryUrl } from '@/lib/guides';
 
@@ -18,26 +19,15 @@ interface Capture {
 	height: number;
 }
 
-/** What `scripts/captures.ts` writes next to the images it converts. */
-interface Manifest {
-	version: string;
-	capturedAt: string;
+interface Platform {
+	name: string;
+	/** The screens captured on it, from the manifest `scripts/captures.ts` writes next to the images. */
 	screens: Partial<Record<string, Capture>>;
+	folder: string;
+	/** What the captures were taken from. */
+	source: string;
 }
 
-// Globs rather than imports, so the page still builds before the first captures have been made.
-const macManifest = Object.values(
-	import.meta.glob<Manifest & { macOS: string }>('@/assets/captures/manifest.json', {
-		eager: true,
-		import: 'default',
-	}),
-).at(0);
-const windowsManifest = Object.values(
-	import.meta.glob<Manifest & { windows: string }>('@/assets/captures/windows/manifest.json', {
-		eager: true,
-		import: 'default',
-	}),
-).at(0);
 // Only the screens: the control captures are small enough to be inlined, and the landing page doesn't show them.
 const files = import.meta.glob<string>(['@/assets/captures/screen-*.webp', '@/assets/captures/windows/screen-*.webp'], {
 	eager: true,
@@ -52,21 +42,20 @@ function sources(file: string, width: number) {
 	return { src: full, srcSet: full && half ? `${half} ${width / 2}w, ${full} ${width}w` : undefined };
 }
 
-/** Where each platform's captures are, and what they were taken from. */
-const platforms = {
+const platforms: Record<Desktop, Platform> = {
 	mac: {
 		name: 'macOS',
-		manifest: macManifest,
+		screens: macManifest.screens,
 		folder: '',
-		source: macManifest && `nitro-ui-macos ${macManifest.version} on macOS ${macManifest.macOS}`,
+		source: `nitro-ui-macos ${macManifest.version} on macOS ${macManifest.macOS}`,
 	},
 	win: {
 		name: 'Windows',
-		manifest: windowsManifest,
+		screens: windowsManifest.screens,
 		folder: 'windows/',
-		source: windowsManifest && `nitro-ui-windows ${windowsManifest.version} on ${windowsManifest.windows}`,
+		source: `nitro-ui-windows ${windowsManifest.version} on ${windowsManifest.windows}`,
 	},
-} satisfies Record<Desktop, { name: string; manifest?: Manifest; folder: string; source?: string }>;
+};
 
 /** The demo app's screens in the order the page shows them, with what each one proves. */
 const screens: {
@@ -116,7 +105,7 @@ function Tour() {
 	return (
 		<MediaDialog label="Desktop Lab tour on macOS" trigger="Watch the macOS tour" triggerClassName="btn quiet">
 			{/* A screen recording with no speech or sound, so it has no captions. */}
-			<video controls height={960} playsInline poster={posterLarge} preload="none" src={video} width={1_440} />
+			<video controls height={960} playsInline poster={poster} preload="none" src={video} width={1_440} />
 		</MediaDialog>
 	);
 }
@@ -130,7 +119,7 @@ function Compare({
 	onSplit,
 }: {
 	readonly name: string;
-	readonly platform: (typeof platforms)[Desktop];
+	readonly platform: Platform;
 	readonly capture: Capture;
 	/** How much of the window is light, in percent from its left edge. */
 	readonly split: number;
@@ -166,10 +155,7 @@ function Compare({
 	);
 }
 
-/**
- * The demo app as it really looks: captures written by the app itself while it runs, not drawings. Until the first
- * set exists the section shows the recorded tour's poster instead.
- */
+/** The demo app as it really looks: captures written by the app itself while it runs, not drawings. */
 export function RealApp({
 	desktop,
 	onDesktop,
@@ -182,16 +168,16 @@ export function RealApp({
 		.map((screen) => ({
 			...screen,
 			...(desktop === 'win' && screen.windows),
-			capture: platform.manifest?.screens[screen.key],
+			capture: platform.screens[screen.key],
 		}))
 		.filter((screen): screen is typeof screen & { capture: Capture } => screen.capture !== undefined);
-	const [key, setKey] = useState(shots[0]?.key);
+	const [key, setKey] = useState(shots[0].key);
 	const [split, setSplit] = useState(50);
-	const shown = shots.find((shot) => shot.key === key) ?? shots.at(0);
+	const shown = shots.find((shot) => shot.key === key) ?? shots[0];
 
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
 		const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 }[event.key];
-		if (step === undefined || !shown) return;
+		if (step === undefined) return;
 		event.preventDefault();
 		const next = (shots.indexOf(shown) + step + shots.length) % shots.length;
 		setKey(shots[next].key);
@@ -213,74 +199,53 @@ export function RealApp({
 					</a>
 				</p>
 			</div>
-			{shown ? (
-				<div className="real">
-					<div className="real-nav">
-						<div aria-label="Desktop Lab platform" className="targets" role="group">
-							<button aria-pressed={desktop === 'mac'} onClick={() => onDesktop('mac')} type="button">
-								macOS
-							</button>
-							<button aria-pressed={desktop === 'win'} onClick={() => onDesktop('win')} type="button">
-								Windows
-							</button>
-						</div>
-						<div aria-label="Screens of Desktop Lab" className="real-tabs" role="tablist">
-							{shots.map((shot) => (
-								<button
-									aria-controls="real-panel"
-									aria-selected={shot.key === shown.key}
-									id={`real-tab-${shot.key}`}
-									key={shot.key}
-									onClick={() => setKey(shot.key)}
-									onKeyDown={onTabKey}
-									role="tab"
-									tabIndex={shot.key === shown.key ? 0 : -1}
-									type="button"
-								>
-									<shot.icon aria-hidden="true" size={17} />
-									{shot.name}
-								</button>
-							))}
-						</div>
+			<div className="real">
+				<div className="real-nav">
+					<div aria-label="Desktop Lab platform" className="targets" role="group">
+						<button aria-pressed={desktop === 'mac'} onClick={() => onDesktop('mac')} type="button">
+							macOS
+						</button>
+						<button aria-pressed={desktop === 'win'} onClick={() => onDesktop('win')} type="button">
+							Windows
+						</button>
 					</div>
-					<figure aria-labelledby={`real-tab-${shown.key}`} id="real-panel" role="tabpanel">
-						{/* Keyed by screen, so each one fades in rather than swapping under the reader. */}
-						<Compare
-							capture={shown.capture}
-							key={`${desktop}-${shown.key}`}
-							name={shown.name}
-							onSplit={setSplit}
-							platform={platform}
-							split={split}
-						/>
-						<figcaption>
-							<span>
-								<b>{shown.what}</b> Captured from {platform.source}.
-							</span>
-							<Tour />
-						</figcaption>
-					</figure>
+					<div aria-label="Screens of Desktop Lab" className="real-tabs" role="tablist">
+						{shots.map((shot) => (
+							<button
+								aria-controls="real-panel"
+								aria-selected={shot.key === shown.key}
+								id={`real-tab-${shot.key}`}
+								key={shot.key}
+								onClick={() => setKey(shot.key)}
+								onKeyDown={onTabKey}
+								role="tab"
+								tabIndex={shot.key === shown.key ? 0 : -1}
+								type="button"
+							>
+								<shot.icon aria-hidden="true" size={17} />
+								{shot.name}
+							</button>
+						))}
+					</div>
 				</div>
-			) : (
-				<figure className="real real-fallback">
-					<img
-						alt="Desktop Lab on macOS, showing its gallery of native controls"
-						decoding="async"
-						height={960}
-						loading="lazy"
-						sizes="(max-width: 1100px) calc(100vw - 32px), 1240px"
-						src={poster}
-						srcSet={`${poster} 720w, ${posterLarge} 1440w`}
-						width={1_440}
+				<figure aria-labelledby={`real-tab-${shown.key}`} id="real-panel" role="tabpanel">
+					{/* Keyed by screen, so each one fades in rather than swapping under the reader. */}
+					<Compare
+						capture={shown.capture}
+						key={`${desktop}-${shown.key}`}
+						name={shown.name}
+						onSplit={setSplit}
+						platform={platform}
+						split={split}
 					/>
 					<figcaption>
 						<span>
-							<b>A 100,000-row inbox, Liquid Glass, native controls and the desktop APIs.</b> One minute, no sound.
+							<b>{shown.what}</b> Captured from {platform.source}.
 						</span>
 						<Tour />
 					</figcaption>
 				</figure>
-			)}
+			</div>
 		</section>
 	);
 }

@@ -1,8 +1,9 @@
 import { targets, views } from './data';
+import { cx } from './scenes/kit';
 import { StarChart } from './star-chart';
 
 import type { LayerKey, TargetKey } from './data';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 /** Skylog's state, shared by both devices: the same component tree drives the desktop and the phone. */
 export interface SkylogState {
@@ -19,14 +20,10 @@ export const captureFrames = 24;
 
 interface DeviceProps {
 	readonly app: SkylogState;
-	/** The parts to light up: one while the reader points at a line of code, several for a step of the story. */
+	/** The part to light up, while the reader points at its line of code or has picked it. */
 	readonly active: readonly LayerKey[];
 	/** Whether this device's controls take keyboard focus. Only one device is in the tab order at a time. */
 	readonly focusable?: boolean;
-}
-
-function cx(...names: (string | false | undefined)[]) {
-	return names.filter(Boolean).join(' ');
 }
 
 /** A plane of the layer stack. It lifts when it, or a part inside it, is active. */
@@ -72,7 +69,7 @@ function part(key: LayerKey, active: readonly LayerKey[], hue: string, className
 	return {
 		'data-key': key,
 		className: cx(className, active.includes(key) && 'pick'),
-		style: { '--hue': hue } as CSSProperties,
+		style: { '--hue': hue },
 	};
 }
 

@@ -37,7 +37,7 @@ function walk(
 	}
 }
 
-export const alertTypes = ['note', 'tip', 'important', 'warning', 'caution'] as const;
+const alertTypes = ['note', 'tip', 'important', 'warning', 'caution'] as const;
 const alertMarker = new RegExp(`^\\[!(${alertTypes.join('|')})\\][^\\S\\n]*\\n?`, 'i');
 
 /** The alert a blockquote opens with (`> [!NOTE]`), after taking the marker out of it. */
@@ -132,4 +132,3 @@ export function controlGallery(tree: Root) {
 }
 
 export { isElement, textOf, walk };
-export type { Child, Parent };

@@ -1,6 +1,7 @@
 /**
- * The right-hand art of the social images: the home page's Mac and Windows previews, a drawn AppKit control for each control
- * guide, and the layer stack for every other page. Plain boxes, so Takumi lays them out like the page.
+ * The right-hand art of the social images: the four devices for the home page, a drawn AppKit control for each control
+ * guide, a picture for the pages listed in `pages`, and the layer stack for the rest. Plain boxes, so Takumi lays them
+ * out like the page.
  */
 
 import { deviceArt } from './devices';
@@ -10,8 +11,6 @@ import type { CSSProperties, ReactNode } from 'react';
 
 export const colors = {
 	background: '#1d2027',
-	raised: '#262a33',
-	line: '#343a46',
 	ink: '#eceae4',
 	muted: '#a0a6b1',
 	faint: '#737a87',
@@ -29,7 +28,6 @@ const mac = {
 	sep: 'rgba(255, 255, 255, 0.09)',
 	control: '#3a3b42',
 	blue: '#2f7cf6',
-	row: 'rgba(255, 255, 255, 0.05)',
 };
 
 function svg(body: string, viewBox: string) {
@@ -674,6 +672,22 @@ function Lights() {
 	);
 }
 
+function TitleBar() {
+	return (
+		<div
+			style={{
+				display: 'flex',
+				alignItems: 'center',
+				padding: '14px 16px',
+				backgroundColor: mac.bar,
+				borderBottom: `1px solid ${mac.sep}`,
+			}}
+		>
+			<Lights />
+		</div>
+	);
+}
+
 function Window({ children, style }: { readonly children: ReactNode; readonly style?: CSSProperties }) {
 	return (
 		<div
@@ -702,17 +716,7 @@ export function controlArt(slug: string) {
 	return (
 		<div style={{ display: 'flex', width: 430, height: 340 }}>
 			<Window>
-				<div
-					style={{
-						display: 'flex',
-						alignItems: 'center',
-						padding: '14px 16px',
-						backgroundColor: mac.bar,
-						borderBottom: `1px solid ${mac.sep}`,
-					}}
-				>
-					<Lights />
-				</div>
+				<TitleBar />
 				<div style={{ display: 'flex', flex: 1, alignItems: 'center', justifyContent: 'center' }}>{draw()}</div>
 			</Window>
 		</div>
@@ -758,7 +762,7 @@ export function layersArt() {
 	);
 }
 
-/** The desktop platforms, as on the landing page's legend. */
+/** The desktop platforms, at the bottom of the home page's image. */
 export function platformChips() {
 	return (
 		<div style={{ display: 'flex', gap: 10 }}>
@@ -848,17 +852,7 @@ function Terminal({ lines }: { readonly lines: [string, string][] }) {
 	return (
 		<div style={{ display: 'flex', width: 440 }}>
 			<Window>
-				<div
-					style={{
-						display: 'flex',
-						alignItems: 'center',
-						padding: '14px 16px',
-						backgroundColor: mac.bar,
-						borderBottom: `1px solid ${mac.sep}`,
-					}}
-				>
-					<Lights />
-				</div>
+				<TitleBar />
 				<div
 					style={{
 						display: 'flex',
@@ -882,12 +876,40 @@ function Terminal({ lines }: { readonly lines: [string, string][] }) {
 	);
 }
 
-const logoTile = svg(
-	'<rect width="32" height="32" rx="8" fill="#2b303b"/><rect x="7.5" y="8" width="4.6" height="16" rx="1.4" fill="#eceae4"/><rect x="19.9" y="8" width="4.6" height="16" rx="1.4" fill="#eceae4"/><path d="M7.5 8 L12.1 8 L24.5 24 L19.9 24 Z" fill="#a3bcff" stroke="#2b303b" stroke-width="1.5" stroke-linejoin="round" paint-order="stroke" transform="translate(-0.7 -1)"/>',
-	'0 0 32 32',
-);
+/** The N monogram on its tile, as in `public/favicon.svg`. `rounded: false` fills the square, for icons the OS rounds. */
+export function logoSvg(tile: string, rounded = true) {
+	return svg(
+		`<rect width="32" height="32" rx="${rounded ? 8 : 0}" fill="${tile}"/><rect x="7.5" y="8" width="4.6" height="16" rx="1.4" fill="#eceae4"/><rect x="19.9" y="8" width="4.6" height="16" rx="1.4" fill="#eceae4"/><path d="M7.5 8 L12.1 8 L24.5 24 L19.9 24 Z" fill="#a3bcff" stroke="${tile}" stroke-width="1.5" stroke-linejoin="round" paint-order="stroke" transform="translate(-0.7 -1)"/>`,
+		'0 0 32 32',
+	);
+}
 
-const code = { key: '#c7b6ff', string: '#8fd8c4', number: '#f3c27c', comment: '#737a87', name: '#a3bcff' };
+export const logoTile = logoSvg('#2b303b');
+
+function Notification({ text }: { readonly text: string }) {
+	return (
+		<div
+			style={{
+				display: 'flex',
+				gap: 14,
+				width: 330,
+				padding: 14,
+				borderRadius: 18,
+				backgroundColor: 'rgba(52, 53, 60, 0.96)',
+				boxShadow: '0 12px 30px rgba(0,0,0,0.4)',
+				...font,
+			}}
+		>
+			<img alt="" height={44} src={logoTile} width={44} />
+			<div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 16 }}>
+				<span style={{ fontWeight: 700 }}>Orion Nebula is up</span>
+				<span style={{ color: mac.dim }}>{text}</span>
+			</div>
+		</div>
+	);
+}
+
+const code = { key: '#c7b6ff', string: '#8fd8c4', number: '#f3c27c', name: '#a3bcff' };
 
 const pages: Partial<Record<string, () => ReactNode>> = {
 	'desktop-apis/windows': () => (
@@ -1021,24 +1043,7 @@ const pages: Partial<Record<string, () => ReactNode>> = {
 				<span style={{ marginLeft: 'auto', color: mac.dim }}>Tue 21:30</span>
 			</MenuBar>
 			<div style={{ display: 'flex', justifyContent: 'flex-end', padding: 14 }}>
-				<div
-					style={{
-						display: 'flex',
-						gap: 14,
-						width: 330,
-						padding: 14,
-						borderRadius: 18,
-						backgroundColor: 'rgba(52, 53, 60, 0.96)',
-						boxShadow: '0 12px 30px rgba(0,0,0,0.4)',
-						...font,
-					}}
-				>
-					<img alt="" height={44} src={logoTile} width={44} />
-					<div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 16 }}>
-						<span style={{ fontWeight: 700 }}>Orion Nebula is up</span>
-						<span style={{ color: mac.dim }}>Best seen from 21:30, altitude 38°.</span>
-					</div>
-				</div>
+				<Notification text="Best seen from 21:30, altitude 38°." />
 			</div>
 		</Desktop>
 	),
@@ -1274,17 +1279,7 @@ const pages: Partial<Record<string, () => ReactNode>> = {
 	controls: () => (
 		<div style={{ display: 'flex', width: 440, height: 340 }}>
 			<Window>
-				<div
-					style={{
-						display: 'flex',
-						alignItems: 'center',
-						padding: '14px 16px',
-						backgroundColor: mac.bar,
-						borderBottom: `1px solid ${mac.sep}`,
-					}}
-				>
-					<Lights />
-				</div>
+				<TitleBar />
 				<div style={{ display: 'flex', flexDirection: 'column', gap: 22, padding: '24px 28px' }}>
 					{controls['segmented-control']()}
 					<Row gap={18}>
@@ -1292,10 +1287,7 @@ const pages: Partial<Record<string, () => ReactNode>> = {
 						Constellation lines
 					</Row>
 					{controls.slider()}
-					<Row gap={16}>
-						<Button title="Cancel" />
-						<Button primary title="Plan session" />
-					</Row>
+					{controls.button()}
 				</div>
 			</Window>
 		</div>
@@ -1318,24 +1310,7 @@ const pages: Partial<Record<string, () => ReactNode>> = {
 				</span>
 			</MenuBar>
 			<div style={{ display: 'flex', justifyContent: 'flex-end', padding: 14 }}>
-				<div
-					style={{
-						display: 'flex',
-						gap: 14,
-						width: 330,
-						padding: 14,
-						borderRadius: 18,
-						backgroundColor: 'rgba(52, 53, 60, 0.96)',
-						boxShadow: '0 12px 30px rgba(0,0,0,0.4)',
-						...font,
-					}}
-				>
-					<img alt="" height={44} src={logoTile} width={44} />
-					<div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 16 }}>
-						<span style={{ fontWeight: 700 }}>Orion Nebula is up</span>
-						<span style={{ color: mac.dim }}>Best seen from 21:30.</span>
-					</div>
-				</div>
+				<Notification text="Best seen from 21:30." />
 			</div>
 			<div style={{ display: 'flex', padding: '0 0 0 30px', marginTop: 10 }}>
 				<div style={{ display: 'flex', width: 230, height: 130 }}>

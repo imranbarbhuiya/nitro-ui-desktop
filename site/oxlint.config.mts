@@ -8,7 +8,7 @@ import { defineConfig } from 'oxlint';
 
 export default defineConfig({
 	extends: [common, node, typescript, module, react, edge],
-	ignorePatterns: ['dist/**', '.wrangler/**', '.tanstack/**', 'node_modules/**', 'mockups/**', 'src/routeTree.gen.ts'],
+	ignorePatterns: ['dist/**', '.wrangler/**', '.tanstack/**', 'node_modules/**', 'src/routeTree.gen.ts'],
 	env: {
 		node: true,
 		browser: true,

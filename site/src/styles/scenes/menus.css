@@ -43,7 +43,7 @@
 		0 0 0 0.5px rgba(0, 0, 0, 0.45),
 		0 0 0 1px rgba(255, 255, 255, 0.07) inset,
 		0 10px 30px rgba(0, 0, 0, 0.4);
-	animation: s-menus-open 120ms ease-out;
+	animation: s-fade-in 120ms ease-out;
 }
 
 .s-menus-menu button {
@@ -56,6 +56,14 @@
 	padding: 0 8px 0 2px;
 	border-radius: 4px;
 	cursor: default;
+	/* Clears the sticky header when a focused item scrolls into view. The desk's zoom scales it. */
+	scroll-margin-top: 72px;
+}
+
+@media (max-width: 560px) {
+	.s-menus-menu button {
+		scroll-margin-top: 124px;
+	}
 }
 
 .s-menus-menu button:hover:not(:disabled),
@@ -108,8 +116,6 @@
 }
 
 .s-menus-context {
-	position: absolute;
-	top: auto;
 	min-width: 168px;
 }
 
@@ -141,11 +147,5 @@
 	0%,
 	55% {
 		background: color-mix(in srgb, var(--accent) 70%, transparent);
-	}
-}
-
-@keyframes s-menus-open {
-	from {
-		opacity: 0;
 	}
 }

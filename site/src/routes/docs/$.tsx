@@ -1,4 +1,4 @@
-import { createFileRoute, isNotFound, Link, notFound } from '@tanstack/react-router';
+import { createFileRoute, isNotFound, notFound } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { staticFunctionMiddleware } from '@tanstack/start-static-server-functions';
 import { useFumadocsLoader } from 'fumadocs-core/source/client';
@@ -9,7 +9,7 @@ import lastModified from 'virtual:last-modified';
 import { DocsIndexContext } from '@/components/docs-index';
 import { DocsArticle, DocsShell } from '@/components/docs-layout';
 import { DocsNotFound } from '@/components/docs-not-found';
-import { useMDXComponents } from '@/components/mdx';
+import { getMDXComponents } from '@/components/mdx';
 import { PageActions } from '@/components/page-actions';
 import { ParityContext } from '@/components/parity-map';
 import { entryFor } from '@/lib/docs-entry';
@@ -124,7 +124,7 @@ function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderDat
 			<DocsBody className={data.collection === 'guides' ? 'nd-guide' : undefined}>
 				<DocsIndexContext value={data.index}>
 					<ParityContext value={data.parity}>
-						<Body components={useMDXComponents()} />
+						<Body components={getMDXComponents()} />
 					</ParityContext>
 				</DocsIndexContext>
 			</DocsBody>
@@ -137,7 +137,6 @@ function Page() {
 
 	return (
 		<DocsShell tree={data.pageTree}>
-			<Link hidden to={markdownUrl(data.slugs)} />
 			<Suspense>
 				<Content data={data} />
 			</Suspense>

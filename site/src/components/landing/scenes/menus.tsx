@@ -71,7 +71,10 @@ export function MenuPanel({
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		if (autoFocus) ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+		if (!autoFocus) return;
+		const first = ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+		first?.focus({ preventScroll: true });
+		first?.scrollIntoView({ block: 'nearest' });
 	}, [autoFocus]);
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (event.key === 'Escape') {
