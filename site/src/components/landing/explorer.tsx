@@ -248,6 +248,11 @@ export function Explorer({
 		moveSheen(event);
 		const current = drag.current;
 		if (!current || event.pointerId !== current.id) return;
+		// Released outside the stage before the drag captured the pointer, so no pointerup arrived here.
+		if (!current.moved && event.buttons === 0) {
+			drag.current = null;
+			return;
+		}
 		const dx = event.clientX - current.x;
 		const dy = event.clientY - current.y;
 		if (!current.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
@@ -331,9 +336,9 @@ export function Explorer({
 
 	/** Turns the stage back to face the reader, over a few frames rather than in one. */
 	const resetView = () => {
-		setTurned(false);
 		const from = { ...geometry.current };
 		if (reducedMotion()) {
+			setTurned(false);
 			geometry.current.yaw = 0;
 			geometry.current.pitch = 0;
 			layout();
@@ -349,7 +354,11 @@ export function Explorer({
 			geometry.current.e = from.e + ((layered ? 1 : 0) - from.e) * t;
 			layout();
 			if (t < 1) animation.current = requestAnimationFrame(step);
-			else rigRef.current?.classList.remove('scrubbing');
+			else {
+				rigRef.current?.classList.remove('scrubbing');
+				// Only now: pressing Layers stops this animation halfway, and the view can still be reset then.
+				setTurned(false);
+			}
 		};
 		animation.current = requestAnimationFrame(step);
 	};

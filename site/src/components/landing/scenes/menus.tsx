@@ -10,6 +10,7 @@ export interface MenuEntry {
 	readonly label?: string;
 	readonly shortcut?: string;
 	readonly disabled?: boolean;
+	/** Set on an item that can be on or off. */
 	readonly checked?: boolean;
 	/** A quiet line of text, not an item. */
 	readonly note?: boolean;
@@ -107,13 +108,14 @@ export function MenuPanel({
 				}
 				return (
 					<button
+						aria-checked={item.checked}
 						disabled={item.disabled}
 						key={index}
 						onClick={(event) => {
 							item.onSelect?.();
 							onClose(event.detail === 0);
 						}}
-						role="menuitem"
+						role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
 						type="button"
 					>
 						<span aria-hidden="true" className="s-menus-check">

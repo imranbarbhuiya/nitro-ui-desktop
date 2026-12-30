@@ -14,8 +14,10 @@ const lines: { text: string; kind?: 'input' | 'note' | 'out' }[] = [
 	{ text: 'Created MyApp with macOS support.', kind: 'out' },
 	{ text: '' },
 	{ text: '  cd MyApp', kind: 'out' },
-	{ text: '  bun run macos:start   # start the dev server', kind: 'out' },
-	{ text: '  bun run macos         # build and launch the macOS app', kind: 'out' },
+	{
+		text: '  bun run macos:start   # start the dev server, then press d to build and launch the macOS app',
+		kind: 'out',
+	},
 ];
 
 export function CreateWalkthrough() {

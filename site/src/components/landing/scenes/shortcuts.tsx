@@ -22,6 +22,7 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 	const [text, setText] = useState('');
 	// Read by the key listener, so a press right after Run already counts.
 	const idRef = useRef<string>(undefined);
+	const rootRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const pressTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const { windows, focus, move } = useWindows([{ id: 'notes', title: 'Notes', x: 70, y: 38, w: 420, h: 212 }]);
@@ -62,6 +63,8 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 		// with the scene while it's shown, registered or not, so pressing them never opens the site's search instead.
 		const onKey = (event: KeyboardEvent) => {
 			if (event.code !== 'KeyK' || !event.shiftKey || !(mac ? event.metaKey : event.ctrlKey) || event.altKey) return;
+			// The scene stays mounted, hidden, while another entry is shown.
+			if (rootRef.current?.getClientRects().length === 0) return;
 			event.preventDefault();
 			event.stopPropagation();
 			if (idRef.current) latestTrigger.current();
@@ -95,7 +98,7 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 	const label = mac ? 'Command Shift K' : 'Control Shift K';
 
 	return (
-		<div className="s-desk s-keys">
+		<div className="s-desk s-keys" ref={rootRef}>
 			<MenuBar app="Notes">
 				<span>File</span>
 				<span>Edit</span>

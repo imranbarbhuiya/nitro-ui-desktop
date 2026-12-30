@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { cx, FileIcon, MenuBar, reducedMotion, useLater, useRun, useScale, useWindows, Win } from './kit';
 
@@ -66,6 +66,11 @@ export default function ShellScene({ log, runs }: SceneProps) {
 	const [ghost, setGhost] = useState<Ghost>();
 	const [trashed, setTrashed] = useState<readonly string[]>([]);
 	const [bounce, setBounce] = useState(0);
+	// Read by Run's delayed step, which would otherwise see the files from when Run was pressed.
+	const latestFiles = useRef(files);
+	useEffect(() => {
+		latestFiles.current = files;
+	}, [files]);
 
 	const openUrl = () => {
 		log("await openUrl('https://example.com')");
@@ -105,7 +110,7 @@ export default function ShellScene({ log, runs }: SceneProps) {
 		openUrl();
 		later(() => reveal('session-12.md'), 700);
 		later(() => {
-			if (files.includes('old-draft.md')) moveToTrash('old-draft.md');
+			if (latestFiles.current.includes('old-draft.md')) moveToTrash('old-draft.md');
 			else log('old-draft.md is already in the Trash');
 		}, 1_400);
 	});

@@ -19,8 +19,8 @@ export function DesktopApis() {
 	/** Close enough to the screen to load a scene, and far enough onto it to play one. */
 	const [near, setNear] = useState(false);
 	const [seen, setSeen] = useState(false);
-	/** The line of the example a scene's callback last ran, and a count that changes each time one does. */
-	const [hit, setHit] = useState<{ line: number; beat: number }>();
+	/** The line of an entry's example its scene's callback last ran, and a count that changes each time one does. */
+	const [hit, setHit] = useState<{ href: string; line: number; beat: number }>();
 	const stageRef = useRef<HTMLDivElement>(null);
 	const item = items.find((entry) => entry.href === href) ?? items[0];
 
@@ -48,14 +48,12 @@ export function DesktopApis() {
 		});
 	};
 
-	const code = item.code;
-	const onLog = useCallback(
-		(text: string) => {
-			const line = lineFor(code, text);
-			if (line !== undefined) setHit((last) => ({ line, beat: (last?.beat ?? 0) + 1 }));
-		},
-		[code],
-	);
+	// A scene can log after the reader has moved on to another entry, so each line belongs to the entry that logged it.
+	const onLog = useCallback((from: string, text: string) => {
+		const line = lineFor(items.find((entry) => entry.href === from)?.code ?? '', text);
+		if (line !== undefined) setHit((last) => ({ href: from, line, beat: (last?.beat ?? 0) + 1 }));
+	}, []);
+	const shownHit = hit?.href === item.href ? hit : undefined;
 
 	return (
 		<section aria-labelledby="apis-title" className="wrap block" id="apis">
@@ -107,7 +105,7 @@ export function DesktopApis() {
 						<p>{item.what}</p>
 						<code className="file">{`import { ${item.imports} } from '${item.from ?? 'nitro-ui-desktop'}'`}</code>
 						<pre className="code api-code">
-							<CodeLines beat={hit?.beat} hit={hit?.line} source={item.code} />
+							<CodeLines beat={shownHit?.beat} hit={shownHit?.line} source={item.code} />
 						</pre>
 					</div>
 				</div>

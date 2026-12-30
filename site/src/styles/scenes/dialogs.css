@@ -103,6 +103,11 @@
 	animation: s-dlg-sheet-in 280ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
+/* Focus goes to the panel itself when it opens, which its own shape already shows. */
+.s-dlg-sheet:focus-visible {
+	outline: none;
+}
+
 .s-dlg-side {
 	display: flex;
 	flex-direction: column;

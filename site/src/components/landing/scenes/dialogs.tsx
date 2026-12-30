@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { cx, FileIcon, listPaths, useRun, useWindows, Win } from './kit';
 
@@ -25,6 +25,22 @@ export default function DialogsScene({ log, runs }: SceneProps) {
 	const [anchor, setAnchor] = useState<string>();
 	const [opened, setOpened] = useState<readonly string[]>([]);
 	const [tab, setTab] = useState<string>();
+	const openRef = useRef<HTMLButtonElement>(null);
+	const sheetRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!sheet) return;
+		const focused = document.activeElement;
+		const inScene = focused instanceof HTMLElement && focused.closest('.scene-frame') !== null;
+		// Pressing Open… disables it, which can already have dropped its focus.
+		const opener = inScene ? focused : openRef.current;
+		// The demonstration opens the panel by itself: focus stays with a reader who is elsewhere on the page.
+		if (inScene || focused === document.body) sheetRef.current?.focus({ preventScroll: true });
+		return () => {
+			// Only when the focus went away with the panel, not when the reader has moved it.
+			if (document.activeElement === document.body) opener?.focus({ preventScroll: true });
+		};
+	}, [sheet]);
 
 	const show = () => {
 		if (sheet) return;
@@ -68,7 +84,11 @@ export default function DialogsScene({ log, runs }: SceneProps) {
 	};
 	const onSheetKey = (event: KeyboardEvent) => {
 		if (event.key === 'Escape') cancel();
-		if (event.key === 'Enter' && (event.target as Element).tagName !== 'BUTTON') confirm();
+		if (event.key === 'Enter' && (event.target as Element).tagName !== 'BUTTON') {
+			// Closing the panel moves focus to a button, which this same press would click.
+			event.preventDefault();
+			confirm();
+		}
 	};
 
 	const main = windows.at(0);
@@ -82,7 +102,7 @@ export default function DialogsScene({ log, runs }: SceneProps) {
 					toolbar={
 						<span className="s-dlg-toolbar">
 							<span className="s-dlg-name">Skylog</span>
-							<button className="s-btn" disabled={sheet} onClick={show} type="button">
+							<button className="s-btn" disabled={sheet} onClick={show} ref={openRef} type="button">
 								Open…
 							</button>
 						</span>
@@ -116,7 +136,15 @@ export default function DialogsScene({ log, runs }: SceneProps) {
 						</div>
 					)}
 					{sheet ? (
-						<div aria-label="Open" aria-modal="true" className="s-dlg-sheet" onKeyDown={onSheetKey} role="dialog">
+						<div
+							aria-label="Open"
+							aria-modal="true"
+							className="s-dlg-sheet"
+							onKeyDown={onSheetKey}
+							ref={sheetRef}
+							role="dialog"
+							tabIndex={-1}
+						>
 							<nav className="s-dlg-side">
 								<small>Favourites</small>
 								{['Recents', 'Documents', 'Downloads'].map((name) => (

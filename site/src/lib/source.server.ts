@@ -123,7 +123,7 @@ export const docsLlms = llms(source, {
 	// The processed Markdown of a guide still starts with its `#` heading.
 	renderPage: async (page) => {
 		const text = (await page.data.getText('processed')).replace(/^# .*\n+/, '');
-		const body = page.data.collection === 'guides' ? rewriteGuideMarkdown(text, page.data.sourcePath, site.url) : text;
+		const body = rewriteGuideMarkdown(text, page.data.sourcePath, site.url);
 		return `# ${page.data.title}\n\nSource: ${new URL(page.url, site.url).href}\n\n${body}`;
 	},
 });
@@ -167,6 +167,7 @@ export function llmsIndex() {
 		'## Optional',
 		'',
 		`- [nitro-ui-macos on npm](${site.npm.macos}): The macOS target and its CLI.`,
+		`- [nitro-ui-windows on npm](${site.npm.windows}): The Windows target and its CLI.`,
 		`- [nitro-ui-desktop on npm](${site.npm.desktop}): The desktop APIs and AppKit controls.`,
 		`- [Benchmark](${site.bench}): The method, raw samples and how to run it.`,
 		'',

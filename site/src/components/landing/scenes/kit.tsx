@@ -132,11 +132,15 @@ export function useWindows(initial: readonly WindowState[]) {
 	};
 }
 
-/** The traffic lights. Only close does something; the others are drawn. */
+/** The traffic lights. Only close does something, in a window that can be closed; the others are drawn. */
 export function Lights({ onClose, label }: { readonly onClose?: () => void; readonly label: string }) {
 	return (
 		<span className="s-lights">
-			<button aria-label={`Close ${label}`} className="s-close" data-nodrag onClick={onClose} type="button" />
+			{onClose ? (
+				<button aria-label={`Close ${label}`} className="s-close" data-nodrag onClick={onClose} type="button" />
+			) : (
+				<span />
+			)}
 			<span />
 			<span />
 		</span>

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { cx, MenuBar, reducedMotion, useRun, useScale } from './kit';
+import { MenuPanel, useDismiss } from './menus';
 
 import type { SceneProps } from './kit';
 import type {
@@ -103,7 +104,6 @@ export default function DockScene({ log, runs }: SceneProps) {
 	const scale = useScale();
 	const dockRef = useRef<HTMLDivElement>(null);
 	const skylogRef = useRef<HTMLButtonElement>(null);
-	const menuRef = useRef<HTMLDivElement>(null);
 	const longPress = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const suppressClick = useRef(false);
 	const [pointer, setPointer] = useState<number>();
@@ -125,24 +125,8 @@ export default function DockScene({ log, runs }: SceneProps) {
 		if (!reducedMotion()) setBounce((value) => value + 1);
 	};
 
-	useEffect(() => {
-		if (!menu) return;
-		menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
-		const onKey = (event: KeyboardEvent) => {
-			if (event.key !== 'Escape') return;
-			setMenu(false);
-			skylogRef.current?.focus({ preventScroll: true });
-		};
-		const onDown = (event: PointerEvent) => {
-			if (!menuRef.current?.contains(event.target as Node)) setMenu(false);
-		};
-		addEventListener('keydown', onKey);
-		addEventListener('pointerdown', onDown, true);
-		return () => {
-			removeEventListener('keydown', onKey);
-			removeEventListener('pointerdown', onDown, true);
-		};
-	}, [menu]);
+	const closeMenu = useCallback(() => setMenu(false), []);
+	useDismiss(menu, closeMenu);
 
 	const sizes = offsets.map((offset) => {
 		if (pointer === undefined) return base;
@@ -159,7 +143,6 @@ export default function DockScene({ log, runs }: SceneProps) {
 	const toggleAtLogin = () => {
 		const next = !atLogin;
 		setAtLogin(next);
-		setMenu(false);
 		log(`setLaunchAtLogin(${next}) → true`);
 	};
 
@@ -195,6 +178,11 @@ export default function DockScene({ log, runs }: SceneProps) {
 			if (drag.moved && overSkylog(event.clientX, event.clientY)) openDoc();
 			setDoc({ dx: 0, dy: 0, dragging: false, over: false });
 		},
+		onPointerCancel: (event: ReactPointerEvent<HTMLButtonElement>) => {
+			if (docDrag.current?.id !== event.pointerId) return;
+			docDrag.current = null;
+			setDoc({ dx: 0, dy: 0, dragging: false, over: false });
+		},
 		onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
 			if (event.key === 'Enter') openDoc();
 		},
@@ -213,6 +201,8 @@ export default function DockScene({ log, runs }: SceneProps) {
 			setMenu(true);
 		},
 		onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
+			// A long press that ended without a click left this set.
+			suppressClick.current = false;
 			if (event.pointerType === 'mouse') return;
 			clearTimeout(longPress.current);
 			longPress.current = setTimeout(() => {
@@ -274,21 +264,21 @@ export default function DockScene({ log, runs }: SceneProps) {
 										) : null}
 									</button>
 									{menu ? (
-										<div aria-label="Skylog" className="s-dock-menu" ref={menuRef} role="menu">
-											<button aria-checked={atLogin} onClick={toggleAtLogin} role="menuitemcheckbox" type="button">
-												<span aria-hidden="true">{atLogin ? '✓' : ''}</span>
-												Open at Login
-											</button>
-											<hr />
-											<button onClick={() => setMenu(false)} role="menuitem" type="button">
-												<span aria-hidden="true" />
-												Show All Windows
-											</button>
-											<button onClick={() => setMenu(false)} role="menuitem" type="button">
-												<span aria-hidden="true" />
-												Hide
-											</button>
-										</div>
+										<MenuPanel
+											autoFocus
+											className="s-dock-menu"
+											items={[
+												{ label: 'Open at Login', checked: atLogin, onSelect: toggleAtLogin },
+												{},
+												{ label: 'Show All Windows' },
+												{ label: 'Hide' },
+											]}
+											label="Skylog"
+											onClose={(refocus) => {
+												setMenu(false);
+												if (refocus) skylogRef.current?.focus({ preventScroll: true });
+											}}
+										/>
 									) : null}
 								</>
 							) : (

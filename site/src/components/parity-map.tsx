@@ -51,10 +51,9 @@ function writeFilters({ query, statuses, packageName, member }: Filters) {
 		else url.searchParams.delete(name);
 	};
 	set('q', query.trim());
-	set(
-		'status',
-		statuses.length === parityStatuses.length ? '' : statuses.map((status) => statusParam(status)).join(','),
-	);
+	// With every status off the parameter stays, empty: without it, the link would show them all.
+	if (statuses.length === parityStatuses.length) url.searchParams.delete('status');
+	else url.searchParams.set('status', statuses.map((status) => statusParam(status)).join(','));
 	set('package', packageName);
 	set('member', member);
 	if (url.href === window.location.href) return;

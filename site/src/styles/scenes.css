@@ -4,8 +4,11 @@
 	follows the system's; the wallpaper stays dark in both. Each scene's own rules live in scenes/<name>.css.
 */
 
+/* As wide as the desk gets: its scale stops at 1.25 (800px), plus the borders. */
 .scene-frame {
 	position: relative;
+	max-width: 802px;
+	margin-inline: auto;
 	overflow: hidden;
 	border-radius: var(--radius-lg);
 	border: 1px solid var(--line);
