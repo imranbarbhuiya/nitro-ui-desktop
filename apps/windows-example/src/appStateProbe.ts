@@ -31,7 +31,7 @@ export function installAppStateProbe(scene: WindowScene): void {
     )
   }
   probeActions.expectFont = () => {
-    report.hasFont = String(Fonts.hasFont('NitroPendingFont'))
     Fonts.expectFont('NitroPendingFont')
+    report.hasFont = String(Fonts.hasFont('NitroPendingFont'))
   }
 }

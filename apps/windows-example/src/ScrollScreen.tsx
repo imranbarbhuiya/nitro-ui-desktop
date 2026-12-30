@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View, type ScrollEvent } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 const allRows = Array.from({ length: 40 }, (_, index) => index + 1)
@@ -18,21 +18,14 @@ export function ScrollScreen() {
   const theme = useExampleTheme()
   const [rowCount, setRowCount] = useState(allRows.length)
   const rows = allRows.slice(0, rowCount)
-  useEffect(() => {
-    probeActions.scrollRows = (count) => setRowCount(count)
-    return () => {
-      delete probeActions.scrollRows
-    }
-  }, [])
+  useEffect(() => registerProbeActions({ scrollRows: (count) => setRowCount(count) }), [])
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const onScroll = useCallback((event: ScrollEvent) => {
     probeState.scroll.events++
-    probeState.scroll.x = event.contentOffset.x
     probeState.scroll.y = event.contentOffset.y
     setOffset(event.contentOffset)
   }, [])
   const onRowScroll = useCallback((event: ScrollEvent) => {
-    probeState.scroll.rowEvents++
     probeState.scroll.rowX = event.contentOffset.x
   }, [])
 

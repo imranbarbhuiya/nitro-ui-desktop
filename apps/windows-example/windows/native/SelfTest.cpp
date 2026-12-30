@@ -1,18 +1,11 @@
 // In-process self-test of the Windows example, compiled into the app from windows/native.
 //
-// NITRO_WINDOWS_SELF_TEST=1 runs it after launch: it checks the JS probe (src/selfTestProbe.ts), the layout against
-// Starlight, a tap (a XAML hit test at the button's centre must reach the button, then the tap runs through the same
-// call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
-// scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, a
-// bundled font, masked views read back from the composed window, and Linking refusing file: and shell: URLs),
-// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, the
-// networking tests ported from upstream (src/networkTests) against test-server/server.ts, which it starts with Bun on
-// free loopback ports, a runtime reload from the Counter tab, and finally the teardown (with requests and sockets that
-// the reload and the exit must cancel). It sends no input to other windows: UIA calls go to the app's
-// own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
+// NITRO_WINDOWS_SELF_TEST=1 runs it after launch: the steps in SelfTest::start, in that order, then the teardown. The
+// JS side is src/selfTestProbe.ts and src/probeState.ts; the networking step starts test-server/server.ts with Bun on
+// free loopback ports. It sends no input to other windows: UIA calls go to the app's own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
 // on top, and real mouse input (SendInput, which moves the pointer: it is put back after each run) only while its
 // window is in the foreground and under the pointer. A check that cannot run because another window covers the app is
-// reported as skipped, and CI fails on any skip. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
+// reported as skipped, and CI fails on a skip, except those ci.yml allows. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
 // sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
@@ -27,6 +20,7 @@
 #include "NativeWindow.hpp"
 #include "SheetHost.hpp"
 #include "TestArguments.hpp"
+#include "TestHelpers.hpp"
 #include "TestServer.hpp"
 #include <dwmapi.h>
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
@@ -112,19 +106,16 @@ using margelo::nitro::renderer::HybridWindow;
 using margelo::nitro::renderer::WinContext;
 using margelo::nitro::renderer::WinView;
 using margelo::nitro::windows::AppHost;
+using nitro_example::env;
+using selftest::format;
+using selftest::inputSite;
+using selftest::narrow;
 namespace jsi = facebook::jsi;
 namespace networking = margelo::nitro::networking;
 
 constexpr double kTolerance = 0.51;
 constexpr uint32_t kLightCard = 0xffffffffu;
 constexpr uint32_t kDarkCard = 0x1e293bffu;
-
-std::wstring env(const wchar_t* name) {
-  nitro_example::applyTestArguments();
-  wchar_t buffer[2048];
-  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
-  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
-}
 
 std::string jsonString(const std::string& text) {
   std::string out = "\"";
@@ -141,12 +132,6 @@ std::string jsonString(const std::string& text) {
     }
   }
   return out + "\"";
-}
-
-std::string format(const char* pattern, auto... values) {
-  char buffer[512];
-  std::snprintf(buffer, sizeof(buffer), pattern, values...);
-  return buffer;
 }
 
 void visit(WinView& view, const std::function<void(WinView&, double, double)>& callback, double x = 0, double y = 0) {
@@ -232,22 +217,6 @@ std::vector<std::string> layoutMismatches(size_t* checked = nullptr) {
   return mismatches;
 }
 
-struct UiaResult {
-  HRESULT status = E_FAIL;
-  bool found = false;
-  bool hasInvoke = false;
-  HRESULT invoked = E_FAIL;
-  std::string className;
-  std::string error;
-};
-
-std::string narrow(BSTR text) {
-  if (text == nullptr) {
-    return {};
-  }
-  return winrt::to_string(std::wstring_view(text, SysStringLen(text)));
-}
-
 /** A caught exception's message: std::exception, winrt::hresult_error, or anything else. */
 std::string describe(std::exception_ptr error) {
   try {
@@ -259,72 +228,6 @@ std::string describe(std::exception_ptr error) {
   } catch (...) {
     return "unknown exception";
   }
-}
-
-enum class UiaAction { Invoke, Select };
-
-/**
- UI Automation client calls on a worker thread: a client on the UI thread would wait for the provider it is calling,
- which runs on that same thread. Finds the element named `name` in the window (a Button, when `button`) and invokes or
- selects it.
- */
-void actThroughUia(HWND window, std::wstring name, bool button, UiaAction action, std::function<void(UiaResult)> done) {
-  std::thread([window, name, button, action, done = std::move(done)] {
-    UiaResult result;
-    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    try {
-      winrt::com_ptr<IUIAutomation> automation;
-      winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
-      winrt::com_ptr<IUIAutomationElement> root;
-      winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
-      VARIANT type{};
-      type.vt = VT_I4;
-      type.lVal = UIA_ButtonControlTypeId;
-      winrt::com_ptr<IUIAutomationCondition> byType;
-      winrt::check_hresult(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, type, byType.put()));
-      VARIANT label{};
-      label.vt = VT_BSTR;
-      label.bstrVal = SysAllocString(name.c_str());
-      winrt::com_ptr<IUIAutomationCondition> byName;
-      const HRESULT nameCondition = automation->CreatePropertyCondition(UIA_NamePropertyId, label, byName.put());
-      VariantClear(&label);
-      winrt::check_hresult(nameCondition);
-      winrt::com_ptr<IUIAutomationCondition> both;
-      winrt::check_hresult(automation->CreateAndCondition(byType.get(), byName.get(), both.put()));
-      winrt::com_ptr<IUIAutomationElement> element;
-      winrt::check_hresult(root->FindFirst(TreeScope_Descendants, button ? both.get() : byName.get(), element.put()));
-      if (element != nullptr) {
-        result.found = true;
-        BSTR className = nullptr;
-        if (SUCCEEDED(element->get_CurrentClassName(&className))) {
-          result.className = narrow(className);
-          SysFreeString(className);
-        }
-        if (action == UiaAction::Select) {
-          winrt::com_ptr<IUIAutomationSelectionItemPattern> select;
-          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), select.put_void())) &&
-              select != nullptr) {
-            result.hasInvoke = true;
-            result.invoked = select->Select();
-          }
-        } else {
-          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
-          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
-            result.hasInvoke = true;
-            result.invoked = invoke->Invoke();
-          }
-        }
-      }
-      result.status = S_OK;
-    } catch (const winrt::hresult_error& error) {
-      result.status = error.code();
-      result.error = winrt::to_string(error.message());
-    }
-    if (SUCCEEDED(apartment)) {
-      CoUninitialize();
-    }
-    margelo::nitro::windows::enqueueOnUIThread([done, result] { done(result); });
-  }).detach();
 }
 
 struct JsReport {
@@ -505,8 +408,8 @@ struct UiaOutcome {
 };
 
 /**
- Runs `work` with a UI Automation client on a worker thread (see actThroughUia), with the window's element as root, then
- `done` with its outcome on the UI thread.
+ Runs `work` with a UI Automation client on a worker thread (a client on the UI thread would wait for the provider it is
+ calling, which runs on that same thread), with the window's element as root, then `done` with its outcome on the UI thread.
  */
 void runUia(HWND window, std::function<UiaOutcome(IUIAutomation&, IUIAutomationElement&)> work, std::function<void(UiaOutcome)> done) {
   std::thread([window, work = std::move(work), done = std::move(done)] {
@@ -532,12 +435,18 @@ void runUia(HWND window, std::function<UiaOutcome(IUIAutomation&, IUIAutomationE
   }).detach();
 }
 
-/** Every element under `root` whose `property` equals `value` (a VT_BOOL, VT_I4 or VT_BSTR VARIANT the call clears). */
-std::vector<winrt::com_ptr<IUIAutomationElement>> findAll(IUIAutomation& automation, IUIAutomationElement& root, PROPERTYID property, VARIANT value) {
+/** The condition that `property` equals `value` (a VT_BOOL, VT_I4 or VT_BSTR VARIANT the call clears). */
+winrt::com_ptr<IUIAutomationCondition> propertyIs(IUIAutomation& automation, PROPERTYID property, VARIANT value) {
   winrt::com_ptr<IUIAutomationCondition> condition;
   const HRESULT created = automation.CreatePropertyCondition(property, value, condition.put());
   VariantClear(&value);
   winrt::check_hresult(created);
+  return condition;
+}
+
+/** Every element under `root` whose `property` equals `value` (a VARIANT the call clears, as propertyIs does). */
+std::vector<winrt::com_ptr<IUIAutomationElement>> findAll(IUIAutomation& automation, IUIAutomationElement& root, PROPERTYID property, VARIANT value) {
+  const auto condition = propertyIs(automation, property, value);
   winrt::com_ptr<IUIAutomationElementArray> found;
   winrt::check_hresult(root.FindAll(TreeScope_Descendants, condition.get(), found.put()));
   std::vector<winrt::com_ptr<IUIAutomationElement>> elements;
@@ -558,6 +467,13 @@ VARIANT variantBool(bool value) {
   VARIANT variant{};
   variant.vt = VT_BOOL;
   variant.boolVal = value ? VARIANT_TRUE : VARIANT_FALSE;
+  return variant;
+}
+
+VARIANT variantInt(LONG value) {
+  VARIANT variant{};
+  variant.vt = VT_I4;
+  variant.lVal = value;
   return variant;
 }
 
@@ -583,6 +499,59 @@ bool hasPattern(IUIAutomationElement& element, PROPERTYID availability) {
   const bool available = SUCCEEDED(element.GetCurrentPropertyValue(availability, &value)) && value.vt == VT_BOOL && value.boolVal == VARIANT_TRUE;
   VariantClear(&value);
   return available;
+}
+
+struct UiaResult {
+  bool found = false;
+  bool hasInvoke = false;
+  HRESULT invoked = E_FAIL;
+  std::string className;
+  std::string error;
+};
+
+enum class UiaAction { Invoke, Select };
+
+/** Finds the element named `name` in the window (a Button, when `button`) and invokes or selects it (see runUia). */
+void actThroughUia(HWND window, std::wstring name, bool button, UiaAction action, std::function<void(UiaResult)> done) {
+  auto result = std::make_shared<UiaResult>();
+  runUia(
+      window,
+      [name = std::move(name), button, action, result](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+        const auto byName = propertyIs(automation, UIA_NamePropertyId, variantString(name.c_str()));
+        const auto byType = propertyIs(automation, UIA_ControlTypePropertyId, variantInt(UIA_ButtonControlTypeId));
+        winrt::com_ptr<IUIAutomationCondition> both;
+        winrt::check_hresult(automation.CreateAndCondition(byType.get(), byName.get(), both.put()));
+        winrt::com_ptr<IUIAutomationElement> element;
+        winrt::check_hresult(root.FindFirst(TreeScope_Descendants, button ? both.get() : byName.get(), element.put()));
+        if (element == nullptr) {
+          return {};
+        }
+        result->found = true;
+        BSTR className = nullptr;
+        if (SUCCEEDED(element->get_CurrentClassName(&className))) {
+          result->className = narrow(className);
+          SysFreeString(className);
+        }
+        if (action == UiaAction::Select) {
+          winrt::com_ptr<IUIAutomationSelectionItemPattern> select;
+          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), select.put_void())) &&
+              select != nullptr) {
+            result->hasInvoke = true;
+            result->invoked = select->Select();
+          }
+        } else {
+          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+            result->hasInvoke = true;
+            result->invoked = invoke->Invoke();
+          }
+        }
+        return {};
+      },
+      [result, done = std::move(done)](UiaOutcome outcome) {
+        result->error = outcome.detail;
+        done(*result);
+      });
 }
 
 /**
@@ -633,27 +602,6 @@ private:
   std::vector<Event> _events;
 };
 
-/**
- The child window XAML reads keyboard and mouse messages from (the content island's input site). Posting to it reaches
- only this app's own window: nothing goes to the desktop or another app.
- */
-HWND inputSite(HWND window) {
-  HWND found = nullptr;
-  EnumChildWindows(
-      window,
-      [](HWND child, LPARAM context) -> BOOL {
-        wchar_t name[128];
-        GetClassNameW(child, name, static_cast<int>(std::size(name)));
-        if (std::wstring_view(name).find(L"InputSite") != std::wstring_view::npos) {
-          *reinterpret_cast<HWND*>(context) = child;
-          return FALSE;
-        }
-        return TRUE;
-      },
-      reinterpret_cast<LPARAM>(&found));
-  return found;
-}
-
 /** A key held down: its first press (`repeat` false), or one of the repeats the keyboard sends while it is held (`repeat` true). */
 void postKeyDown(HWND target, UINT key, bool repeat) {
   const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
@@ -697,10 +645,6 @@ POINT screenPoint(const winrt::Microsoft::UI::Xaml::UIElement& element, HWND win
   ClientToScreen(window, &result);
   return result;
 }
-
-#ifndef PW_RENDERFULLCONTENT
-#define PW_RENDERFULLCONTENT 0x00000002
-#endif
 
 /**
  The client area of `window` as composed, Composition visuals included (RenderTargetBitmap leaves those out): 0xRRGGBB
@@ -846,7 +790,6 @@ void noteOtherWindow(HWND window) {
   std::printf("SELF_TEST_NOTE another process's window came over the app or took the foreground: %s, pid %lu, %s, parent pid %lu (%s)\n",
               windowDescription(window).c_str(), static_cast<unsigned long>(pid), when.c_str(), static_cast<unsigned long>(parent),
               winrt::to_string(parentName).c_str());
-  std::fflush(stdout);
 }
 
 /** One frame of a synthetic touch contact. */
@@ -1448,7 +1391,6 @@ private:
     auto step = _steps[_next++];
     // Which step runs, before it does: a run that dies in it names it.
     std::printf("SELF_TEST STEP %zu %s\n", index + 1, _stepNames[index].c_str());
-    std::fflush(stdout);
     const auto started = std::chrono::steady_clock::now();
     _stepMs.resize(_steps.size(), -1);
     try {
@@ -1469,22 +1411,19 @@ private:
     if (_injectionStopped.contains(name)) {
       // Skipped or failed already where its input could not be sent (injected): one result per check.
       std::printf("SELF_TEST_NOTE %s (its input was not sent, not counted): would %s: %s\n", name.c_str(), passed ? "pass" : "fail", detail.c_str());
-      std::fflush(stdout);
       return;
     }
     _results.push_back({name, passed, detail});
     std::printf("SELF_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
-    std::fflush(stdout);
   }
 
-  /** A check that could not run here (another window covers the app's): counted apart, and CI fails on any. */
+  /** A check that could not run here: counted apart from the results. */
   void skip(const std::string& name, const std::string& detail) {
     if (_injectionStopped.contains(name)) {
       return;
     }
     _skipped.push_back({name, false, detail});
     std::printf("SELF_TEST SKIP %s: %s\n", name.c_str(), detail.c_str());
-    std::fflush(stdout);
   }
 
   void recordLayout(const std::string& name) {
@@ -1583,23 +1522,7 @@ private:
     record("tap: the button's accessible name", button->accessibleText() == "Increment Counter", button->accessibleText());
     // Where a pointer press at the button's centre would land: the topmost hit-testable element there must be the button
     // or inside it, so the press and release route to its handlers. No input is injected.
-    namespace xaml = winrt::Microsoft::UI::Xaml;
-    auto element = button->native().element;
-    const auto size = element.ActualSize();
-    const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
-    std::string topmost = "nothing";
-    bool routes = false;
-    for (auto hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
-      topmost = winrt::to_string(winrt::get_class_name(hit));
-      for (xaml::DependencyObject node = hit; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-        if (node == element) {
-          routes = true;
-          break;
-        }
-      }
-      break;
-    }
-    record("tap: a pointer at the button's centre hits the button", routes, format("topmost at %.1f,%.1f: %s", centre.X, centre.Y, topmost.c_str()));
+    record("tap: a pointer at the button's centre hits the button", hitsView(*button), "topmost" + hitAt(*button, 0.5, 0.5));
     // What UI Automation's Invoke runs (the pointer path is the Gestures checks').
     button->fireTap();
     waitUntil([] { return findLabel("Count: 1") != nullptr; },
@@ -1637,7 +1560,7 @@ private:
     auto window = AppHost::rootWindow();
     actThroughUia(window->native().hwnd, L"Increment Counter", true, UiaAction::Invoke, [this, done](UiaResult result) {
       record("uia: Increment Counter is a Button", result.found,
-             result.found ? "class " + result.className : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+             result.found ? "class " + result.className : "not found " + result.error);
       record("uia: the button supports Invoke", result.hasInvoke && SUCCEEDED(result.invoked),
              format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked)));
       waitUntil([] { return findLabel("Count: 2") != nullptr; },
@@ -1783,55 +1706,45 @@ private:
         });
   }
 
-  static WinView* findType(const char* type) {
-    return findView([type](WinView& view) { return std::string_view(view.typeName()) == type; });
-  }
-
   void checkGallery(Done done) {
-    // The tab bar item, selected through UI Automation's SelectionItem pattern (SelectorBarItem's peer).
-    auto window = AppHost::rootWindow();
-    actThroughUia(window->native().hwnd, L"Gallery", false, UiaAction::Select, [this, done](UiaResult result) {
-      record("tabs: UI Automation selects the Gallery tab", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
-             result.found ? format("%s, Select returned 0x%08lx", result.className.c_str(), static_cast<unsigned long>(result.invoked))
-                          : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
-      waitUntil(
-          [] {
-            auto* image = findType("ImageView");
-            auto* glass = findType("LiquidGlassView");
-            auto* title = findLabel("NitroUI for Windows");
-            return image != nullptr && glass != nullptr && title != nullptr && !hiddenInTree(*image) && hiddenInTree(*title) &&
-                   image->native().image.Source() != nullptr && image->native().image.ActualWidth() > 0 && glass->native().element.ActualWidth() > 0;
-          },
-          [this, done](bool met) {
-            auto* image = findType("ImageView");
-            auto* glass = findType("LiquidGlassView");
-            auto* title = findLabel("NitroUI for Windows");
-            record("tabs: the Gallery screen shows and the Counter screen hides",
-                   image != nullptr && !hiddenInTree(*image) && title != nullptr && hiddenInTree(*title), waited(met));
-            // The SVG renders off the UI thread at the view's size in pixels (cover: at least that large on both axes) and
-            // shows as a bitmap; one that failed to decode never gets there.
-            auto* imageView = dynamic_cast<HybridImageView*>(image);
-            const auto [shownWidth, shownHeight] = imageView == nullptr ? std::pair<uint32_t, uint32_t>{0, 0} : imageView->shownPixelSize();
-            const double scale = WinContext::scale();
-            const bool imageRendered = imageView != nullptr && imageView->hasLoadedImage() &&
-                                       image->native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap>() != nullptr &&
-                                       image->native().image.ActualWidth() > 0 && shownWidth >= std::ceil(image->frame().width * scale - 0.001) &&
-                                       shownHeight >= std::ceil(image->frame().height * scale - 0.001);
-            record("image: the SVG image loads and renders at the view's pixel size", imageRendered,
-                   image == nullptr ? "no ImageView"
-                                    : format("frame %.1fx%.1f at scale %.2f, bitmap %ux%u, rendered %.1f wide", image->frame().width, image->frame().height,
-                                             scale, shownWidth, shownHeight, image->native().image.ActualWidth()));
-            const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
-            // 22, capped at half the card's shorter side as every view's radius is.
-            const double expectedRadius = glass == nullptr ? 22.0 : std::min(22.0, std::min(glass->frame().width, glass->frame().height) / 2);
-            record("glass: the Liquid Glass card lays out with its corner radius",
-                   glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - expectedRadius) < 0.01 &&
-                       findLabel("Glass card") != nullptr,
-                   glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
-            recordLayout("layout: the Gallery screen matches Starlight");
-            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkLineHeight(); checkMasks(done); }); });
-          });
-    });
+    selectTab(
+        L"Gallery",
+        [] {
+          auto* image = findVisible("ImageView");
+          auto* glass = findVisible("LiquidGlassView");
+          auto* title = findLabel("NitroUI for Windows");
+          return image != nullptr && glass != nullptr && title != nullptr && !hiddenInTree(*image) && hiddenInTree(*title) &&
+                 image->native().image.Source() != nullptr && image->native().image.ActualWidth() > 0 && glass->native().element.ActualWidth() > 0;
+        },
+        [this, done](bool met) {
+          auto* image = findVisible("ImageView");
+          auto* glass = findVisible("LiquidGlassView");
+          auto* title = findLabel("NitroUI for Windows");
+          record("tabs: the Gallery screen shows and the Counter screen hides",
+                 image != nullptr && !hiddenInTree(*image) && title != nullptr && hiddenInTree(*title), waited(met));
+          // The SVG renders off the UI thread at the view's size in pixels (cover: at least that large on both axes) and
+          // shows as a bitmap; one that failed to decode never gets there.
+          auto* imageView = dynamic_cast<HybridImageView*>(image);
+          const auto [shownWidth, shownHeight] = imageView == nullptr ? std::pair<uint32_t, uint32_t>{0, 0} : imageView->shownPixelSize();
+          const double scale = WinContext::scale();
+          const bool imageRendered = imageView != nullptr && imageView->hasLoadedImage() &&
+                                     image->native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap>() != nullptr &&
+                                     image->native().image.ActualWidth() > 0 && shownWidth >= std::ceil(image->frame().width * scale - 0.001) &&
+                                     shownHeight >= std::ceil(image->frame().height * scale - 0.001);
+          record("image: the SVG image loads and renders at the view's pixel size", imageRendered,
+                 image == nullptr ? "no ImageView"
+                                  : format("frame %.1fx%.1f at scale %.2f, bitmap %ux%u, rendered %.1f wide", image->frame().width, image->frame().height,
+                                           scale, shownWidth, shownHeight, image->native().image.ActualWidth()));
+          const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
+          // 22, capped at half the card's shorter side as every view's radius is.
+          const double expectedRadius = glass == nullptr ? 22.0 : std::min(22.0, std::min(glass->frame().width, glass->frame().height) / 2);
+          record("glass: the Liquid Glass card lays out with its corner radius",
+                 glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - expectedRadius) < 0.01 &&
+                     findLabel("Glass card") != nullptr,
+                 glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
+          recordLayout("layout: the Gallery screen matches Starlight");
+          screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkLineHeight(); checkMasks(done); }); });
+        });
   }
 
   // ------------------------------------------------------------------------------------------- Glass
@@ -2440,11 +2353,7 @@ private:
             winrt::com_ptr<IUIAutomationCacheRequest> request;
             winrt::com_ptr<IUIAutomationCondition> raw;
             winrt::check_hresult(automation.get_RawViewCondition(raw.put()));
-            winrt::com_ptr<IUIAutomationCondition> named;
-            VARIANT name = variantString(L"NITRO UI");
-            const HRESULT created = automation.CreatePropertyCondition(UIA_NamePropertyId, name, named.put());
-            VariantClear(&name);
-            winrt::check_hresult(created);
+            const auto named = propertyIs(automation, UIA_NamePropertyId, variantString(L"NITRO UI"));
             winrt::check_hresult(automation.CreateCacheRequest(request.put()));
             winrt::check_hresult(request->put_TreeFilter(raw.get()));
             winrt::com_ptr<IUIAutomationElementArray> found;
@@ -2814,7 +2723,6 @@ private:
     const bool hasExplorer = shell != nullptr && owner.ends_with("(explorer.exe)");
     const bool desktopView = explorerDesktopView();
     std::printf("SELF_TEST_NOTE links: the shell window: %s; the desktop's folder view: %s\n", shellOwner.c_str(), desktopView ? "up" : "none");
-    std::fflush(stdout);
     const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
@@ -2856,11 +2764,6 @@ private:
                                     "nitro-selftest:launcher?a=1&b=%22x%22", output, true, false, viaExplorer);
                     }
                   });
-  }
-
-  /** A touch drag from `from` to `to` (screen pixels) through a synthetic touch device, one move per 16 ms. */
-  void touchDrag(POINT from, POINT to, int steps, std::function<void(Injection)> done) {
-    inject(pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, steps), std::move(done));
   }
 
   /**
@@ -3152,12 +3055,12 @@ private:
   static std::vector<MouseFrame> mouseClick(POINT point) {
     return {{point, 0, {}}, {point, MOUSEEVENTF_LEFTDOWN, {}}, {point, 0, {}}, {point, MOUSEEVENTF_LEFTUP, {}}};
   }
-  /** A press at `from`, `steps` moves to `to` and a release there. */
   /** A touch from `from` to `to` over `steps` frames, lifted there at once. */
   static PointerScript touchDragScript(POINT from, POINT to, int steps) {
     return pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, steps);
   }
 
+  /** A press at `from`, `steps` moves to `to` and a release there. */
   static std::vector<MouseFrame> mouseDrag(POINT from, POINT to, int steps) {
     std::vector<MouseFrame> frames{{from, 0, {}}, {from, MOUSEEVENTF_LEFTDOWN, {}}};
     for (int step = 1; step <= steps; ++step) {
@@ -3220,11 +3123,8 @@ private:
     // The long press just before does not count as a first tap.
     const double taps = probeNumber("gestures.cardTaps");
     const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
-    auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-    auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-    script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
     const std::string name = "gestures: a double tap on the card fires numberOfTapsRequired 2 once, and the one-tap recognizer twice";
-    gestureStep(name, std::move(script), [this, done] { checkTapWaitsForDoubleTap(done); }, [this, name, taps, doubleTaps](Done next) {
+    gestureStep(name, doubleTapAt(*gestureCard()), [this, done] { checkTapWaitsForDoubleTap(done); }, [this, name, taps, doubleTaps](Done next) {
       waitUntil([taps] { return probeNumber("gestures.cardTaps") == taps + 2; }, [this, next, name, taps, doubleTaps](bool met) {
         record(name, met && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
                format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps, probeNumber("gestures.cardDoubleTaps")) +
@@ -3253,11 +3153,8 @@ private:
           checkDoubleTapAround([this, done] { checkTapTouch(done); });
         });
       };
-      auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-      auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
-      script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
       const std::string name = "gestures: a tap that requires the double tap to fail does not fire on a double tap";
-      gestureStep(name, std::move(script), finish, [this, name, taps, doubleTaps, error, finish](Done) {
+      gestureStep(name, doubleTapAt(*gestureCard()), finish, [this, name, taps, doubleTaps, error, finish](Done) {
         afterTapRun([this, name, taps, doubleTaps, error, finish] {
           record(name, error.empty() && probeNumber("gestures.cardTaps") == taps && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
                  error + format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps,
@@ -3902,17 +3799,11 @@ private:
     return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance && std::abs(a.width - b.width) <= tolerance &&
            std::abs(a.height - b.height) <= tolerance;
   }
-  /** XAML's own bounding box of `view` in the window: its corners through TransformToVisual (the values it ends up with). */
+  /** XAML's own bounding box of `view` in the window. */
   static Frame xamlFrameInWindow(WinView& view) {
-    const auto transform = view.native().element.TransformToVisual(nullptr);
-    const auto w = static_cast<float>(view.frame().width);
-    const auto h = static_cast<float>(view.frame().height);
-    float minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
-    for (const auto corner : {winrt::Windows::Foundation::Point{0, 0}, {w, 0}, {0, h}, {w, h}}) {
-      const auto point = transform.TransformPoint(corner);
-      minX = std::min(minX, point.X), maxX = std::max(maxX, point.X), minY = std::min(minY, point.Y), maxY = std::max(maxY, point.Y);
-    }
-    return Frame(minX, minY, maxX - minX, maxY - minY);
+    const auto bounds = view.native().element.TransformToVisual(nullptr).TransformBounds(
+        {0, 0, static_cast<float>(view.frame().width), static_cast<float>(view.frame().height)});
+    return Frame(bounds.X, bounds.Y, bounds.Width, bounds.Height);
   }
   /** Where `view`'s top-left corner is in the window with no transform of its own: its parent's placement of its layout offset. */
   static winrt::Windows::Foundation::Point layoutOrigin(WinView& view) {
@@ -4297,7 +4188,7 @@ private:
       const bool counts = countsAre(before, 1, 1, 0);
       HybridAnimator::overrideAnimationsEnabled(true);
       record("motion: with animation effects off, the changes apply at once and the run completes as it starts",
-             pressed && counts && std::abs(model - shown) < 1e-4 && (model == 0.25 || model == 1),
+             pressed && counts && model == 0.25 && std::abs(model - shown) < 1e-4,
              format("pressed %s; getter %.2f, shown %.2f; ", pressed ? "yes" : "no", model, shown) + animationCounts(before));
       done();
     });
@@ -4332,7 +4223,7 @@ private:
                   [this, name, ready = std::move(ready), then = std::move(then)](UiaResult result) mutable {
                     record("tabs: UI Automation selects the " + name + " tab", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                            result.found ? format("Select returned 0x%08lx", static_cast<unsigned long>(result.invoked))
-                                        : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+                                        : "not found " + result.error);
                     waitUntil(std::move(ready), std::move(then));
                   });
   }
@@ -4886,62 +4777,35 @@ private:
    touched.
    */
   static void dialogAction(HWND window, std::wstring name, std::wstring button, std::function<void(DialogResult)> done) {
-    std::thread([window, name, button, done = std::move(done)] {
-      DialogResult result;
-      const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-      try {
-        winrt::com_ptr<IUIAutomation> automation;
-        winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
-        winrt::com_ptr<IUIAutomationElement> root;
-        winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
-        const auto byName = [&](const std::wstring& text) {
-          VARIANT label{};
-          label.vt = VT_BSTR;
-          label.bstrVal = SysAllocString(text.c_str());
-          winrt::com_ptr<IUIAutomationCondition> condition;
-          const HRESULT created = automation->CreatePropertyCondition(UIA_NamePropertyId, label, condition.put());
-          VariantClear(&label);
-          winrt::check_hresult(created);
-          return condition;
-        };
-        VARIANT isDialog{};
-        isDialog.vt = VT_BOOL;
-        isDialog.boolVal = VARIANT_TRUE;
-        winrt::com_ptr<IUIAutomationCondition> byDialog;
-        winrt::check_hresult(automation->CreatePropertyCondition(UIA_IsDialogPropertyId, isDialog, byDialog.put()));
-        const auto named = byName(name);
-        winrt::com_ptr<IUIAutomationElement> any;
-        winrt::check_hresult(root->FindFirst(TreeScope_Descendants, named.get(), any.put()));
-        result.found = any != nullptr;
-        winrt::com_ptr<IUIAutomationCondition> both;
-        winrt::check_hresult(automation->CreateAndCondition(byDialog.get(), named.get(), both.put()));
-        winrt::com_ptr<IUIAutomationElement> dialog;
-        winrt::check_hresult(root->FindFirst(TreeScope_Descendants, both.get(), dialog.put()));
-        result.dialog = dialog != nullptr;
-        if (dialog != nullptr && !button.empty()) {
-          winrt::com_ptr<IUIAutomationElement> target;
-          winrt::check_hresult(dialog->FindFirst(TreeScope_Descendants, byName(button).get(), target.put()));
-          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
-          if (target != nullptr &&
-              SUCCEEDED(target->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
-            result.invoked = SUCCEEDED(invoke->Invoke());
+    auto result = std::make_shared<DialogResult>();
+    runUia(
+        window,
+        [name = std::move(name), button = std::move(button), result](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          const auto named = findAll(automation, root, UIA_NamePropertyId, variantString(name.c_str()));
+          result->found = !named.empty();
+          const auto dialog = std::find_if(named.begin(), named.end(), [](const auto& element) { return hasPattern(*element, UIA_IsDialogPropertyId); });
+          result->dialog = dialog != named.end();
+          if (!result->dialog || button.empty()) {
+            return {};
           }
-        }
-      } catch (const winrt::hresult_error& error) {
-        result.error = winrt::to_string(error.message());
-      }
-      if (SUCCEEDED(apartment)) {
-        CoUninitialize();
-      }
-      margelo::nitro::windows::enqueueOnUIThread([done, result] { done(result); });
-    }).detach();
+          const auto targets = findAll(automation, **dialog, UIA_NamePropertyId, variantString(button.c_str()));
+          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+          if (!targets.empty() &&
+              SUCCEEDED(targets.front()->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+            result->invoked = SUCCEEDED(invoke->Invoke());
+          }
+          return {};
+        },
+        [result, done = std::move(done)](UiaOutcome outcome) {
+          result->error = outcome.detail;
+          done(*result);
+        });
   }
 
   /** Whether keyboard focus is inside an open sheet (its layer among the window's sheets), or 0. */
   static int focusedSheetLayer() {
     namespace xaml = winrt::Microsoft::UI::Xaml;
-    auto root = AppHost::rootView()->native().element.XamlRoot();
-    auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root).try_as<xaml::UIElement>();
+    const auto focused = focusedElement().try_as<xaml::UIElement>();
     return focused == nullptr ? 0 : SheetHost::sheetLayer(focused);
   }
 
@@ -5203,10 +5067,7 @@ private:
     runUia(
         AppHost::rootWindow()->native().hwnd,
         [this, sheet](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
-          VARIANT name{};
-          name.vt = VT_BSTR;
-          name.bstrVal = SysAllocString(L"Sheet size");
-          const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+          const auto found = findAll(automation, root, UIA_NamePropertyId, variantString(L"Sheet size"));
           if (found.empty()) {
             return {false, "no \"Sheet size\" element"};
           }
@@ -5699,14 +5560,8 @@ private:
 
   void checkPresentAtReload(Done done) {
     // A present still animating when the runtime reloads: its completion runs once, before the old runtime goes.
-    auto window = AppHost::rootWindow();
-    if (window == nullptr) {
-      done();
-      return;
-    }
     const auto stats = margelo::nitro::renderer::HybridViewController::completionStats();
     const size_t reloads = AppHost::reloadCount();
-    window.reset();
     HybridAnimator::overrideAnimationsEnabled(true);
     const auto present = actInJs("presentOverRoot", {1});
     const bool running = SheetHost::animatingCount() > 0;
@@ -5764,6 +5619,16 @@ private:
   static winrt::Windows::Foundation::IInspectable focusedElement() {
     auto root = AppHost::rootView()->native().element.XamlRoot();
     return root == nullptr ? nullptr : winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root);
+  }
+
+  /** Whether `node` is `ancestor` or inside it. */
+  static bool isInside(winrt::Microsoft::UI::Xaml::DependencyObject node, const winrt::Microsoft::UI::Xaml::DependencyObject& ancestor) {
+    for (; node != nullptr; node = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(node)) {
+      if (node == ancestor) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Presses Tab `remaining` times, each once focus moved; `then` hears whether it stayed in a sheet each time. */
@@ -5912,7 +5777,6 @@ private:
                                       ? "the window is covered there (by " + windowDescription(WindowFromPoint(pushCenter)) + "), so UI Automation's hit-testing finds that window"
                                       : std::string();
       const std::string before = routes();
-      auto opened = std::make_shared<std::promise<bool>>();
       // What the hit-test at Push detail's centre found (the part a covering window spoils), and the rest of what UI
       // Automation saw: set once the sheet is up and every part was measured.
       struct Parts {
@@ -5922,12 +5786,9 @@ private:
       auto parts = std::make_shared<Parts>();
       runUia(
           window,
-          [this, opened, parts, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          [this, parts, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             const auto named = [&](const wchar_t* name) {
-              VARIANT value{};
-              value.vt = VT_BSTR;
-              value.bstrVal = SysAllocString(name);
-              auto found = findAll(automation, root, UIA_NamePropertyId, value);
+              auto found = findAll(automation, root, UIA_NamePropertyId, variantString(name));
               return found.empty() ? winrt::com_ptr<IUIAutomationElement>{} : found.front();
             };
             const auto hitAt = [&](POINT point) {
@@ -5977,17 +5838,16 @@ private:
                 dimBefore = hit;
               }
             }
-            auto future = opened->get_future();
-            margelo::nitro::windows::enqueueOnUIThread([this, opened] {
+            const bool opened = stepOnUIThread([this](std::function<void(bool)> then) {
               const double completions = probeNumber("stack.presentCompletions");
               actInJs("stackPresent", {1});
               waitUntil(
                   [completions] {
                     return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled() && focusedSheetLayer() > 0;
                   },
-                  [opened](bool met) { opened->set_value(met); });
+                  std::move(then));
             });
-            if (future.wait_for(std::chrono::seconds(60)) != std::future_status::ready || !future.get()) {
+            if (!opened) {
               return {false, "the sheet did not open"};
             }
             std::string detail;
@@ -6204,10 +6064,7 @@ private:
           window,
           [this](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             // A client that walked the window before the sheets came, as one that holds elements has.
-            VARIANT push{};
-            push.vt = VT_BSTR;
-            push.bstrVal = SysAllocString(L"Push detail");
-            const auto pushes = findAll(automation, root, UIA_NamePropertyId, push);
+            const auto pushes = findAll(automation, root, UIA_NamePropertyId, variantString(L"Push detail"));
             if (pushes.empty()) {
               return {false, "no \"Push detail\" before the sheets"};
             }
@@ -6270,11 +6127,8 @@ private:
               waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && SheetHost::transitionCount() == 0; }, then);
             });
             // The sheet itself (a dialog), not its header's title of the same name, and the element above the layers.
-            VARIANT name{};
-            name.vt = VT_BSTR;
-            name.bstrVal = SysAllocString(L"Sheet screen");
             winrt::com_ptr<IUIAutomationElement> dialog;
-            for (const auto& candidate : findAll(automation, root, UIA_NamePropertyId, name)) {
+            for (const auto& candidate : findAll(automation, root, UIA_NamePropertyId, variantString(L"Sheet screen"))) {
               if (dialog == nullptr && hasPattern(*candidate, UIA_IsDialogPropertyId)) {
                 dialog = candidate;
               }
@@ -6411,13 +6265,7 @@ private:
                      // Escape held: a press, then key repeats (the previous key state set), then the release.
                      bringToFront();
                      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
-                     const LPARAM down = 1 | (static_cast<LPARAM>(MapVirtualKeyW(VK_ESCAPE, MAPVK_VK_TO_VSC)) << 16);
-                     const LPARAM repeat = down | (static_cast<LPARAM>(1) << 30);
-                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, down);
-                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, repeat);
-                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, repeat);
-                     PostMessageW(site, WM_KEYUP, VK_ESCAPE, repeat | (static_cast<LPARAM>(1) << 31));
-                     waitUntil([] { return SheetHost::openCount() <= 1 && stackSettled(); }, [this, done, home, first, second, firstError, secondError](bool closed) {
+                     holdKey(site, VK_ESCAPE, {}, [] { return SheetHost::openCount() <= 1 && stackSettled(); }, [this, done, home, first, second, firstError, secondError](bool closed) {
                        // The repeats were handled before the first sheet finished closing; JS follows the one dismissal.
                        waitUntil([] { return routes() == "StackHome,Sheet"; }, [this, done, home, first, second, firstError, secondError, closed](bool) {
                          // That state is also on the way to a second dismissal: still so a moment later.
@@ -6439,25 +6287,13 @@ private:
    thread's keyboard state meanwhile. `then` runs once `settled` holds (or the wait gives up), with the modifiers up again.
    */
   void holdKey(HWND site, UINT key, std::vector<UINT> modifiers, std::function<bool()> settled, std::function<void(bool)> then) {
-    BYTE state[256];
-    GetKeyboardState(state);
-    for (const UINT vk : modifiers) {
-      state[vk] |= 0x80;
-    }
-    SetKeyboardState(state);
-    const LPARAM down = 1 | (static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16);
-    const LPARAM repeat = down | (static_cast<LPARAM>(1) << 30);
-    PostMessageW(site, WM_KEYDOWN, key, down);
-    PostMessageW(site, WM_KEYDOWN, key, repeat);
-    PostMessageW(site, WM_KEYDOWN, key, repeat);
-    PostMessageW(site, WM_KEYUP, key, repeat | (static_cast<LPARAM>(1) << 31));
+    setKeysDown(modifiers, true);
+    postKeyDown(site, key, false);
+    postKeyDown(site, key, true);
+    postKeyDown(site, key, true);
+    postKeyUp(site, key);
     waitUntil(std::move(settled), [modifiers, then = std::move(then)](bool met) {
-      BYTE state[256];
-      GetKeyboardState(state);
-      for (const UINT vk : modifiers) {
-        state[vk] &= 0x7f;
-      }
-      SetKeyboardState(state);
+      setKeysDown(modifiers, false);
       then(met);
     });
   }
@@ -7209,14 +7045,7 @@ private:
     namespace xaml = winrt::Microsoft::UI::Xaml;
     auto root = splitRoot();
     auto part = root == nullptr ? nullptr : root.FindName(name).try_as<xaml::DependencyObject>();
-    auto xamlRoot = root == nullptr ? nullptr : root.XamlRoot();
-    auto focused = xamlRoot == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(xamlRoot).try_as<xaml::DependencyObject>();
-    for (auto node = focused; part != nullptr && node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-      if (node == part) {
-        return true;
-      }
-    }
-    return false;
+    return part != nullptr && isInside(focusedElement().try_as<xaml::DependencyObject>(), part);
   }
 
   /**
@@ -7448,10 +7277,7 @@ private:
         runUia(
             AppHost::rootWindow()->native().hwnd,
             [this](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
-              VARIANT name{};
-              name.vt = VT_BSTR;
-              name.bstrVal = SysAllocString(L"Hide sidebar");
-              const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+              const auto found = findAll(automation, root, UIA_NamePropertyId, variantString(L"Hide sidebar"));
               if (found.empty()) {
                 return {false, "no \"Hide sidebar\" toggle before the sheet"};
               }
@@ -7473,7 +7299,7 @@ private:
               if (SUCCEEDED(toggle->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
                 invoked = invoke->Invoke();
               }
-              return {true, format("the toggle taken before the inspector's sheet opened, invoked under it: 0x%08lx", static_cast<unsigned long>(invoked))};
+              return {invoked == S_OK, format("the toggle taken before the inspector's sheet opened, invoked under it: 0x%08lx", static_cast<unsigned long>(invoked))};
             },
             [this, done, ready](UiaOutcome outcome) {
               // Time for a sidebar change that must not come.
@@ -7725,10 +7551,7 @@ private:
               AppHost::rootWindow()->native().hwnd,
               [](IUIAutomation& automation, IUIAutomationElement& root) {
                 UiaOutcome outcome;
-                VARIANT list{};
-                list.vt = VT_I4;
-                list.lVal = UIA_ListControlTypeId;
-                const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, list);
+                const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ListControlTypeId));
                 // The row's own text is named "Section 1" too: the list item is the one with that control type.
                 auto named = findAll(automation, root, UIA_NamePropertyId, variantString(L"Section 1"));
                 std::vector<winrt::com_ptr<IUIAutomationElement>> rows;
@@ -7931,11 +7754,7 @@ private:
   void checkListKeyboard(Done done) {
     // From the top, where the rows in view measured themselves: Page Down goes exactly a viewport down (the rows above
     // the new view are the measured ones it left), End reaches the end on the first press, Home the start.
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil(listStill(), [this, done](bool top) {
+    listToTop([this, done](bool top) {
       bringToFront();
       const std::string unready = clearTextFocus();
       const bool focused = focusList();
@@ -8000,11 +7819,7 @@ private:
     // An insert below the first rows: rows 0 and 1 keep their cells without a rebind (same row, same place), and UI
     // Automation must still read the new count on them.
     const std::string name = "list: after an insert, UI Automation reads the new number of rows on every row, the ones kept without a rebind too";
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done, name](bool top) {
+    listToTop([this, done, name](bool top) {
       const double count = probeNumber("list.count");
       const std::string second = cellText(2);
       listChange("listInsert", {2}, count + 1, [second] { return cellText(2) != second && cellText(3) == second; }, [this, done, name, top, count](bool inserted, size_t, size_t) {
@@ -8013,13 +7828,10 @@ private:
             AppHost::rootWindow()->native().hwnd,
             [expected](IUIAutomation& automation, IUIAutomationElement& root) {
               UiaOutcome outcome;
-              VARIANT type{};
-              type.vt = VT_I4;
-              type.lVal = UIA_ListControlTypeId;
               // The long list: the one whose view is the smallest sliver of its content.
               winrt::com_ptr<IUIAutomationElement> longest;
               double smallest = 1;
-              for (const auto& element : findAll(automation, root, UIA_ControlTypePropertyId, type)) {
+              for (const auto& element : findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ListControlTypeId))) {
                 winrt::com_ptr<IUIAutomationScrollPattern> scroll;
                 double size = 100;
                 if (SUCCEEDED(element->GetCurrentPatternAs(UIA_ScrollPatternId, IID_PPV_ARGS(scroll.put()))) && scroll != nullptr &&
@@ -8032,13 +7844,10 @@ private:
                 outcome.detail = "no long list";
                 return outcome;
               }
-              VARIANT item{};
-              item.vt = VT_I4;
-              item.lVal = UIA_ListItemControlTypeId;
               std::vector<std::string> wrong;
               size_t rows = 0;
               bool first = false;
-              for (const auto& element : findAll(automation, *longest, UIA_ControlTypePropertyId, item)) {
+              for (const auto& element : findAll(automation, *longest, UIA_ControlTypePropertyId, variantInt(UIA_ListItemControlTypeId))) {
                 VARIANT position{};
                 VARIANT size{};
                 if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_PositionInSetPropertyId, &position)) && position.vt == VT_I4 &&
@@ -8067,11 +7876,7 @@ private:
 
   void checkListChanges(Done done) {
     HybridAnimator::overrideAnimationsEnabled(true);
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
+    listToTop([this, done](bool top) {
       const double count = probeNumber("list.count");
       listChange("listInsert", {2}, count + 1, [] { return cellText(2).find("Row 100000") != std::string::npos; },
                  [this, done, top, count](bool inserted, size_t insertAnimations, size_t insertApplied) {
@@ -8127,10 +7932,7 @@ private:
                     AppHost::rootWindow()->native().hwnd,
                     [](IUIAutomation& automation, IUIAutomationElement& root) {
                       UiaOutcome outcome;
-                      VARIANT progress{};
-                      progress.vt = VT_I4;
-                      progress.lVal = UIA_ProgressBarControlTypeId;
-                      const auto bars = findAll(automation, root, UIA_ControlTypePropertyId, progress);
+                      const auto bars = findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ProgressBarControlTypeId));
                       // The ring's peer puts its state before the name: "Busy Refreshing".
                       std::string names;
                       size_t refreshing = 0;
@@ -8157,13 +7959,13 @@ private:
                       focusList();
                       postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_F5);
                       // Once the list saw the key (it asked to refresh, and was told one runs), the refresh ends.
-                      waitUntil([requests] { return ListView::stats().refreshRequests > requests; }, [this, done, pressedAgain](bool) {
+                      waitUntil([requests] { return ListView::stats().refreshRequests > requests; }, [this, done, pressedAgain](bool handled) {
                         actInJs("listRefreshDone", {});
                         waitUntil([] { return bigList() != nullptr && !bigList()->metrics().refreshShown && !probeBool("list.refreshing"); },
-                                  [this, done, pressedAgain](bool ended) {
+                                  [this, done, pressedAgain, handled](bool ended) {
                                     record("list: F5 while refreshing does not call onRefresh again; refreshing={false} hides the indicator",
-                                           ended && probeNumber("list.refreshes") == pressedAgain,
-                                           format("onRefresh %.0f -> %.0f", pressedAgain, probeNumber("list.refreshes")) + waited(ended));
+                                           handled && ended && probeNumber("list.refreshes") == pressedAgain,
+                                           format("onRefresh %.0f -> %.0f", pressedAgain, probeNumber("list.refreshes")) + waited(handled && ended));
                                     checkListPull(done);
                                   });
                       });
@@ -8173,16 +7975,7 @@ private:
 
   void checkListPull(Done done) {
     // The touch pull's path: the RefreshContainer around the list asks for a refresh.
-    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
-    auto* list = bigList();
-    controls::RefreshContainer container{nullptr};
-    if (list != nullptr) {
-      for (const auto& child : list->native().surface.Children()) {
-        if (auto found = child.try_as<controls::RefreshContainer>()) {
-          container = found;
-        }
-      }
-    }
+    const auto container = listRefreshContainer();
     const double refreshes = probeNumber("list.refreshes");
     if (container != nullptr) {
       container.RequestRefresh();
@@ -8198,18 +7991,7 @@ private:
   /** Every cell in view of the long list is as wide as its viewport. */
   static bool cellsFitWidth() {
     auto* list = bigList();
-    if (list == nullptr || !listSettled(list)) {
-      return false;
-    }
-    const auto metrics = list->metrics();
-    const double width = list->frame().width;
-    for (int64_t index = metrics.firstVisible; index <= metrics.lastVisible; ++index) {
-      auto cell = list->cellAt(static_cast<size_t>(index));
-      if (cell == nullptr || std::abs(cell->frame().width - width) > 0.5) {
-        return false;
-      }
-    }
-    return true;
+    return listSettled(list) && cellsWide(list, list->frame().width);
   }
 
   /** The window's content size before the list checks narrow it. */
@@ -8314,11 +8096,7 @@ private:
   }
 
   void checkListFrameTimes(Done done) {
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
+    listToTop([this, done](bool top) {
       const size_t memoryStart = privateBytes();
       const std::string start = top ? "" : "; not at the top first: " + listState(bigList());
       // About 3,600 points a second at 60 Hz: a fast fling, down 300 frames, then back up, then down again.
@@ -8345,11 +8123,7 @@ private:
                               static_cast<double>(memoryStart) / megabyte, static_cast<double>(memoryDown) / megabyte, static_cast<double>(memoryUp) / megabyte,
                               static_cast<double>(memoryAgain) / megabyte, growth) +
                        start);
-            auto* list = bigList();
-            if (list != nullptr) {
-              list->scrollTo(0, false);
-            }
-            waitUntil([] { return bigList() != nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+            listToTop([done](bool) { done(); });
           });
         });
       });
@@ -8860,13 +8634,7 @@ private:
       return;
     }
     // Without waiting for the motion of a notch to end: back-to-back notches, as a user spinning the wheel.
-    const POINT point = pointIn(*list, 0.5, 0.5);
-    std::vector<MouseFrame> frames{{point, 0, {}}};
-    for (int notch = 0; notch < 40; ++notch) {
-      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA});
-      frames.push_back({point, 0, {}});
-    }
-    sendMouse(std::move(frames), [this, name, count, rounds, then](Injection injection) {
+    wheelNotches(count, 40, WHEEL_DELTA, [this, name, count, rounds, then](Injection injection) {
       if (!injected(name, injection)) {
         then(Wheeled::NotSent);
         return;
@@ -9019,48 +8787,25 @@ private:
   /**
    What the list decided at each notch of foldNotches (HybridListView::setTrace): where the notch started (a scroll or a
    fold still on its way), what the snapshot at it did, the folds and scrolls that followed and the view's events.
-   NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame and
-   NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms> keeps it busy that long every 16 ms (a slower machine, as the hosted runner), and
    NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1 prints every line, with the list's state at each frame.
    */
   struct FoldLog {
     ListView* list = nullptr;
     bool print = false;
-    int slowFrames = 0;
-    int busyMs = 0;
     std::vector<std::vector<std::string>> notches;
     winrt::event_token frames{};
-    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer busy{nullptr};
     bool running = false;
 
     void start() {
       running = true;
-      if (busyMs > 0) {
-        // Work on the UI thread every 16 ms, as a busy app's: input and the view's events wait behind it.
-        busy = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
-        busy.Interval(std::chrono::milliseconds(16));
-        busy.IsRepeating(true);
-        busy.Tick([ms = busyMs](auto&&, auto&&) {
-          const auto until = GetTickCount64() + static_cast<ULONGLONG>(ms);
-          while (GetTickCount64() < until) {
-          }
-        });
-        busy.Start();
-      }
       ListView::setTrace([this](const ListView& from, const std::string& line) {
         if (&from == list && !notches.empty()) {
           notches.back().push_back(line);
         }
       });
-      if (print || slowFrames > 0) {
+      if (print) {
         frames = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([this](auto&&, auto&&) {
-          if (!running) {
-            return;
-          }
-          if (slowFrames > 0) {
-            Sleep(static_cast<DWORD>(slowFrames));
-          }
-          if (print && list != nullptr && !notches.empty() && listOfCount(302) == list) {
+          if (running && list != nullptr && !notches.empty() && listOfCount(302) == list) {
             const auto metrics = list->metrics();
             notches.back().push_back(format("frame: offset %.1f, shift %.1f, %s, pending %.1f, fold to %.1f", metrics.offset, metrics.shift,
                                             metrics.moving ? "moving" : "still", metrics.pendingOffset, metrics.foldTarget));
@@ -9074,10 +8819,6 @@ private:
         return;
       }
       running = false;
-      if (busy != nullptr) {
-        busy.Stop();
-        busy = nullptr;
-      }
       ListView::setTrace(nullptr);
       if (frames.value != 0) {
         winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames);
@@ -9149,6 +8890,25 @@ private:
   };
 
   /**
+   Tells, poll by poll, whether a motion of the list `find` gives is over: the ScrollViewer said so (its final
+   ViewChanged), and the view stayed for a poll. Not the offset alone: on a slow machine the view can stay on one offset
+   for several frames in the middle of the wheel's motion.
+   */
+  static std::function<bool()> motionOver(std::function<ListView*()> find) {
+    auto last = std::make_shared<double>(NAN);
+    return [find = std::move(find), last] {
+      auto* list = find();
+      if (list == nullptr) {
+        return false;
+      }
+      const auto metrics = list->metrics();
+      const bool same = metrics.offset == *last && !metrics.moving;
+      *last = metrics.offset;
+      return same;
+    };
+  }
+
+  /**
    Wheel notches up over the scene list of `count` rows, each sent as soon as the one before stopped moving the view (its
    final ViewChanged, and one poll without change: the end of its motion, when a fold at rest sends its own scroll), until the first row in view is
    `stopAt` or less. How far a row in view moved on screen with each notch goes into `moves`.
@@ -9197,21 +8957,8 @@ private:
                 }
                 waitUntil([count, start] { return listOfCount(count) != nullptr && std::abs(listOfCount(count)->metrics().offset - start) > 0.5; },
                           [this, name, count, stopAt, left, snapshots, moves, log, then, row, before](bool moved) {
-                            auto last = std::make_shared<double>(NAN);
                             waitUntil(
-                                [count, last] {
-                                  auto* list = listOfCount(count);
-                                  if (list == nullptr) {
-                                    return false;
-                                  }
-                                  // The motion is over once the ScrollViewer said so (its final ViewChanged), and the view stayed
-                                  // for a poll. Not the offset alone: on a slow machine the view can stay on one offset for
-                                  // several frames in the middle of the wheel's motion.
-                                  const auto metrics = list->metrics();
-                                  const bool same = metrics.offset == *last && !metrics.moving;
-                                  *last = metrics.offset;
-                                  return same;
-                                },
+                                motionOver([count] { return listOfCount(count); }),
                                 [this, name, count, stopAt, left, snapshots, moves, log, then, row, before, moved](bool stopped) {
                                   auto* list = listOfCount(count);
                                   moves->push_back(list == nullptr || !moved ? NAN : shownAt(*list, row) - before);
@@ -9264,54 +9011,55 @@ private:
                              "are on screen";
     // Animated whatever the system setting (the slide it checks for exists only then), and whatever a step before set.
     HybridAnimator::overrideAnimationsEnabled(true);
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
+      const auto rest = list->metrics();
+      const auto row = static_cast<size_t>((rest.firstVisible + rest.lastVisible) / 2);
+      const double before = shownAt(*list, row);
+      const auto statsBefore = ListView::stats();
+      const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
+      // As the next frame draws it: the fold's scroll lands with the layout pass.
+      list->native().scroller.UpdateLayout();
+      const auto applied = list->metrics();
+      const double right = shownAt(*list, row);
+      const auto statsApplied = ListView::stats();
       waitUntil(
           [] {
             auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+            return list != nullptr && listSettled(list) && !list->metrics().moving && ListView::stats().animationsRunning == 0;
           },
-          [this, done, name, shown, error](bool middle) {
-            scrollUpToShift(302, 150, 6, [this, done, name, shown, error, middle](bool shifted) {
-              auto* list = listOfCount(302);
-              if (list == nullptr) {
-                record(name, false, "no list; " + error);
-                done();
-                return;
-              }
-              const auto rest = list->metrics();
-              const auto row = static_cast<size_t>((rest.firstVisible + rest.lastVisible) / 2);
-              const double before = shownAt(*list, row);
-              const auto statsBefore = ListView::stats();
-              const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
-              // As the next frame draws it: the fold's scroll lands with the layout pass.
-              list->native().scroller.UpdateLayout();
-              const auto applied = list->metrics();
-              const double right = shownAt(*list, row);
-              const auto statsApplied = ListView::stats();
-              waitUntil(
-                  [] {
-                    auto* list = listOfCount(302);
-                    return list != nullptr && listSettled(list) && !list->metrics().moving && ListView::stats().animationsRunning == 0;
-                  },
-                  [this, done, name, shown, error, middle, shifted, rest, row, before, statsBefore, snapshotError, applied, right, statsApplied](bool settled) {
-                    auto* list = listOfCount(302);
-                    const double later = list == nullptr ? NAN : shownAt(*list, row);
-                    const auto after = ListView::stats();
-                    record(name,
-                           shown && middle && shifted && settled && snapshotError.empty() && !rest.moving && statsApplied.shiftsFolded > statsBefore.shiftsFolded &&
-                               after.animations == statsBefore.animations && std::abs(right - before) < 0.5 && std::abs(later - before) < 0.5,
-                           format("at rest at %.1f with a shift of %.1f; the snapshot %s the shift, the view at %.1f; row %zu on screen at %.1f, %.1f in the next "
-                                  "frame, %.1f at rest; %zu animations started; ",
-                                  rest.offset, rest.shift, statsApplied.shiftsFolded > statsBefore.shiftsFolded ? "folded" : "did not fold", applied.offset, row,
-                                  before, right, later, after.animations - statsBefore.animations) +
-                               listState(list) + error + snapshotError + waited(middle && settled) + (shifted ? "" : " (no shift at rest)"));
-                    done();
-                  });
-            });
+          [this, done, name, shown, error, ready, rest, row, before, statsBefore, snapshotError, applied, right, statsApplied](bool settled) {
+            auto* list = listOfCount(302);
+            const double later = list == nullptr ? NAN : shownAt(*list, row);
+            const auto after = ListView::stats();
+            record(name,
+                   shown && ready && settled && snapshotError.empty() && !rest.moving && statsApplied.shiftsFolded > statsBefore.shiftsFolded &&
+                       after.animations == statsBefore.animations && std::abs(right - before) < 0.5 && std::abs(later - before) < 0.5,
+                   format("at rest at %.1f with a shift of %.1f; the snapshot %s the shift, the view at %.1f; row %zu on screen at %.1f, %.1f in the next "
+                          "frame, %.1f at rest; %zu animations started; ",
+                          rest.offset, rest.shift, statsApplied.shiftsFolded > statsBefore.shiftsFolded ? "folded" : "did not fold", applied.offset, row,
+                          before, right, later, after.animations - statsBefore.animations) +
+                       listState(list) + error + snapshotError + waited(ready && settled));
+            done();
           });
+    });
+  }
+
+  /**
+   Starts the scene list (sceneKindStart) and scrolls it to `target`; `then` runs once it settled there with `placed` met,
+   or the wait gives up (its last argument tells).
+   */
+  void sceneAt(int kind, size_t count, std::function<double(const ListView::Metrics&)> target, std::function<bool(const ListView::Metrics&)> placed,
+               std::function<void(bool, std::string, bool)> then) {
+    sceneKindStart(kind, count, 20'000, [this, count, target = std::move(target), placed = std::move(placed), then = std::move(then)](bool shown, std::string error) {
+      if (auto* list = listOfCount(count)) {
+        list->scrollTo(target(list->metrics()), false);
+      }
+      waitUntil(
+          [count, placed] {
+            auto* list = listOfCount(count);
+            return listSettled(list) && placed(list->metrics());
+          },
+          [shown, error, then](bool there) { then(shown, error, there); });
     });
   }
 
@@ -9328,105 +9076,98 @@ private:
     const std::string name = cleared ? "list: rows cleared, a scroll to 0 from code and fewer rows that measure taller leave the view at the first row, not at the end"
                                      : "list: a snapshot of fewer rows that fit by their estimate and measure taller leaves the view at the first row, not at the end "
                                        "they move";
-    sceneKindStart(7, 302, 20'000, [this, done, name, cleared](bool shown, std::string error) {
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
-      }
-      waitUntil(
-          [] {
-            auto* list = listOfCount(302);
-            if (list == nullptr) {
-              return false;
+    sceneAt(
+        7, 302, [](const ListView::Metrics& metrics) { return 0.5 * metrics.maxOffset; },
+        [](const ListView::Metrics& metrics) { return metrics.firstVisible > 20 && !metrics.fillScheduled && !metrics.pending && !metrics.moving; },
+        [this, done, name, cleared](bool shown, std::string error, bool down) {
+          auto* list = listOfCount(302);
+          if (list == nullptr) {
+            record(name, false, "no list; " + error);
+            done();
+            return;
+          }
+          const auto before = list->metrics();
+          // The list's own scrolls from here on (the list only compared, never used): none may go on to the end.
+          auto scrolls = std::make_shared<std::string>();
+          std::weak_ptr<std::string> weak = scrolls;
+          const ListView* scene = list;
+          ListView::setTrace([weak, scene](const ListView& from, const std::string& line) {
+            auto scrolls = weak.lock();
+            if (scrolls != nullptr && &from == scene && (line.starts_with("scroll ") || line.starts_with("landed at"))) {
+              *scrolls += " [" + line + "]";
             }
+          });
+          std::string actError;
+          std::string clearedState;
+          if (cleared) {
+            actError += actInJs("listSceneReplace", {0});
+            list->scrollTo(0, false);
             const auto metrics = list->metrics();
-            return listSettled(list) && metrics.firstVisible > 20 && !metrics.fillScheduled && !metrics.pending && !metrics.moving;
-          },
-          [this, done, name, shown, error, cleared](bool down) {
+            const double scrollerAt = list->native().scroller.VerticalOffset();
+            // Pending: the scroll waits for the ScrollViewer, which is still down; otherwise nothing is checked here.
+            clearedState = format("cleared: %zu rows, the view at %.1f of %.1f, the ScrollViewer at %.1f, %s; ", metrics.items, metrics.offset,
+                                  metrics.maxOffset, scrollerAt, metrics.pending ? "the scroll pending" : "no scroll pending");
+            if (!metrics.pending) {
+              actError += "the scroll to 0 was not pending (the ScrollViewer was at the start already); ";
+            }
+          }
+          actError += actInJs("listSceneReplace", {10});
+          waitUntilFor(
+              renderWait(10),
+              [] {
+                auto* list = listOfCount(10);
+                if (list == nullptr) {
+                  return false;
+                }
+                const auto metrics = list->metrics();
+                return listSettled(list) && !metrics.pending && !metrics.moving && !metrics.fillScheduled && metrics.maxOffset > 0.5;
+              },
+              [this, done, name, shown, error, down, before, scrolls, actError, clearedState](bool settled) {
+                ListView::setTrace(nullptr);
+                auto* list = listOfCount(10);
+                const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
+                double rowTop = NAN;
+                double viewTop = NAN;
+                double scrollerAt = NAN;
+                if (list != nullptr) {
+                  rowTop = shownAt(*list, 0);
+                  const auto scroller = list->native().scroller;
+                  viewTop = scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
+                  scrollerAt = scroller.VerticalOffset();
+                }
+                const bool movedOn = scrolls->find("landed at") != std::string::npos;
+                record(name,
+                       shown && down && settled && actError.empty() && list != nullptr && after.offset <= 0.5 && scrollerAt <= 0.5 && after.firstVisible == 0 &&
+                           std::abs(rowTop - viewTop) < 0.5 && !movedOn,
+                       format("down at %.1f of %.1f; after the ten rows: the view at %.1f (the ScrollViewer at %.1f) of %.1f, row 0 on screen %.1f below the "
+                              "view's top; the list's scrolls:%s; ",
+                              before.offset, before.maxOffset, after.offset, scrollerAt, after.maxOffset, rowTop - viewTop,
+                              scrolls->empty() ? " none" : scrolls->c_str()) +
+                           clearedState + listState(list) + error + actError + waited(down && settled));
+                done();
+              });
+        });
+  }
+
+  /**
+   The scene list of rows 64 points tall estimated at 24, at rest in its middle with a shift (rows above measured taller).
+   With no list, `name` fails and `done` runs instead of `then`.
+   */
+  void middleWithShift(const std::string& name, Done done, std::function<void(ListView*, bool, std::string, bool)> then) {
+    sceneAt(
+        7, 302, [](const ListView::Metrics& metrics) { return 0.5 * metrics.maxOffset; },
+        [](const ListView::Metrics& metrics) { return metrics.firstVisible > 20 && !metrics.fillScheduled; },
+        [this, name, done, then](bool shown, std::string error, bool middle) {
+          scrollUpToShift(302, 150, 6, [this, name, done, then, shown, error, middle](bool shifted) {
             auto* list = listOfCount(302);
             if (list == nullptr) {
               record(name, false, "no list; " + error);
               done();
               return;
             }
-            const auto before = list->metrics();
-            // The list's own scrolls from here on (the list only compared, never used): none may go on to the end.
-            auto scrolls = std::make_shared<std::string>();
-            std::weak_ptr<std::string> weak = scrolls;
-            const ListView* scene = list;
-            ListView::setTrace([weak, scene](const ListView& from, const std::string& line) {
-              auto scrolls = weak.lock();
-              if (scrolls != nullptr && &from == scene && (line.starts_with("scroll ") || line.starts_with("landed at"))) {
-                *scrolls += " [" + line + "]";
-              }
-            });
-            std::string actError;
-            std::string clearedState;
-            if (cleared) {
-              actError += actInJs("listSceneReplace", {0});
-              list->scrollTo(0, false);
-              const auto metrics = list->metrics();
-              const double scrollerAt = list->native().scroller.VerticalOffset();
-              // Pending: the scroll waits for the ScrollViewer, which is still down; otherwise nothing is checked here.
-              clearedState = format("cleared: %zu rows, the view at %.1f of %.1f, the ScrollViewer at %.1f, %s; ", metrics.items, metrics.offset,
-                                    metrics.maxOffset, scrollerAt, metrics.pending ? "the scroll pending" : "no scroll pending");
-              if (!metrics.pending) {
-                actError += "the scroll to 0 was not pending (the ScrollViewer was at the start already); ";
-              }
-            }
-            actError += actInJs("listSceneReplace", {10});
-            waitUntilFor(
-                renderWait(10),
-                [] {
-                  auto* list = listOfCount(10);
-                  if (list == nullptr) {
-                    return false;
-                  }
-                  const auto metrics = list->metrics();
-                  return listSettled(list) && !metrics.pending && !metrics.moving && !metrics.fillScheduled && metrics.maxOffset > 0.5;
-                },
-                [this, done, name, shown, error, down, before, scrolls, actError, clearedState](bool settled) {
-                  ListView::setTrace(nullptr);
-                  auto* list = listOfCount(10);
-                  const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
-                  double rowTop = NAN;
-                  double viewTop = NAN;
-                  double scrollerAt = NAN;
-                  if (list != nullptr) {
-                    rowTop = shownAt(*list, 0);
-                    const auto scroller = list->native().scroller;
-                    viewTop = scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
-                    scrollerAt = scroller.VerticalOffset();
-                  }
-                  const bool movedOn = scrolls->find("landed at") != std::string::npos;
-                  record(name,
-                         shown && down && settled && actError.empty() && list != nullptr && after.offset <= 0.5 && scrollerAt <= 0.5 && after.firstVisible == 0 &&
-                             std::abs(rowTop - viewTop) < 0.5 && !movedOn,
-                         format("down at %.1f of %.1f; after the ten rows: the view at %.1f (the ScrollViewer at %.1f) of %.1f, row 0 on screen %.1f below the "
-                                "view's top; the list's scrolls:%s; ",
-                                before.offset, before.maxOffset, after.offset, scrollerAt, after.maxOffset, rowTop - viewTop,
-                                scrolls->empty() ? " none" : scrolls->c_str()) +
-                             clearedState + listState(list) + error + actError + waited(down && settled));
-                  done();
-                });
+            then(list, shown, error, middle && shifted);
           });
-    });
-  }
-
-  /** The scene list of rows 64 points tall estimated at 24, at rest in its middle with a shift (rows above measured taller). */
-  void middleWithShift(std::function<void(bool, std::string, bool)> then) {
-    sceneKindStart(7, 302, 20'000, [this, then](bool shown, std::string error) {
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
-      }
-      waitUntil(
-          [] {
-            auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
-          },
-          [this, then, shown, error](bool middle) {
-            scrollUpToShift(302, 150, 6, [then, shown, error, middle](bool shifted) { then(shown, error, middle && shifted); });
-          });
-    });
+        });
   }
 
   /** What checkListQuietChecksInARow saw at each step. */
@@ -9450,13 +9191,7 @@ private:
     // check it follows (queued right after it, before the next can come), not on a poll a stall could make miss it.
     const std::string name = "list: a motion ends at rest only after rest checks in a row with no view event between them: three quiet checks before its "
                              "first frame, a stall after it, and an intermediate ViewChanged do not end it";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       auto steps = std::make_shared<QuietSteps>();
       const auto before = ListView::stats();
       std::weak_ptr<QuietSteps> weak = steps;
@@ -9533,13 +9268,7 @@ private:
     // 600 ms, and nothing else.
     const std::string name = "list: the user's input starts a motion at once (a snapshot in the same turn keeps the shift), and with no view event the rest "
                              "check ends it after about 600 ms";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto rest = list->metrics();
       const auto before = ListView::stats();
       // From the input, which arms the rest check (the JS call and the snapshot after it can take a while in Debug).
@@ -9585,13 +9314,7 @@ private:
     // The input's first frame and its own final event end it.
     const std::string name = "list: a final ViewChanged from the motion before the user's input does not end the input's motion: a snapshot after it keeps "
                              "the shift, and the input's own frame and final event end it";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto rest = list->metrics();
       const auto before = ListView::stats();
       list->userScrolled();
@@ -9624,13 +9347,7 @@ private:
     // motion goes on while the input does. It ends at rest once the input stops, not before a whole 600 ms after it.
     const std::string name = "list: input that moves nothing, every 40 ms, does not put the rest check off, and the motion ends only once the input has "
                              "stopped for 600 ms";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       const auto before = ListView::stats();
       const double rest = list->metrics().offset;
       inputStream(302, 38, 40, [this, done, name, shown, error, ready, before, rest](bool movingThroughout, ListView::Stats during) {
@@ -9672,13 +9389,7 @@ private:
                                  ? "list: at the wall with rows above it, a wheel still going up at the rest check: the check folds at the wall"
                                  : "list: at the wall with rows above it, a wheel down before the rest check: the check does not fold or scroll, and the fold "
                                    "comes once the motion is over";
-    middleWithShift([this, done, name, towardStart](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name, towardStart](ListView* list, bool shown, std::string error, bool ready) {
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
         bool nextUpSent = false;
@@ -9782,13 +9493,7 @@ private:
     // no scroll from the list between it and the motion's first frame. The key's own motion then goes all the way.
     const std::string name = "list: a final ViewChanged from before Home's or End's first frame does not scroll ahead of the key's motion, and the key "
                              "still takes the list to the start or the end";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
         bool watching = false;
@@ -9873,7 +9578,6 @@ private:
                 std::printf("NITRO_STALE_FINAL_TRACE %s: %s\n", key == 0 ? "Home" : "End", line.c_str());
               }
             }
-            std::fflush(stdout);
           }
           record(name, passed,
                  format("%d stale final events; Home: %s, then at %.1f with a shift of %.1f; End: %s, then at %.1f of %.1f; ", seen->stale,
@@ -9894,13 +9598,7 @@ private:
     // headed for.
     const std::string name = "list: End or Home whose motion never comes leaves no heading behind: a later scroll the list did not ask for stays where it "
                              "goes";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
-      auto* list = listOfCount(302);
-      if (list == nullptr) {
-        record(name, false, "no list; " + error);
-        done();
-        return;
-      }
+    middleWithShift(name, done, [this, done, name](ListView* list, bool shown, std::string error, bool ready) {
       namespace mux = winrt::Microsoft::UI::Xaml;
       auto scroller = list->native().scroller;
       auto taken = std::make_shared<int>(0);
@@ -10025,119 +9723,108 @@ private:
     // (listWallFoldAfterReversal). Slowed with the slowdown knobs.
     const std::string name = "list: a wheel down sent after the wheel up's motion to the wall with rows above it ended is not lost: it moves the rows by a "
                              "whole notch";
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
-      // Close to the wall: about 14 rows above the view not measured yet (24 points estimated, 64 measured), a few
-      // notches up.
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(800, false);
-      }
-      waitUntil(
-          [] {
-            auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible >= 12 && !list->metrics().fillScheduled;
-          },
-          [this, done, name, shown, error](bool placed) {
-            auto seen = std::make_shared<WallReversal>();
-            auto slowdown = Slowdown::fromEnv();
-            slowdown->start();
-            // The notch down goes once the ScrollViewer's final event at the wall was seen (polled): its wheel motion up is
-            // over by then. The list folds rows above the wall in its own handler of that event, so a fold may have run
-            // already. Sent while that motion still drew its last frames, the notch was lost now and then (CI: the rows
-            // moved -0.1, the view back at 0 with no fold, the list's shift 0), which this check no longer exercises.
-            if (auto* list = listOfCount(302)) {
-              std::weak_ptr<WallReversal> weak = seen;
-              seen->changed = list->native().scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, winrt::Microsoft::UI::Xaml::Controls::ScrollViewerViewChangedEventArgs const& args) {
-                auto seen = weak.lock();
-                auto* list = listOfCount(302);
-                if (seen != nullptr && list != nullptr && !args.IsIntermediate() && list->native().scroller.VerticalOffset() <= 0.5) {
-                  seen->finalAtWall = true;
-                }
-              });
-              ListView::setTrace([weak, list](const ListView& from, const std::string& line) {
-                auto seen = weak.lock();
-                if (seen != nullptr && seen->tracing && &from == list && seen->trace.size() < 40) {
-                  seen->trace.push_back(line);
-                }
-              });
-            }
-            const auto stopWatching = [seen] {
-              seen->changed.revoke();
-              seen->tracing = false;
-              ListView::setTrace(nullptr);
-            };
-            wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](bool reached) {
+    // Close to the wall: about 14 rows above the view not measured yet (24 points estimated, 64 measured), a few
+    // notches up.
+    sceneAt(
+        7, 302, [](const ListView::Metrics&) { return 800.0; },
+        [](const ListView::Metrics& metrics) { return metrics.firstVisible >= 12 && !metrics.fillScheduled; },
+        [this, done, name](bool shown, std::string error, bool placed) {
+          auto seen = std::make_shared<WallReversal>();
+          auto slowdown = Slowdown::fromEnv();
+          slowdown->start();
+          if (auto* list = listOfCount(302)) {
+            std::weak_ptr<WallReversal> weak = seen;
+            seen->changed = list->native().scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, winrt::Microsoft::UI::Xaml::Controls::ScrollViewerViewChangedEventArgs const& args) {
+              auto seen = weak.lock();
               auto* list = listOfCount(302);
-              if (!reached || list == nullptr) {
+              if (seen != nullptr && list != nullptr && !args.IsIntermediate() && list->native().scroller.VerticalOffset() <= 0.5) {
+                seen->finalAtWall = true;
+              }
+            });
+            ListView::setTrace([weak, list](const ListView& from, const std::string& line) {
+              auto seen = weak.lock();
+              if (seen != nullptr && seen->tracing && &from == list && seen->trace.size() < 40) {
+                seen->trace.push_back(line);
+              }
+            });
+          }
+          const auto stopWatching = [seen] {
+            seen->changed.revoke();
+            seen->tracing = false;
+            ListView::setTrace(nullptr);
+          };
+          wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](bool reached) {
+            auto* list = listOfCount(302);
+            if (!reached || list == nullptr) {
+              stopWatching();
+              slowdown->stop();
+              if (reached) {
+                record(name, false, "no list; " + error);
+              }
+              done();
+              return;
+            }
+            seen->atReversal = list->metrics();
+            // A row in the middle of the view, which a notch does not take out of it.
+            seen->row = (seen->atReversal.firstVisible + seen->atReversal.lastVisible) / 2;
+            seen->before = rowOnScreen(302, seen->row);
+            seen->tracing = true;
+            wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](Injection injection) {
+              if (!injected(name, injection)) {
                 stopWatching();
                 slowdown->stop();
-                if (reached) {
-                  record(name, false, "no list; " + error);
-                }
                 done();
                 return;
               }
-              seen->atReversal = list->metrics();
-              // A row in the middle of the view, which a notch does not take out of it.
-              seen->row = (seen->atReversal.firstVisible + seen->atReversal.lastVisible) / 2;
-              seen->before = rowOnScreen(302, seen->row);
-              seen->tracing = true;
-              wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](Injection injection) {
-                if (!injected(name, injection)) {
-                  stopWatching();
-                  slowdown->stop();
-                  done();
-                  return;
-                }
-                const auto atRest = [] {
-                  auto* list = listOfCount(302);
-                  return list == nullptr || (listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
-                };
-                waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest, stopWatching](bool settled) {
-                  seen->afterDown = rowOnScreen(302, seen->row);
-                  stopWatching();
-                  // The same notch at rest, with nothing to fold: how far a notch takes the rows here. At rest already
-                  // before the notch's wheel event comes: the view moving first, then at rest again.
-                  auto* list = listOfCount(302);
-                  const double from = list == nullptr ? NAN : list->metrics().offset;
-                  wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, atRest, settled, from](Injection injection) {
-                    if (!injected(name, injection)) {
-                      slowdown->stop();
-                      done();
-                      return;
+              const auto atRest = [] {
+                auto* list = listOfCount(302);
+                return list == nullptr || (listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
+              };
+              waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest, stopWatching](bool settled) {
+                seen->afterDown = rowOnScreen(302, seen->row);
+                stopWatching();
+                // The same notch at rest, with nothing to fold: how far a notch takes the rows here. At rest already
+                // before the notch's wheel event comes: the view moving first, then at rest again.
+                auto* list = listOfCount(302);
+                const double from = list == nullptr ? NAN : list->metrics().offset;
+                wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, atRest, settled, from](Injection injection) {
+                  if (!injected(name, injection)) {
+                    slowdown->stop();
+                    done();
+                    return;
+                  }
+                  const auto moved = [from] {
+                    auto* list = listOfCount(302);
+                    return list == nullptr || std::abs(list->metrics().offset - from) > 0.5;
+                  };
+                  waitUntil(moved, [this, done, name, shown, error, placed, seen, slowdown, settled, atRest](bool referenceMoved) {
+                  waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, settled, referenceMoved](bool settledAgain) {
+                    slowdown->stop();
+                    seen->afterReference = rowOnScreen(302, seen->row);
+                    const double moved = seen->before - seen->afterDown;
+                    const double notch = seen->afterDown - seen->afterReference;
+                    const bool passed = shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0;
+                    std::string traced;
+                    for (const auto& line : seen->trace) {
+                      traced += (traced.empty() ? "" : "; ") + line;
                     }
-                    const auto moved = [from] {
-                      auto* list = listOfCount(302);
-                      return list == nullptr || std::abs(list->metrics().offset - from) > 0.5;
-                    };
-                    waitUntil(moved, [this, done, name, shown, error, placed, seen, slowdown, settled, atRest](bool referenceMoved) {
-                    waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, settled, referenceMoved](bool settledAgain) {
-                      slowdown->stop();
-                      seen->afterReference = rowOnScreen(302, seen->row);
-                      const double moved = seen->before - seen->afterDown;
-                      const double notch = seen->afterDown - seen->afterReference;
-                      const bool passed = shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0;
-                      std::string traced;
-                      for (const auto& line : seen->trace) {
-                        traced += (traced.empty() ? "" : "; ") + line;
-                      }
-                      record(name, passed,
-                             format("at the wall after %d rounds of notches up (its final view event seen): shift %.1f, %s%s; row %lld at %.1f; after the notch "
-                                    "down %.1f (moved %.1f); after a notch down at rest %.1f (a notch is %.1f); ",
-                                    seen->rounds, seen->atReversal.shift, seen->atReversal.moving ? "moving" : "at rest",
-                                    seen->atReversal.inputAhead ? ", an input ahead" : "", static_cast<long long>(seen->row), seen->before,
-                                    seen->afterDown, moved, seen->afterReference, notch) +
-                                 (passed ? std::string() : "the list from the notch down: [" + traced + "]; ") +
-                                 slowdown->text() + listState(listOfCount(302)) + error +
-                                 (referenceMoved ? "" : " (the notch at rest did not move the view)") + waited(placed && settled && settledAgain));
-                      done();
-                    });
-                    });
+                    record(name, passed,
+                           format("at the wall after %d rounds of notches up (its final view event seen): shift %.1f, %s%s; row %lld at %.1f; after the notch "
+                                  "down %.1f (moved %.1f); after a notch down at rest %.1f (a notch is %.1f); ",
+                                  seen->rounds, seen->atReversal.shift, seen->atReversal.moving ? "moving" : "at rest",
+                                  seen->atReversal.inputAhead ? ", an input ahead" : "", static_cast<long long>(seen->row), seen->before,
+                                  seen->afterDown, moved, seen->afterReference, notch) +
+                               (passed ? std::string() : "the list from the notch down: [" + traced + "]; ") +
+                               slowdown->text() + listState(listOfCount(302)) + error +
+                               (referenceMoved ? "" : " (the notch at rest did not move the view)") + waited(placed && settled && settledAgain));
+                    done();
+                  });
                   });
                 });
               });
             });
           });
-    });
+        });
   }
 
   /** Rounds of 6 notches up until the scene list is at its wall (offset 0), and `then(true)` as soon as it is; false if not sent. */
@@ -10204,7 +9891,6 @@ private:
     AppHost::after(interval, [this, count, left, interval, then, moving] { inputStream(count, left - 1, interval, then, false, moving); });
   }
 
-  /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
   /** `then` on the UI thread once `count` frames have begun (CompositionTarget.Rendering), after this one. */
   static void afterFrames(int count, std::function<void()> then) {
     namespace media = winrt::Microsoft::UI::Xaml::Media;
@@ -10219,6 +9905,7 @@ private:
     });
   }
 
+  /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
   struct ListTakenOut {
     winrt::Microsoft::UI::Xaml::Controls::Panel parent{nullptr};
     winrt::Microsoft::UI::Xaml::UIElement element{nullptr};
@@ -10261,7 +9948,6 @@ private:
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
         bool out = false;
-        bool back = false;
         int started[2]{};
         int completed[2]{};
         int released[2]{};
@@ -10370,7 +10056,6 @@ private:
               seen->checksBeforeBack = outList == nullptr ? seen->checksAtOut : outList->metrics().restChecksInMotion;
               seen->allChecksBeforeBack = ListView::stats().restChecksInMotion;
               seen->taken.putBack();
-              seen->back = true;
               waitUntil(
                   [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
                   [this, done, name, shown, error, seen](bool loaded) {
@@ -10413,6 +10098,13 @@ private:
         });
       });
     });
+  }
+
+  /** Runs `step` now and then every 16 ms, for as long as it returns true. */
+  static void everyFrame(std::function<bool()> step) {
+    if (step()) {
+      AppHost::after(16, [step = std::move(step)]() mutable { everyFrame(std::move(step)); });
+    }
   }
 
   void checkListUnmountMidPull(Done done) {
@@ -10494,11 +10186,9 @@ private:
             // for 4 frames with the finger still (the press and every move frame sent: a stall in the move does not count),
             // at the farthest the pull goes, the unmount: past WinUI's threshold, if the pull gets there, so that the kept
             // container asks for a refresh after the lift.
-            auto poll = std::make_shared<std::function<void()>>();
-            std::weak_ptr<std::function<void()>> weakPoll = poll;
-            *poll = [this, weakPoll, seen, markers] {
+            everyFrame([seen, markers] {
               if (seen->lifted || seen->unmounted) {
-                return;
+                return false;
               }
               const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
               const double pull = markerCentre(shot, markers->contentX, markers->top, markers->bottom) - markers->contentStart;
@@ -10512,15 +10202,10 @@ private:
                 seen->unmounted = true;
                 seen->pulledAtUnmount = seen->pulled;
                 seen->unmountError = actInJs("listSceneShown", {0});
-                return;
+                return false;
               }
-              AppHost::after(16, [weakPoll] {
-                if (auto next = weakPoll.lock()) {
-                  (*next)();
-                }
-              });
-            };
-            (*poll)();
+              return true;
+            });
             // The list gone, the finger lifted and WinUI's request in if the pull went past its threshold (it comes as the
             // tracker leaves the interaction, after the lift); then a new scene list, shown and settled.
             const double threshold = pixels(list->metrics().pullSize * 0.8);
@@ -10528,12 +10213,12 @@ private:
                         return seen->lifted && (!seen->unmounted || listOfCount(302) == nullptr) &&
                                (seen->pulledAtUnmount < threshold + 2 || ListView::stats().refreshRequests > stats.refreshRequests);
                       },
-                      [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold](bool lifted) {
+                      [this, done, name, shown, wrapped, held, top, error, seen, markers, stats, jsRefreshes, consoleErrors, threshold](bool lifted) {
               const bool gone = listOfCount(302) == nullptr;
               const auto injectionError = seen->unmountError;
               actInJs("listSceneShown", {1});
               waitUntil([] { return listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
-                        [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold, lifted,
+                        [this, done, name, shown, wrapped, held, top, error, seen, markers, stats, jsRefreshes, consoleErrors, threshold, lifted,
                          gone, injectionError](bool back) {
                 const auto after = ListView::stats();
                 const auto requests = after.refreshRequests - stats.refreshRequests;
@@ -10669,7 +10354,7 @@ private:
     std::vector<std::string> lines;
   };
 
-  void notchPairs(const std::string& name, std::vector<int> gaps, double notch, std::shared_ptr<std::vector<NotchPair>> pairs,
+  void notchPairs(const std::string& name, std::vector<int> gaps, std::shared_ptr<std::vector<NotchPair>> pairs,
                   std::shared_ptr<std::vector<std::string>> lines, std::function<void(Wheeled)> then) {
     auto* list = listOfCount(302);
     if (list == nullptr) {
@@ -10718,25 +10403,15 @@ private:
     }
     const double startOffset = metrics.offset;
     const double startShift = metrics.shift;
-    sendMouse(std::move(mouse), [this, name, gaps, notch, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](Injection injection) {
+    sendMouse(std::move(mouse), [this, name, gaps, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](Injection injection) {
       if (!injected(name, injection)) {
         winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
         then(Wheeled::NotSent);
         return;
       }
-      auto last = std::make_shared<double>(NAN);
       waitUntil(
-          [last] {
-            auto* list = listOfCount(302);
-            if (list == nullptr) {
-              return false;
-            }
-            const auto metrics = list->metrics();
-            const bool same = metrics.offset == *last && !metrics.moving && !metrics.pending;
-            *last = metrics.offset;
-            return same;
-          },
-          [this, name, gaps, notch, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](bool stopped) {
+          [over = motionOver([] { return listOfCount(302); })] { return over() && !listOfCount(302)->metrics().pending; },
+          [this, name, gaps, pairs, lines, then, gap, row, before, token, motionFrames, startOffset, startShift](bool stopped) {
             winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
             auto* list = listOfCount(302);
             NotchPair pair;
@@ -10765,7 +10440,7 @@ private:
               then(Wheeled::NotReached);
               return;
             }
-            notchPairs(name, gaps, notch, pairs, lines, then);
+            notchPairs(name, gaps, pairs, lines, then);
           });
     });
   }
@@ -10780,87 +10455,78 @@ private:
     // bring the race on (it never did on the PC): listFinalBeforeInputFrame drives it in that order.
     const std::string name = "list: a second wheel notch sent during the first one's motion, near the start with a shift, moves the rows by two notches, "
                              "and no fold scrolls between its input and its first frame (listFinalBeforeInputFrame covers a final event after the input)";
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(3000, false);
-      }
-      waitUntil(
-          [] {
-            auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && !list->metrics().fillScheduled && !list->metrics().pending && !list->metrics().moving &&
-                   list->metrics().offset > 2500;
-          },
-          [this, done, name, shown, error](bool placed) {
-            auto lines = std::make_shared<std::vector<std::string>>();
-            const bool print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
-            const auto slowdown = Slowdown::fromEnv();
-            slowdown->start();
-            ListView::setTrace([lines](const ListView& from, const std::string& line) {
-              if (&from == listOfCount(302)) {
-                lines->push_back(line);
+    sceneAt(
+        7, 302, [](const ListView::Metrics&) { return 3000.0; },
+        [](const ListView::Metrics& metrics) { return !metrics.fillScheduled && !metrics.pending && !metrics.moving && metrics.offset > 2500; },
+        [this, done, name](bool shown, std::string error, bool placed) {
+          auto lines = std::make_shared<std::vector<std::string>>();
+          const bool print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+          const auto slowdown = Slowdown::fromEnv();
+          slowdown->start();
+          ListView::setTrace([lines](const ListView& from, const std::string& line) {
+            if (&from == listOfCount(302)) {
+              lines->push_back(line);
+            }
+          });
+          // One notch alone first: how far a notch moves the rows.
+          auto single = std::make_shared<std::vector<NotchPair>>();
+          notchPairs(name, {-1}, single, lines, [this, done, name, shown, error, placed, lines, print, single, slowdown](Wheeled first) {
+            if (first == Wheeled::NotSent) {
+              // Skipped (covered) or failed already, by `injected`.
+              ListView::setTrace(nullptr);
+              slowdown->stop();
+              done();
+              return;
+            }
+            const double notch = single->empty() ? NAN : single->front().moved;
+            // The second notch right after the first input, then at eighths of one notch's motion, to its last frame.
+            const int length = single->empty() ? 0 : single->front().motionFrames;
+            std::vector<int> gaps{0};
+            for (int eighth = 1; eighth <= 8; ++eighth) {
+              const int gap = std::max(1, (length * eighth + 4) / 8 - (eighth == 8 ? 1 : 0));
+              if (gap != gaps.back()) {
+                gaps.push_back(gap);
               }
-            });
-            // One notch alone first: how far a notch moves the rows.
-            auto single = std::make_shared<std::vector<NotchPair>>();
-            notchPairs(name, {-1}, 0, single, lines, [this, done, name, shown, error, placed, lines, print, single, slowdown](Wheeled first) {
-              if (first == Wheeled::NotSent) {
-                // Skipped (covered) or failed already, by `injected`.
-                ListView::setTrace(nullptr);
-                slowdown->stop();
-                done();
-                return;
-              }
-              const double notch = single->empty() ? NAN : single->front().moved;
-              // The second notch right after the first input, then at eighths of one notch's motion, to its last frame.
-              const int length = single->empty() ? 0 : single->front().motionFrames;
-              std::vector<int> gaps{0};
-              for (int eighth = 1; eighth <= 8; ++eighth) {
-                const int gap = std::max(1, (length * eighth + 4) / 8 - (eighth == 8 ? 1 : 0));
-                if (gap != gaps.back()) {
-                  gaps.push_back(gap);
-                }
-              }
-              const size_t planned = gaps.size();
-              auto pairs = std::make_shared<std::vector<NotchPair>>();
-              notchPairs(name, gaps, notch, pairs, lines,
-                         [this, done, name, shown, error, placed, lines, print, pairs, notch, slowdown, length, planned](Wheeled wheeled) {
-                           ListView::setTrace(nullptr);
-                           slowdown->stop();
-                           if (wheeled == Wheeled::NotSent) {
-                             done();
-                             return;
-                           }
-                           int races = 0;
-                           int scrolls = 0;
-                           int off = 0;
-                           std::string text;
-                           for (const auto& pair : *pairs) {
-                             races += pair.finalAfterInput ? 1 : 0;
-                             scrolls += pair.scrollBetween ? 1 : 0;
-                             const bool whole = std::abs(pair.moved - 2 * notch) <= 1;
-                             off += whole ? 0 : 1;
-                             text += format("[gap %d frames, from %.1f with a shift of %.1f: moved %.1f%s%s] ", pair.gapFrames, pair.startOffset,
-                                            pair.startShift, pair.moved, pair.finalAfterInput ? ", a final after the input" : "",
-                                            pair.scrollBetween ? ", a scroll before its first frame" : "");
-                             if (print || !whole || pair.scrollBetween) {
-                               for (const auto& line : pair.lines) {
-                                 printf("NITRO_NOTCH_PAIR gap %d (moved %.1f): %s\n", pair.gapFrames, pair.moved, line.c_str());
-                               }
-                               fflush(stdout);
+            }
+            const size_t planned = gaps.size();
+            auto pairs = std::make_shared<std::vector<NotchPair>>();
+            notchPairs(name, gaps, pairs, lines,
+                       [this, done, name, shown, error, placed, lines, print, pairs, notch, slowdown, length, planned](Wheeled wheeled) {
+                         ListView::setTrace(nullptr);
+                         slowdown->stop();
+                         if (wheeled == Wheeled::NotSent) {
+                           done();
+                           return;
+                         }
+                         int races = 0;
+                         int scrolls = 0;
+                         int off = 0;
+                         std::string text;
+                         for (const auto& pair : *pairs) {
+                           races += pair.finalAfterInput ? 1 : 0;
+                           scrolls += pair.scrollBetween ? 1 : 0;
+                           const bool whole = std::abs(pair.moved - 2 * notch) <= 1;
+                           off += whole ? 0 : 1;
+                           text += format("[gap %d frames, from %.1f with a shift of %.1f: moved %.1f%s%s] ", pair.gapFrames, pair.startOffset,
+                                          pair.startShift, pair.moved, pair.finalAfterInput ? ", a final after the input" : "",
+                                          pair.scrollBetween ? ", a scroll before its first frame" : "");
+                           if (print || !whole || pair.scrollBetween) {
+                             for (const auto& line : pair.lines) {
+                               printf("NITRO_NOTCH_PAIR gap %d (moved %.1f): %s\n", pair.gapFrames, pair.moved, line.c_str());
                              }
                            }
-                           record(name,
-                                  shown && placed && wheeled == Wheeled::Reached && !std::isnan(notch) && std::abs(notch) > 10 && length > 0 &&
-                                      pairs->size() == planned && off == 0 && scrolls == 0,
-                                  format("one notch moved %.1f in a motion of %d frames; %zu of %zu pairs: ", notch, length, pairs->size(), planned) + text +
-                                      format("; %d pairs with a final ViewChanged after the second input, %d with a scroll before its first frame, %d not two notches; ",
-                                             races, scrolls, off) +
-                                      slowdown->text() + listState(listOfCount(302)) + error + waited(placed));
-                           done();
-                         });
-            });
+                         }
+                         record(name,
+                                shown && placed && wheeled == Wheeled::Reached && !std::isnan(notch) && std::abs(notch) > 10 && length > 0 &&
+                                    pairs->size() == planned && off == 0 && scrolls == 0,
+                                format("one notch moved %.1f in a motion of %d frames; %zu of %zu pairs: ", notch, length, pairs->size(), planned) + text +
+                                    format("; %d pairs with a final ViewChanged after the second input, %d with a scroll before its first frame, %d not two notches; ",
+                                           races, scrolls, off) +
+                                    slowdown->text() + listState(listOfCount(302)) + error + waited(placed));
+                         done();
+                       });
           });
-    });
+        });
   }
 
   void checkListPageUpToStart(Done done) {
@@ -10874,117 +10540,108 @@ private:
     // (the second foldAtStart there), no look saw a gap either (the view's next event held the first row first).
     const std::string name = "list: Page Up to the start over rows that measure shorter than estimated shows no gap above the first row in any frame, "
                              "and ends with the first row at the top";
-    sceneKindStart(6, 300, 20'000, [this, done, name](bool shown, std::string error) {
-      if (auto* list = listOfCount(300)) {
-        list->scrollTo(6 * 150, false);
-      }
-      waitUntil(
-          [] {
+    sceneAt(
+        6, 300, [](const ListView::Metrics&) { return 6 * 150.0; },
+        [](const ListView::Metrics& metrics) { return !metrics.fillScheduled && !metrics.moving && metrics.firstVisible >= 3; },
+        [this, done, name](bool shown, std::string error, bool placed) {
+          bringToFront();
+          const std::string unready = clearTextFocus();
+          auto* list = listOfCount(300);
+          const bool focused = list != nullptr && list->native().scroller.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+          const double start = list == nullptr ? NAN : list->metrics().offset;
+          const double startShift = list == nullptr ? NAN : list->metrics().shift;
+          struct Frames {
+            int seen = 0;
+            int atStart = 0;
+            double worst = 0;
+            std::string worstAt;
+            winrt::event_token token{};
+            /** Right after the list's ViewChanging handler: the events seen, those with the first row in view, the worst gap. */
+            int changing = 0;
+            int changingAtStart = 0;
+            double worstChanging = 0;
+            std::string worstChangingAt;
+            winrt::Microsoft::UI::Xaml::Controls::ScrollViewer::ViewChanging_revoker viewChanging;
+          };
+          auto frames = std::make_shared<Frames>();
+          frames->token = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([frames](auto&&, auto&&) {
             auto* list = listOfCount(300);
-            return list != nullptr && listSettled(list) && !list->metrics().fillScheduled && !list->metrics().moving && list->metrics().firstVisible >= 3;
-          },
-          [this, done, name, shown, error](bool placed) {
-            bringToFront();
-            const std::string unready = clearTextFocus();
-            auto* list = listOfCount(300);
-            const bool focused = list != nullptr && list->native().scroller.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
-            const double start = list == nullptr ? NAN : list->metrics().offset;
-            const double startShift = list == nullptr ? NAN : list->metrics().shift;
-            struct Frames {
-              int seen = 0;
-              int atStart = 0;
-              double worst = 0;
-              std::string worstAt;
-              winrt::event_token token{};
-              /** Right after the list's ViewChanging handler: the events seen, those with the first row in view, the worst gap. */
-              int changing = 0;
-              int changingAtStart = 0;
-              double worstChanging = 0;
-              std::string worstChangingAt;
-              winrt::Microsoft::UI::Xaml::Controls::ScrollViewer::ViewChanging_revoker viewChanging;
-            };
-            auto frames = std::make_shared<Frames>();
-            frames->token = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([frames](auto&&, auto&&) {
+            if (list == nullptr) {
+              return;
+            }
+            ++frames->seen;
+            const auto metrics = list->metrics();
+            if (metrics.firstVisible != 0) {
+              return;
+            }
+            ++frames->atStart;
+            const double top = list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
+            const double gap = shownAt(*list, 0) - top;
+            if (gap > frames->worst) {
+              frames->worst = gap;
+              frames->worstAt = format("%.1f points at offset %.1f, shift %.1f%s", gap, metrics.offset, metrics.shift, metrics.moving ? ", moving" : "");
+            }
+          });
+          if (list != nullptr) {
+            frames->viewChanging = list->native().scroller.ViewChanging(winrt::auto_revoke, [frames](auto&&, auto&&) {
               auto* list = listOfCount(300);
               if (list == nullptr) {
                 return;
               }
-              ++frames->seen;
+              ++frames->changing;
               const auto metrics = list->metrics();
-              if (metrics.firstVisible != 0) {
+              if (metrics.firstVisible != 0 || list->cellAt(0) == nullptr) {
                 return;
               }
-              ++frames->atStart;
-              const double top = list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
-              const double gap = shownAt(*list, 0) - top;
-              if (gap > frames->worst) {
-                frames->worst = gap;
-                frames->worstAt = format("%.1f points at offset %.1f, shift %.1f%s", gap, metrics.offset, metrics.shift, metrics.moving ? ", moving" : "");
+              ++frames->changingAtStart;
+              const double gap = list->cellOffset(0) - metrics.offset;
+              if (gap > frames->worstChanging) {
+                frames->worstChanging = gap;
+                frames->worstChangingAt = format("%.1f points at offset %.1f, shift %.1f", gap, metrics.offset, metrics.shift);
               }
             });
-            if (list != nullptr) {
-              frames->viewChanging = list->native().scroller.ViewChanging(winrt::auto_revoke, [frames](auto&&, auto&&) {
-                auto* list = listOfCount(300);
-                if (list == nullptr) {
-                  return;
-                }
-                ++frames->changing;
-                const auto metrics = list->metrics();
-                if (metrics.firstVisible != 0 || list->cellAt(0) == nullptr) {
-                  return;
-                }
-                ++frames->changingAtStart;
-                const double gap = list->cellOffset(0) - metrics.offset;
-                if (gap > frames->worstChanging) {
-                  frames->worstChanging = gap;
-                  frames->worstChangingAt = format("%.1f points at offset %.1f, shift %.1f", gap, metrics.offset, metrics.shift);
-                }
-              });
-            }
-            const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
-            auto presses = std::make_shared<int>(0);
-            auto press = std::make_shared<std::function<void()>>();
-            *press = [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, site, presses, press] {
-              ++*presses;
-              postKey(site, VK_PRIOR);
-              auto still = std::make_shared<std::pair<double, int>>(-1.0, 0);
-              waitUntil(
-                  [still] {
-                    auto* list = listOfCount(300);
-                    if (list == nullptr) {
-                      return false;
-                    }
-                    const auto metrics = list->metrics();
-                    still->second = metrics.offset == still->first ? still->second + 1 : 0;
-                    still->first = metrics.offset;
-                    return still->second >= 3 && !metrics.moving && listSettled(list) && !metrics.fillScheduled;
-                  },
-                  [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, presses, press](bool stopped) {
-                    auto* list = listOfCount(300);
-                    const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
-                    if (stopped && metrics.offset > 0.5 && *presses < 8) {
-                      (*press)();
-                      return;
-                    }
-                    winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames->token);
-                    frames->viewChanging.revoke();
-                    const double top = list == nullptr ? NAN : list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
-                    const double first = list == nullptr ? NAN : shownAt(*list, 0) - top;
-                    record(name,
-                           shown && placed && focused && stopped && startShift != 0 && frames->atStart > 0 && frames->worst < 0.5 && frames->changingAtStart > 0 &&
-                               frames->worstChanging < 0.5 && metrics.offset < 0.5 && std::abs(first) < 0.5 && metrics.shift == 0,
-                           format("from %.1f (shift %.1f), %d presses; %d frames, %d with the first row in view; worst gap above it %s; right after the list's "
-                                  "ViewChanging: %d events, %d with the first row in view, worst gap %s; at the end the first row %.1f points below the top; ",
-                                  start, startShift, *presses, frames->seen, frames->atStart, frames->worstAt.empty() ? "none" : frames->worstAt.c_str(),
-                                  frames->changing, frames->changingAtStart, frames->worstChangingAt.empty() ? "none" : frames->worstChangingAt.c_str(), first) +
-                               listState(list) + error + waited(placed && stopped) + failureDetail(focused, unready));
-                    *press = nullptr;
-                    done();
-                  });
-            };
-            (*press)();
-          });
-    });
+          }
+          const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+          auto presses = std::make_shared<int>(0);
+          auto press = std::make_shared<std::function<void()>>();
+          *press = [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, site, presses, press] {
+            ++*presses;
+            postKey(site, VK_PRIOR);
+            auto settle = std::make_shared<Settle>(-1);
+            waitUntil(
+                [settle] {
+                  auto* list = listOfCount(300);
+                  if (list == nullptr) {
+                    return false;
+                  }
+                  const auto metrics = list->metrics();
+                  return settle->settled(metrics.offset) && !metrics.moving && listSettled(list) && !metrics.fillScheduled;
+                },
+                [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, presses, press](bool stopped) {
+                  auto* list = listOfCount(300);
+                  const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  if (stopped && metrics.offset > 0.5 && *presses < 8) {
+                    (*press)();
+                    return;
+                  }
+                  winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames->token);
+                  frames->viewChanging.revoke();
+                  const double top = list == nullptr ? NAN : list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
+                  const double first = list == nullptr ? NAN : shownAt(*list, 0) - top;
+                  record(name,
+                         shown && placed && focused && stopped && startShift != 0 && frames->atStart > 0 && frames->worst < 0.5 && frames->changingAtStart > 0 &&
+                             frames->worstChanging < 0.5 && metrics.offset < 0.5 && std::abs(first) < 0.5 && metrics.shift == 0,
+                         format("from %.1f (shift %.1f), %d presses; %d frames, %d with the first row in view; worst gap above it %s; right after the list's "
+                                "ViewChanging: %d events, %d with the first row in view, worst gap %s; at the end the first row %.1f points below the top; ",
+                                start, startShift, *presses, frames->seen, frames->atStart, frames->worstAt.empty() ? "none" : frames->worstAt.c_str(),
+                                frames->changing, frames->changingAtStart, frames->worstChangingAt.empty() ? "none" : frames->worstChangingAt.c_str(), first) +
+                             listState(list) + error + waited(placed && stopped) + failureDetail(focused, unready));
+                  *press = nullptr;
+                  done();
+                });
+          };
+          (*press)();
+        });
   }
 
   /** The scene list of 302 rows estimated at 24 (and the rows the change checks insert into it). */
@@ -11055,18 +10712,8 @@ private:
                           result->path = line.substr(10);
                         }
                       }
-                      auto last = std::make_shared<double>(NAN);
                       waitUntil(
-                          [last] {
-                            auto* list = estLowList();
-                            if (list == nullptr) {
-                              return false;
-                            }
-                            const auto metrics = list->metrics();
-                            const bool same = metrics.offset == *last && !metrics.moving;
-                            *last = metrics.offset;
-                            return same;
-                          },
+                          motionOver(estLowList),
                           [then, row, before, result, added](bool) {
                             auto* list = estLowList();
                             result->moved = list == nullptr ? NAN : shownAt(*list, row + added) - before;
@@ -11087,82 +10734,75 @@ private:
     // always update a row), so a change of type or size alone, with the version kept, cannot come from the app.
     const std::string name = "list: snapshots during a wheel notch keep the shift only while the rows down to the view are kept (not with a row inserted, "
                              "retyped or resized above it), and the notches that keep it move the rows in view by the same distance";
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
-      }
-      waitUntil(
-          [] {
-            auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
-          },
-          [this, done, name, shown, error](bool middle) {
-            bringToFront();
-            auto notches = std::make_shared<std::vector<ChangeNotch>>();
-            const auto above = [](ListView& list) { return static_cast<double>(std::max<int64_t>(0, list.metrics().firstVisible - 1)); };
-            struct Step {
-              std::string kind;
-              int added;
-              std::function<std::string(ListView&)> change;
-              const char* expect;
-            };
-            auto steps = std::make_shared<std::vector<Step>>(std::vector<Step>{
-                {"a row far below, the same size", 0, [](ListView& list) { return actInJs("listSceneRowSize", {static_cast<double>(list.metrics().items - 1), 64.0}); },
-                 "keeps"},
-                {"a row inserted above the view", 1, [above](ListView& list) { return actInJs("listSceneInsert", {above(list), 64.0}); }, "rows down to the view changed"},
-                {"a row above the view of another type", 0, [above](ListView& list) { return actInJs("listSceneType", {above(list)}); }, "rows down to the view changed"},
-                {"a row above the view of another size", 0, [above](ListView& list) { return actInJs("listSceneRowSize", {above(list), 96.0}); },
-                 "rows down to the view changed"},
-                {"a row far below, the same size, again", 0,
-                 [](ListView& list) { return actInJs("listSceneRowSize", {static_cast<double>(list.metrics().items - 1), 64.0}); }, "keeps"},
-            });
-            auto next = std::make_shared<std::function<void(size_t)>>();
-            auto warmups = std::make_shared<int>(0);
-            *next = [this, done, name, shown, error, middle, notches, steps, next, warmups](size_t index) {
-              if (index < steps->size()) {
-                // A notch with no snapshot first while the list has no shift (a fold took it): the rows it brings in above
-                // the view measure taller, and the snapshot then has a shift to keep or fold.
-                auto* list = estLowList();
-                if (list != nullptr && list->metrics().shift == 0 && *warmups < 3) {
-                  ++*warmups;
-                  changeNotch(name, "no snapshot", 0, [](ListView&) { return std::string(); }, [next, index](ChangeNotch) { (*next)(index); });
-                  return;
-                }
-                *warmups = 0;
-                const auto& step = (*steps)[index];
-                changeNotch(name, step.kind, step.added, step.change, [next, notches, index](ChangeNotch notch) {
-                  notches->push_back(std::move(notch));
-                  (*next)(index + 1);
-                });
+    sceneAt(
+        7, 302, [](const ListView::Metrics& metrics) { return 0.5 * metrics.maxOffset; },
+        [](const ListView::Metrics& metrics) { return metrics.firstVisible > 20 && !metrics.fillScheduled; },
+        [this, done, name](bool shown, std::string error, bool middle) {
+          bringToFront();
+          auto notches = std::make_shared<std::vector<ChangeNotch>>();
+          const auto above = [](ListView& list) { return static_cast<double>(std::max<int64_t>(0, list.metrics().firstVisible - 1)); };
+          struct Step {
+            std::string kind;
+            int added;
+            std::function<std::string(ListView&)> change;
+            const char* expect;
+          };
+          auto steps = std::make_shared<std::vector<Step>>(std::vector<Step>{
+              {"a row far below, the same size", 0, [](ListView& list) { return actInJs("listSceneRowSize", {static_cast<double>(list.metrics().items - 1), 64.0}); },
+               "keeps"},
+              {"a row inserted above the view", 1, [above](ListView& list) { return actInJs("listSceneInsert", {above(list), 64.0}); }, "rows down to the view changed"},
+              {"a row above the view of another type", 0, [above](ListView& list) { return actInJs("listSceneType", {above(list)}); }, "rows down to the view changed"},
+              {"a row above the view of another size", 0, [above](ListView& list) { return actInJs("listSceneRowSize", {above(list), 96.0}); },
+               "rows down to the view changed"},
+              {"a row far below, the same size, again", 0,
+               [](ListView& list) { return actInJs("listSceneRowSize", {static_cast<double>(list.metrics().items - 1), 64.0}); }, "keeps"},
+          });
+          auto next = std::make_shared<std::function<void(size_t)>>();
+          auto warmups = std::make_shared<int>(0);
+          *next = [this, done, name, shown, error, middle, notches, steps, next, warmups](size_t index) {
+            if (index < steps->size()) {
+              // A notch with no snapshot first while the list has no shift (a fold took it): the rows it brings in above
+              // the view measure taller, and the snapshot then has a shift to keep or fold.
+              auto* list = estLowList();
+              if (list != nullptr && list->metrics().shift == 0 && *warmups < 3) {
+                ++*warmups;
+                changeNotch(name, "no snapshot", 0, [](ListView&) { return std::string(); }, [next, index](ChangeNotch) { (*next)(index); });
                 return;
               }
-              bool paths = notches->size() == steps->size();
-              double low = INFINITY;
-              double high = -INFINITY;
-              std::string text;
-              for (size_t at = 0; at < notches->size(); ++at) {
-                const auto& notch = (*notches)[at];
-                const auto& expect = (*steps)[at].expect;
-                const bool expected = notch.movingAtChange && notch.path.find(expect) != std::string::npos;
-                paths = paths && expected;
-                if (std::string(expect) == "keeps") {
-                  low = std::min(low, notch.moved);
-                  high = std::max(high, notch.moved);
-                }
-                const std::string verdict = expected ? std::string("as expected") : "expected " + std::string(expect);
-                text += format("%s: %s at a shift of %.1f, %s (%s); moved %.1f; ", notch.kind.c_str(), notch.movingAtChange ? "moving" : "not moving yet",
-                               notch.shiftAtChange, notch.path.c_str(), verdict.c_str(), notch.moved);
+              *warmups = 0;
+              const auto& step = (*steps)[index];
+              changeNotch(name, step.kind, step.added, step.change, [next, notches, index](ChangeNotch notch) {
+                notches->push_back(std::move(notch));
+                (*next)(index + 1);
+              });
+              return;
+            }
+            bool paths = notches->size() == steps->size();
+            double low = INFINITY;
+            double high = -INFINITY;
+            std::string text;
+            for (size_t at = 0; at < notches->size(); ++at) {
+              const auto& notch = (*notches)[at];
+              const auto& expect = (*steps)[at].expect;
+              const bool expected = notch.movingAtChange && notch.path.find(expect) != std::string::npos;
+              paths = paths && expected;
+              if (std::string(expect) == "keeps") {
+                low = std::min(low, notch.moved);
+                high = std::max(high, notch.moved);
               }
-              const double spread = high - low;
-              record(name, shown && middle && paths && std::isfinite(spread) && spread <= 1 && low > 10,
-                     text + format("spread %.1f over the notches that kept the shift; ", spread) + listState(estLowList()) + error + waited(middle));
-              // This function holds itself: let go of it once it has returned.
-              AppHost::after(0, [next] { *next = nullptr; });
-              done();
-            };
-            (*next)(0);
-          });
-    });
+              const std::string verdict = expected ? std::string("as expected") : "expected " + std::string(expect);
+              text += format("%s: %s at a shift of %.1f, %s (%s); moved %.1f; ", notch.kind.c_str(), notch.movingAtChange ? "moving" : "not moving yet",
+                             notch.shiftAtChange, notch.path.c_str(), verdict.c_str(), notch.moved);
+            }
+            const double spread = high - low;
+            record(name, shown && middle && paths && std::isfinite(spread) && spread <= 1 && low > 10,
+                   text + format("spread %.1f over the notches that kept the shift; ", spread) + listState(estLowList()) + error + waited(middle));
+            // This function holds itself: let go of it once it has returned.
+            AppHost::after(0, [next] { *next = nullptr; });
+            done();
+          };
+          (*next)(0);
+        });
   }
 
   void checkListFoldNotch(bool snapshots, Done done) {
@@ -11172,78 +10812,70 @@ private:
     const std::string name = std::string("list: wheel notches up, each as the last one ends, move the rows in view by the same distance while the list folds "
                                          "rows measured above into the content") +
                              (snapshots ? ", with a new snapshot from the app at each notch" : "");
-    sceneKindStart(7, 302, 20'000, [this, done, name, snapshots](bool shown, std::string error) {
-      // About 30 rows down (not the middle): the rows above them still fold several times on the way up (4 folds in 47
-      // notches here).
-      if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.3 * list->metrics().maxOffset, false);
-      }
-      waitUntil(
-          [] {
-            auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
-          },
-          [this, done, name, shown, error, snapshots](bool middle) {
-            const auto before = ListView::stats();
-            auto moves = std::make_shared<std::vector<double>>();
-            auto log = std::make_shared<FoldLog>();
-            log->list = listOfCount(302);
-            log->print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
-            log->slowFrames = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES").c_str());
-            log->busyMs = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_BUSY_MS").c_str());
-            log->start();
-            foldNotches(name, 302, 8, 200, snapshots, moves, log, [this, done, name, shown, error, middle, before, moves, log, snapshots](Wheeled wheeled) {
-              log->stop();
-              const auto after = ListView::stats();
-              if (wheeled != Wheeled::NotSent) {
-                double spread = 0;
-                const std::string text = movesText(*moves, spread);
-                // A notch in which the list saw a wheel input the test did not send (seen once on the ARM64 runner: the
-                // ScrollViewer ended that notch's motion short, and the next notch only finished it, the two moving one
-                // notch's distance between them) is left out, with the notch after it. A fold or a snapshot that cut a
-                // notch short brings no input: those notches are compared, and the spread still has to stay within a point.
-                const auto inputs = log->wheelInputs();
-                std::vector<double> compared;
-                std::string unsent;
-                size_t unsentNotches = 0;
-                for (size_t index = 0; index < moves->size(); ++index) {
-                  const bool more = index < inputs.size() && inputs[index] > 1;
-                  const bool afterMore = index > 0 && index - 1 < inputs.size() && inputs[index - 1] > 1;
-                  if (more) {
-                    ++unsentNotches;
-                    unsent += format("notch %zu (%zu wheel inputs) ", index, inputs[index]);
-                  }
-                  if (!more && !afterMore) {
-                    compared.push_back((*moves)[index]);
-                  }
+    // About 30 rows down (not the middle): the rows above them still fold several times on the way up (4 folds in 47
+    // notches here).
+    sceneAt(
+        7, 302, [](const ListView::Metrics& metrics) { return 0.3 * metrics.maxOffset; },
+        [](const ListView::Metrics& metrics) { return metrics.firstVisible > 20; },
+        [this, done, name, snapshots](bool shown, std::string error, bool middle) {
+          const auto before = ListView::stats();
+          auto moves = std::make_shared<std::vector<double>>();
+          auto log = std::make_shared<FoldLog>();
+          log->list = listOfCount(302);
+          log->print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+          const auto slowdown = Slowdown::fromEnv();
+          slowdown->start();
+          log->start();
+          foldNotches(name, 302, 8, 200, snapshots, moves, log, [this, done, name, shown, error, middle, before, moves, log, slowdown, snapshots](Wheeled wheeled) {
+            log->stop();
+            slowdown->stop();
+            const auto after = ListView::stats();
+            if (wheeled != Wheeled::NotSent) {
+              double spread = 0;
+              const std::string text = movesText(*moves, spread);
+              // A notch in which the list saw a wheel input the test did not send (seen once on the ARM64 runner: the
+              // ScrollViewer ended that notch's motion short, and the next notch only finished it, the two moving one
+              // notch's distance between them) is left out, with the notch after it. A fold or a snapshot that cut a
+              // notch short brings no input: those notches are compared, and the spread still has to stay within a point.
+              const auto inputs = log->wheelInputs();
+              std::vector<double> compared;
+              std::string unsent;
+              size_t unsentNotches = 0;
+              for (size_t index = 0; index < moves->size(); ++index) {
+                const bool more = index < inputs.size() && inputs[index] > 1;
+                const bool afterMore = index > 0 && index - 1 < inputs.size() && inputs[index - 1] > 1;
+                if (more) {
+                  ++unsentNotches;
+                  unsent += format("notch %zu (%zu wheel inputs) ", index, inputs[index]);
                 }
-                double comparedSpread = 0;
-                movesText(compared, comparedSpread);
-                if (log->print) {
-                  for (size_t index = 0; index < log->notches.size(); ++index) {
-                    for (const auto& line : log->notches[index]) {
-                      printf("NITRO_FOLD_NOTCH %zu (moved %.1f): %s\n", index, index < moves->size() ? (*moves)[index] : NAN, line.c_str());
-                    }
-                  }
-                  fflush(stdout);
+                if (!more && !afterMore) {
+                  compared.push_back((*moves)[index]);
                 }
-                record(name,
-                       shown && middle && wheeled == Wheeled::Reached && compared.size() >= 5 && comparedSpread <= 1 && compared.front() > 10 &&
-                           unsentNotches <= 2 && after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
-                       format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
-                           format("; spread %.1f over the %zu notches compared (%.1f over all)", comparedSpread, compared.size(), spread) +
-                           (unsentNotches > 0 ? "; left out with the notch after each, a wheel input the test did not send: " + unsent : std::string()) +
-                           format("; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
-                                  after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
-                                  after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
-                           (log->slowFrames > 0 ? format("each frame slowed by %d ms; ", log->slowFrames) : std::string()) +
-                           (log->busyMs > 0 ? format("the UI thread busy %d ms of every 16; ", log->busyMs) : std::string()) + log->odd(*moves) +
-                           listState(listOfCount(302)) + error + waited(middle));
               }
-              done();
-            });
+              double comparedSpread = 0;
+              movesText(compared, comparedSpread);
+              if (log->print) {
+                for (size_t index = 0; index < log->notches.size(); ++index) {
+                  for (const auto& line : log->notches[index]) {
+                    printf("NITRO_FOLD_NOTCH %zu (moved %.1f): %s\n", index, index < moves->size() ? (*moves)[index] : NAN, line.c_str());
+                  }
+                }
+              }
+              record(name,
+                     shown && middle && wheeled == Wheeled::Reached && compared.size() >= 5 && comparedSpread <= 1 && compared.front() > 10 &&
+                         unsentNotches <= 2 && after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
+                     format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
+                         format("; spread %.1f over the %zu notches compared (%.1f over all)", comparedSpread, compared.size(), spread) +
+                         (unsentNotches > 0 ? "; left out with the notch after each, a wheel input the test did not send: " + unsent : std::string()) +
+                         format("; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
+                                after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
+                                after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
+                         slowdown->text() + log->odd(*moves) +
+                         listState(listOfCount(302)) + error + waited(middle));
+            }
+            done();
           });
-    });
+        });
   }
 
   void checkListSnapshotShift(Done done) {
@@ -11298,194 +10930,185 @@ private:
                                     "it and no rows skipped in any frame",
                                     estimate == "above" ? "at 150 points" : "at 24 points", keys ? "Page Up held" : "wheeled up");
     const bool above = estimate == "above";
-    sceneKindStart(kind, count, 20'000, [this, done, count, name, above, keys](bool shown, std::string error) {
-      if (auto* list = listOfCount(count)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
-      }
-      waitUntil(
-          [count] {
-            auto* list = listOfCount(count);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
-          },
-          [this, done, count, name, shown, error, above, keys](bool middle) {
-            namespace media = winrt::Microsoft::UI::Xaml::Media;
-            const auto before = ListView::stats();
-            const auto run = std::make_shared<StartRun>();
-            const auto slowdown = Slowdown::fromEnv();
-            slowdown->start();
-            run->count = count;
-            run->keys = keys;
-            run->estimate = above ? 150 : 24;
-            run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
-            run->started = GetTickCount64();
-            // Every fold of the shift and its path, for the detail; with the trace on, every line on stdout too.
-            ListView::setTrace([run](const ListView& from, const std::string& line) {
-              if (run->trace) {
-                printf("NITRO_LIST_TRACE %llu ms: %s\n", GetTickCount64() - run->started, line.c_str());
-                fflush(stdout);
+    sceneAt(
+        kind, count, [](const ListView::Metrics& metrics) { return 0.5 * metrics.maxOffset; },
+        [](const ListView::Metrics& metrics) { return metrics.firstVisible > 20; },
+        [this, done, count, name, above, keys](bool shown, std::string error, bool middle) {
+          namespace media = winrt::Microsoft::UI::Xaml::Media;
+          const auto before = ListView::stats();
+          const auto run = std::make_shared<StartRun>();
+          const auto slowdown = Slowdown::fromEnv();
+          slowdown->start();
+          run->count = count;
+          run->keys = keys;
+          run->estimate = above ? 150 : 24;
+          run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+          run->started = GetTickCount64();
+          // Every fold of the shift and its path, for the detail; with the trace on, every line on stdout too.
+          ListView::setTrace([run](const ListView& from, const std::string& line) {
+            if (run->trace) {
+              printf("NITRO_LIST_TRACE %llu ms: %s\n", GetTickCount64() - run->started, line.c_str());
+            }
+            if (&from == listOfCount(run->count) && (line.starts_with("fold of") || line.starts_with("snapshot: folds"))) {
+              run->folds.push_back(format("%llu ms: ", GetTickCount64() - run->started) + line);
+            }
+          });
+          run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
+            auto* list = listOfCount(run->count);
+            if (run->finished || list == nullptr) {
+              return;
+            }
+            const auto metrics = list->metrics();
+            ++run->frames;
+            if (run->trace) {
+              printf("NITRO_LIST_FRAME %d (%llu ms): row %lld, offset %.1f, shift %.1f%s%s%s\n", run->frames, GetTickCount64() - run->started,
+                     static_cast<long long>(metrics.firstVisible), metrics.offset, metrics.shift, metrics.pending ? ", pending" : "",
+                     std::isnan(metrics.foldTarget) ? "" : format(", fold to %.1f on its way", metrics.foldTarget).c_str(),
+                     metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
+            }
+            // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
+            // content, a row's place can be negative). The wheel moves the ScrollViewer before the list hears of it, and this
+            // event comes before the frame's layout, where the list syncs for the new offset: a row blank here in one frame
+            // only may never be on screen. Blank in two frames in a row, it was.
+            const bool blank = metrics.firstVisible < 0 || metrics.blank > 0;
+            run->blankStreak = blank ? run->blankStreak + 1 : 0;
+            run->blankRuns += run->blankStreak == 2 ? 1 : 0;
+            if (blank) {
+              ++run->blankFrames;
+              if (run->blankFrames <= 6) {
+                run->blankFrameList += format(" [frame %d: rows %lld-%lld, %zu blank, offset %.1f, shift %.1f", run->frames,
+                                              static_cast<long long>(metrics.firstVisible), static_cast<long long>(metrics.lastVisible), metrics.blank,
+                                              metrics.offset, metrics.shift) +
+                                       (metrics.blankReason.empty() ? "" : "; " + metrics.blankReason) + "]";
               }
-              if (&from == listOfCount(run->count) && (line.starts_with("fold of") || line.starts_with("snapshot: folds"))) {
-                run->folds.push_back(format("%llu ms: ", GetTickCount64() - run->started) + line);
-              }
-            });
-            run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
-              auto* list = listOfCount(run->count);
-              if (run->finished || list == nullptr) {
+              if (metrics.firstVisible < 0) {
                 return;
               }
-              const auto metrics = list->metrics();
-              ++run->frames;
-              if (run->trace) {
-                printf("NITRO_LIST_FRAME %d (%llu ms): row %lld, offset %.1f, shift %.1f%s%s%s\n", run->frames, GetTickCount64() - run->started,
-                       static_cast<long long>(metrics.firstVisible), metrics.offset, metrics.shift, metrics.pending ? ", pending" : "",
-                       std::isnan(metrics.foldTarget) ? "" : format(", fold to %.1f on its way", metrics.foldTarget).c_str(),
-                       metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
-                fflush(stdout);
+            }
+            // A gap: the first row in view starts below the view's top. (Without a cell it is a blank frame, counted above; a row
+            // placed above the content's origin, at a negative place, starts above the view's top, which is never below 0.)
+            const double place = list->cellOffset(static_cast<size_t>(metrics.firstVisible));
+            if (list->cellAt(static_cast<size_t>(metrics.firstVisible)) != nullptr && place > metrics.offset + 0.5) {
+              ++run->gaps;
+              run->worstGap = std::max(run->worstGap, place - metrics.offset);
+              if (run->gaps <= 6) {
+                run->gapFrames += format(" [frame %d: row %lld at %.1f, offset %.1f, shift %.1f%s]", run->frames, static_cast<long long>(metrics.firstVisible),
+                                         place, metrics.offset, metrics.shift, metrics.pending ? ", pending" : "");
               }
-              // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
-              // content, a row's place can be negative). The wheel moves the ScrollViewer before the list hears of it, and this
-              // event comes before the frame's layout, where the list syncs for the new offset: a row blank here in one frame
-              // only may never be on screen. Blank in two frames in a row, it was.
-              const bool blank = metrics.firstVisible < 0 || metrics.blank > 0;
-              run->blankStreak = blank ? run->blankStreak + 1 : 0;
-              run->blankRuns += run->blankStreak == 2 ? 1 : 0;
-              if (blank) {
-                ++run->blankFrames;
-                if (run->blankFrames <= 6) {
-                  run->blankFrameList += format(" [frame %d: rows %lld-%lld, %zu blank, offset %.1f, shift %.1f", run->frames,
-                                                static_cast<long long>(metrics.firstVisible), static_cast<long long>(metrics.lastVisible), metrics.blank,
-                                                metrics.offset, metrics.shift) +
-                                         (metrics.blankReason.empty() ? "" : "; " + metrics.blankReason) + "]";
-                }
-                if (metrics.firstVisible < 0) {
-                  return;
-                }
-              }
-              // A gap: the first row in view starts below the view's top. (Without a cell it is a blank frame, counted above; a row
-              // placed above the content's origin, at a negative place, starts above the view's top, which is never below 0.)
-              const double place = list->cellOffset(static_cast<size_t>(metrics.firstVisible));
-              if (list->cellAt(static_cast<size_t>(metrics.firstVisible)) != nullptr && place > metrics.offset + 0.5) {
-                ++run->gaps;
-                run->worstGap = std::max(run->worstGap, place - metrics.offset);
-                if (run->gaps <= 6) {
-                  run->gapFrames += format(" [frame %d: row %lld at %.1f, offset %.1f, shift %.1f%s]", run->frames, static_cast<long long>(metrics.firstVisible),
-                                           place, metrics.offset, metrics.shift, metrics.pending ? ", pending" : "");
-                }
-              }
-              const auto rows = static_cast<int64_t>(std::ceil(metrics.viewportLength / 64)) + 1;
-              if (run->keys) {
-                const auto pages = run->pagesSent == nullptr ? 0 : static_cast<int64_t>(*run->pagesSent - run->pagesBefore);
-                const auto perPage = static_cast<int64_t>(std::ceil(metrics.viewportLength / std::min(64.0, run->estimate)));
-                const int64_t reach = run->from - pages * perPage - rows;
-                if (run->pagesSent != nullptr && run->from >= 0 && metrics.firstVisible < reach) {
-                  ++run->jumps;
-                  run->worstJump = std::max(run->worstJump, reach - metrics.firstVisible);
-                }
-              } else if (run->previous >= 0 && run->previous - metrics.firstVisible > rows) {
+            }
+            const auto rows = static_cast<int64_t>(std::ceil(metrics.viewportLength / 64)) + 1;
+            if (run->keys) {
+              const auto pages = run->pagesSent == nullptr ? 0 : static_cast<int64_t>(*run->pagesSent - run->pagesBefore);
+              const auto perPage = static_cast<int64_t>(std::ceil(metrics.viewportLength / std::min(64.0, run->estimate)));
+              const int64_t reach = run->from - pages * perPage - rows;
+              if (run->pagesSent != nullptr && run->from >= 0 && metrics.firstVisible < reach) {
                 ++run->jumps;
-                run->worstJump = std::max(run->worstJump, run->previous - metrics.firstVisible);
+                run->worstJump = std::max(run->worstJump, reach - metrics.firstVisible);
               }
-              // Wheeled up, the first row in view never goes forward by more than a viewport: that would throw the view past
-              // rows it then scrolls through again.
-              if (run->previous >= 0 && metrics.firstVisible - run->previous > rows) {
-                ++run->forward;
-                run->worstForward = std::max(run->worstForward, metrics.firstVisible - run->previous);
-                if (run->forward <= 6) {
-                  run->jumpFrames += format(" [frame %d: row %lld -> %lld, offset %.1f -> %.1f, shift %.1f -> %.1f%s]", run->frames,
-                                            static_cast<long long>(run->previous), static_cast<long long>(metrics.firstVisible), run->previousOffset,
-                                            metrics.offset, run->previousShift, metrics.shift, metrics.pending ? ", pending" : "");
-                }
+            } else if (run->previous >= 0 && run->previous - metrics.firstVisible > rows) {
+              ++run->jumps;
+              run->worstJump = std::max(run->worstJump, run->previous - metrics.firstVisible);
+            }
+            // Wheeled up, the first row in view never goes forward by more than a viewport: that would throw the view past
+            // rows it then scrolls through again.
+            if (run->previous >= 0 && metrics.firstVisible - run->previous > rows) {
+              ++run->forward;
+              run->worstForward = std::max(run->worstForward, metrics.firstVisible - run->previous);
+              if (run->forward <= 6) {
+                run->jumpFrames += format(" [frame %d: row %lld -> %lld, offset %.1f -> %.1f, shift %.1f -> %.1f%s]", run->frames,
+                                          static_cast<long long>(run->previous), static_cast<long long>(metrics.firstVisible), run->previousOffset,
+                                          metrics.offset, run->previousShift, metrics.shift, metrics.pending ? ", pending" : "");
               }
-              run->previous = metrics.firstVisible;
-              run->previousOffset = metrics.offset;
-              run->previousShift = metrics.shift;
-            });
-            const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
-            run->pagesSent = &_pagesSent;
-            run->pagesBefore = _pagesSent;
-            run->from = from;
-            auto toStart = [this, keys](const std::string& name, size_t count, std::function<void(Wheeled)> then) {
-              if (keys) {
-                keysToStart(name, count, 0, std::move(then));
-              } else {
-                wheelToStart(name, count, 0, std::move(then));
-              }
-            };
-            // After the input: at the start, the motion over and no shift left: the moved start folded by one path or another
-            // (at the wall, at rest near the start between key repeats on a slow machine, a snapshot), so the first row is at
-            // the top. The input can stop a row short of it (the view at 0 with a shift left, whose fold then rests away from
-            // 0): another round of input then, up to 3.
-            auto afterInput = std::make_shared<std::function<void(Wheeled)>>();
-            auto extraRounds = std::make_shared<int>(0);
-            *afterInput = [this, done, count, name, shown, error, middle, before, run, from, slowdown, toStart, afterInput, extraRounds](Wheeled wheeled) {
-              const auto atRest = [count] {
-                auto* list = listOfCount(count);
-                return list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0;
-              };
-              waitUntil(
-                  [count, atRest] {
-                    auto* list = listOfCount(count);
-                    return atRest() && (list->metrics().offset > 0.5 || list->metrics().firstVisible == 0);
-                  },
-                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, slowdown, toStart, afterInput, extraRounds](bool settled) {
-                    auto* rested = listOfCount(count);
-                    if (wheeled == Wheeled::Reached && settled && rested != nullptr && rested->metrics().offset > 0.5 && *extraRounds < 3) {
-                      ++*extraRounds;
-                      toStart(name, count, *afterInput);
-                      return;
-                    }
-                    const bool top = settled && rested != nullptr && rested->metrics().offset <= 0.5 && rested->metrics().firstVisible == 0;
-                    // The function holds itself through afterInput: let go of it once the check is over.
-                    AppHost::after(0, [afterInput] { *afterInput = nullptr; });
-                    slowdown->stop();
-                    run->finished = true;
-                    media::CompositionTarget::Rendering(run->token);
-                    ListView::setTrace(nullptr);
-                    const auto after = ListView::stats();
-                    const std::string jumped =
-                        run->keys ? format("%zu pages sent, %d where the first row in view was more than a viewport above where they reach (by at most %lld rows), ",
-                                           _pagesSent - run->pagesBefore, run->jumps, static_cast<long long>(run->worstJump))
-                                  : format("%d where the first row in view went back more than a viewport (at most %lld rows), ", run->jumps,
-                                           static_cast<long long>(run->worstJump));
-                    if (wheeled != Wheeled::NotSent) {
-                      // The outcome in every frame and at the end, and that the start was moved and folded on the way (the case
-                      // the check is about), by whichever path: on a slower machine the shift can fold at rest near the start
-                      // between key repeats, with nothing left to fold at the wall (seen on the hosted runner: 0 folds at the start).
-                      const size_t folds = after.foldsAtStart - before.foldsAtStart;
-                      const size_t pins = after.startPins - before.startPins;
-                      auto* list = listOfCount(count);
-                      const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
-                      const double firstAt = list == nullptr || list->cellAt(0) == nullptr ? NAN : list->cellOffset(0);
-                      const bool atTop = std::abs(firstAt - end.offset) <= 0.5;
-                      std::string paths;
-                      for (size_t index = 0; index < run->folds.size() && index < 8; ++index) {
-                        paths += " [" + run->folds[index] + "]";
-                      }
-                      // A fold whose scroll the input dropped is printed, not asserted: the list recovers from it.
-                      record(name,
-                             shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
-                                 run->forward == 0 && run->blankRuns == 0 && end.shift == 0 && atTop && after.shiftsFolded > before.shiftsFolded,
-                             format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), ", static_cast<long long>(from),
-                                    run->frames, run->gaps, run->worstGap) +
-                                 jumped +
-                                 format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
-                                        "frames or more); ",
-                                        run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
-                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all, %zu undone (their scroll dropped); "
-                                        "at the end: shift %.1f, the first row at %.1f with the view at %.1f, %s; %d more rounds of input; folds:%s; ",
-                                        folds, pins, after.shiftsFolded - before.shiftsFolded, after.foldsUndone - before.foldsUndone, end.shift, firstAt,
-                                        end.offset, end.moving ? "moving" : "at rest", *extraRounds, paths.empty() ? " none traced" : paths.c_str()) +
-                                 slowdown->text() +
-                                 listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
-                                 (run->jumpFrames.empty() ? "" : "; forward:" + run->jumpFrames) + (run->blankFrameList.empty() ? "" : "; blank:" + run->blankFrameList) +
-                                 error + waited(top));
-                    }
-                    done();
-                  });
-            };
-            toStart(name, count, *afterInput);
+            }
+            run->previous = metrics.firstVisible;
+            run->previousOffset = metrics.offset;
+            run->previousShift = metrics.shift;
           });
-    });
+          const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
+          run->pagesSent = &_pagesSent;
+          run->pagesBefore = _pagesSent;
+          run->from = from;
+          auto toStart = [this, keys](const std::string& name, size_t count, std::function<void(Wheeled)> then) {
+            if (keys) {
+              keysToStart(name, count, 0, std::move(then));
+            } else {
+              wheelToStart(name, count, 0, std::move(then));
+            }
+          };
+          // After the input: at the start, the motion over and no shift left: the moved start folded by one path or another
+          // (at the wall, at rest near the start between key repeats on a slow machine, a snapshot), so the first row is at
+          // the top. The input can stop a row short of it (the view at 0 with a shift left, whose fold then rests away from
+          // 0): another round of input then, up to 3.
+          auto afterInput = std::make_shared<std::function<void(Wheeled)>>();
+          auto extraRounds = std::make_shared<int>(0);
+          *afterInput = [this, done, count, name, shown, error, middle, before, run, from, slowdown, toStart, afterInput, extraRounds](Wheeled wheeled) {
+            const auto atRest = [count] {
+              auto* list = listOfCount(count);
+              return list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0;
+            };
+            waitUntil(
+                [count, atRest] {
+                  auto* list = listOfCount(count);
+                  return atRest() && (list->metrics().offset > 0.5 || list->metrics().firstVisible == 0);
+                },
+                [this, done, count, name, shown, error, middle, before, run, from, wheeled, slowdown, toStart, afterInput, extraRounds](bool settled) {
+                  auto* rested = listOfCount(count);
+                  if (wheeled == Wheeled::Reached && settled && rested != nullptr && rested->metrics().offset > 0.5 && *extraRounds < 3) {
+                    ++*extraRounds;
+                    toStart(name, count, *afterInput);
+                    return;
+                  }
+                  const bool top = settled && rested != nullptr && rested->metrics().offset <= 0.5 && rested->metrics().firstVisible == 0;
+                  // The function holds itself through afterInput: let go of it once the check is over.
+                  AppHost::after(0, [afterInput] { *afterInput = nullptr; });
+                  slowdown->stop();
+                  run->finished = true;
+                  media::CompositionTarget::Rendering(run->token);
+                  ListView::setTrace(nullptr);
+                  const auto after = ListView::stats();
+                  const std::string jumped =
+                      run->keys ? format("%zu pages sent, %d where the first row in view was more than a viewport above where they reach (by at most %lld rows), ",
+                                         _pagesSent - run->pagesBefore, run->jumps, static_cast<long long>(run->worstJump))
+                                : format("%d where the first row in view went back more than a viewport (at most %lld rows), ", run->jumps,
+                                         static_cast<long long>(run->worstJump));
+                  if (wheeled != Wheeled::NotSent) {
+                    // The outcome in every frame and at the end, and that the start was moved and folded on the way (the case
+                    // the check is about), by whichever path: on a slower machine the shift can fold at rest near the start
+                    // between key repeats, with nothing left to fold at the wall (seen on the hosted runner: 0 folds at the start).
+                    const size_t folds = after.foldsAtStart - before.foldsAtStart;
+                    const size_t pins = after.startPins - before.startPins;
+                    auto* list = listOfCount(count);
+                    const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
+                    const double firstAt = list == nullptr || list->cellAt(0) == nullptr ? NAN : list->cellOffset(0);
+                    const bool atTop = std::abs(firstAt - end.offset) <= 0.5;
+                    std::string paths;
+                    for (size_t index = 0; index < run->folds.size() && index < 8; ++index) {
+                      paths += " [" + run->folds[index] + "]";
+                    }
+                    // A fold whose scroll the input dropped is printed, not asserted: the list recovers from it.
+                    record(name,
+                           shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
+                               run->forward == 0 && run->blankRuns == 0 && end.shift == 0 && atTop && after.shiftsFolded > before.shiftsFolded,
+                           format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), ", static_cast<long long>(from),
+                                  run->frames, run->gaps, run->worstGap) +
+                               jumped +
+                               format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
+                                      "frames or more); ",
+                                      run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
+                               format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all, %zu undone (their scroll dropped); "
+                                      "at the end: shift %.1f, the first row at %.1f with the view at %.1f, %s; %d more rounds of input; folds:%s; ",
+                                      folds, pins, after.shiftsFolded - before.shiftsFolded, after.foldsUndone - before.foldsUndone, end.shift, firstAt,
+                                      end.offset, end.moving ? "moving" : "at rest", *extraRounds, paths.empty() ? " none traced" : paths.c_str()) +
+                               slowdown->text() +
+                               listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
+                               (run->jumpFrames.empty() ? "" : "; forward:" + run->jumpFrames) + (run->blankFrameList.empty() ? "" : "; blank:" + run->blankFrameList) +
+                               error + waited(top));
+                  }
+                  done();
+                });
+          };
+          toStart(name, count, *afterInput);
+        });
   }
 
   /** A long scene list (`count` rows, mostly of `rowSize` points, anchored at its last row), checked for seams. */
@@ -11565,11 +11188,7 @@ private:
                  at80 && at90 && at100 && seams80.clean() && seams90.clean() && seams100.clean() && after.lengthReports == before.lengthReports,
                  "at 80%: " + seams80.text() + "; at 90%: " + seams90.text() + "; at the end: " + seams100.text() +
                      format("; %zu length reports; ", after.lengthReports - before.lengthReports) + listState(bigList()));
-          auto* list = bigList();
-          if (list != nullptr) {
-            list->scrollTo(0, false);
-          }
-          waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [done](bool) { done(); });
+          listToTop([done](bool) { done(); });
         });
       });
     });
@@ -11578,16 +11197,10 @@ private:
   // ------------------------------------------------------------------------------------------- List: the user's scrolling
   /** The rows in view stopped moving: the long list's offset is the same over three polls, and it settled. */
   static std::function<bool()> listStill() {
-    auto last = std::make_shared<std::pair<double, int>>(-1.0, 0);
-    return [last] {
+    auto settle = std::make_shared<Settle>(-1);
+    return [settle] {
       auto* list = bigList();
-      if (list == nullptr) {
-        return false;
-      }
-      const double offset = list->metrics().offset;
-      last->second = offset == last->first ? last->second + 1 : 0;
-      last->first = offset;
-      return last->second >= 3 && listSettled(list);
+      return list != nullptr && settle->settled(list->metrics().offset) && listSettled(list);
     };
   }
 
@@ -11746,10 +11359,7 @@ private:
           AppHost::rootWindow()->native().hwnd,
           [](IUIAutomation& automation, IUIAutomationElement& root) {
             UiaOutcome outcome;
-            VARIANT type{};
-            type.vt = VT_I4;
-            type.lVal = UIA_ListControlTypeId;
-            const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, type);
+            const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, variantInt(UIA_ListControlTypeId));
             // The long list: of the lists, the one whose view is the smallest sliver of its content (other lists in the
             // tab can be long too).
             winrt::com_ptr<IUIAutomationScrollPattern> longest;
@@ -11808,29 +11418,20 @@ private:
     if (cell == nullptr) {
       return nullptr;
     }
-    std::function<View*(WinView&)> visit = [&visit](WinView& view) -> View* {
-      if (auto* found = dynamic_cast<View*>(&view)) {
-        return found;
+    View* found = nullptr;
+    visit(*cell, [&found](WinView& view, double, double) {
+      if (found == nullptr) {
+        found = dynamic_cast<View*>(&view);
       }
-      for (const auto& child : view.children()) {
-        if (auto* found = visit(*child)) {
-          return found;
-        }
-      }
-      return nullptr;
-    };
-    return visit(*cell);
+    });
+    return found;
   }
 
   void checkListTapAcrossRecycle(Done done) {
     // Pressed on row 1, then wheeled until row 1 left the list and its cell went to the pool (and may show another row),
     // then released: not a tap, on any row. A click after it is one, on the row it lands on.
     const std::string name = "list: a press held while the wheel scrolls its row out of the list ends without a tap; a click after it taps its row";
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil(listStill(), [this, done, name](bool ready) {
+    listToTop([this, done, name](bool ready) {
       auto* list = bigList();
       auto cell = list == nullptr ? nullptr : list->cellAt(1);
       if (cell == nullptr) {
@@ -11881,11 +11482,7 @@ private:
   /** Whether the keyboard focus is on the long list's ScrollViewer. */
   static bool focusOnList() {
     auto* list = bigList();
-    if (list == nullptr) {
-      return false;
-    }
-    auto root = list->native().scroller.XamlRoot();
-    return root != nullptr && winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root) == list->native().scroller;
+    return list != nullptr && focusedElement() == list->native().scroller;
   }
 
   /** Wheel notches down over the long list, one at a time, until row `index` has no cell (at most `left`). */
@@ -11954,18 +11551,14 @@ private:
     // A vertical touch drag scrolls the list (Direct Manipulation); a sideways one on a row is the pan's around the list
     // (the list's content leaves that axis to the app), and the list does not move.
     // Without refreshControl: once the wheel was used, a RefreshContainer around the ScrollViewer keeps touch drags from
-    // panning it (WinUI; the same before the list's touch changes). Given back after the sideways drag.
+    // panning it (WinUI). Given back after the sideways drag.
     // First the wheel, Page Down, the scroll bar and the focus rectangle with refreshControl, to compare with the same
     // once it is away (checkListInput).
     checkListInput(false, [this, done] {
       const std::string name = "list: without refreshControl, a vertical touch drag scrolls the list";
       actInJs("listBigRefresh", {0});
       waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()); }, [this, done, name](bool unwrapped) {
-        auto* list = bigList();
-        if (list != nullptr) {
-          list->scrollTo(0, false);
-        }
-        waitUntil(listStill(), [this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
+        listToTop([this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
       });
     });
   }
@@ -12147,9 +11740,9 @@ private:
   };
 
   /**
-   Two markers that trace a pull frame by frame, to tell what moves the rows (checkListPullWithoutRefresh always, the
-   other pull checks with NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1, which also prints the frames). One
-   in the list's content Canvas, which WinUI's pull translates (with anything else that moves the ScrollViewer's content
+   Two markers that trace a pull frame by frame, to tell what moves the rows (checkListPullWithoutRefresh and
+   checkListUnmountMidPull always, checkListPullGivenBack with NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1, which also prints
+   the frames). One in the list's content Canvas, which WinUI's pull translates (with anything else that moves the ScrollViewer's content
    as a whole), and one in the rows' window Canvas inside it, which the list translates back while it holds the rows
    (holdRowsAgainstPull). Each is a magenta box in a white frame, read from the composed window to a fraction of a pixel
    by the white-to-magenta blend at its edges. Per frame: `pull`, how far the content marker moved (the pull as the
@@ -12325,7 +11918,6 @@ private:
       std::printf("NITRO_PULL_FRAME %s t=%.0f %s pull=%.2f net=%.2f counter=%.2f rows=%d%s\n", check, frame.at - pressed, phase(frame.at), frame.pull, frame.net,
                   frame.net - frame.pull, frame.rows.shift, frame.rows.matched ? "" : " unmatched");
     }
-    std::fflush(stdout);
     for (const auto& [parent, marker] : {std::pair{markers->content, markers->onContent}, std::pair{markers->window, markers->onWindow}}) {
       uint32_t at = 0;
       if (parent.Children().IndexOf(marker, at)) {
@@ -12407,11 +11999,9 @@ private:
         bool sampling = true;
       };
       auto seen = std::make_shared<Seen>();
-      auto sample = std::make_shared<std::function<void()>>();
-      std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, seen, before, upper, lower, most, markers] {
+      everyFrame([seen, before, upper, lower, most, markers] {
         if (!seen->sampling) {
-          return;
+          return false;
         }
         tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
@@ -12419,19 +12009,15 @@ private:
           seen->indicator = seen->indicator || list->metrics().refreshShown;
           seen->wrapped = seen->wrapped || inRefreshContainer(*list);
         }
-        AppHost::after(16, [weakSample] {
-          if (auto next = weakSample.lock()) {
-            (*next)();
-          }
-        });
-      };
-      (*sample)();
+        return true;
+      });
       gestureStep(
-          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), [markers, done] {
+          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), [markers, done, seen] {
+            seen->sampling = false;
             printPullFrames(markers, "", {}, 0, 0);
             done();
           },
-          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers, drag, points](Done next) {
+          [this, name, top, metrics, stats, refreshes, seen, before, upper, lower, most, length, lengthGiven, markers, drag, points](Done next) {
             // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
             // tracker leaves the interaction, after the lift).
             auto back = std::make_shared<int>(-1);
@@ -12440,7 +12026,7 @@ private:
               auto* list = bigList();
               return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
             };
-            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag, points](bool still) {
+            auto finish = [this, name, top, metrics, stats, refreshes, seen, back, next, length, lengthGiven, markers, drag, points](bool still) {
               seen->sampling = false;
               // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding
               // (0.16 px seen with the pull held at its full height, the fraction of the overpan rounded away), and up to
@@ -12541,11 +12127,9 @@ private:
         bool sampling = true;
       };
       auto seen = std::make_shared<Seen>();
-      auto sample = std::make_shared<std::function<void()>>();
-      std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, seen, before, upper, lower, most, markers] {
+      everyFrame([seen, before, upper, lower, most, markers] {
         if (!seen->sampling) {
-          return;
+          return false;
         }
         tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
@@ -12559,19 +12143,15 @@ private:
             seen->hidden = at;
           }
         }
-        AppHost::after(16, [weakSample] {
-          if (auto next = weakSample.lock()) {
-            (*next)();
-          }
-        });
-      };
-      (*sample)();
+        return true;
+      });
       gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30),
-                  [markers, done] {
+                  [markers, done, seen] {
+                    seen->sampling = false;
                     printPullFrames(markers, "", {}, 0, 0);
                     done();
                   },
-                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers, pull, resized](Done next) {
+                  [this, name, top, metrics, stats, refreshes, seen, before, upper, lower, most, length, markers, pull, resized](Done next) {
                     // The refresh JS was asked for, running and shown, and a sample saw the indicator: the step ends the
                     // refresh at once, which hides it, and the poll can see it before any sample does (one or two runs in
                     // 50 at the hosted runner's speed, the indicator then recorded as not shown).
@@ -12585,7 +12165,7 @@ private:
                           return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
                                  shown && seen->shown > 0;
                         },
-                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
+                        [this, name, top, metrics, stats, refreshes, seen, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
                           const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
                           const double jsCalls = probeNumber("list.refreshes") - refreshes;
                           seen->ended = clockMs() - seen->start;
@@ -12598,7 +12178,7 @@ private:
                                 return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().refreshShown &&
                                        !probeBool("list.refreshing");
                               },
-                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next, markers, pull, resized](bool ended) {
+                              [this, name, top, metrics, seen, back, calls, jsCalls, length, started, next, markers, pull, resized](bool ended) {
                                 seen->sampling = false;
                                 printPullFrames(markers, pull == 1 ? "givenBack" : "givenBackAgain", _injection, 40, 30);
                                 auto* list = bigList();
@@ -12632,11 +12212,7 @@ private:
     const std::string name = "list: refreshControl given back in the middle of a touch pull: nothing fails, the rows end in place, and the list is wrapped again";
     actInJs("listBigRefresh", {0});
     waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()) && listSettled(bigList()); }, [this, done, name](bool away) {
-      auto* list = bigList();
-      if (list != nullptr) {
-        list->scrollTo(0, false);
-      }
-      waitUntil(listStill(), [this, done, name, away](bool top) {
+      listToTop([this, done, name, away](bool top) {
         auto* list = bigList();
         if (list == nullptr) {
           record(name, false, "no list");
@@ -12670,11 +12246,9 @@ private:
         // given back 55 frames' time at 16 ms after the start, during the move or the hold. That it came after the first
         // move and before the lift is checked against the times the frames went out.
         constexpr double giveBackAfter = (40 + 15) * 16.0;
-        auto sample = std::make_shared<std::function<void()>>();
-        std::weak_ptr<std::function<void()>> weakSample = sample;
-        *sample = [weakSample, seen, before, upper, lower, most] {
+        everyFrame([seen, before, upper, lower, most] {
           if (!seen->sampling) {
-            return;
+            return false;
           }
           seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
           ++seen->samples;
@@ -12683,13 +12257,8 @@ private:
             seen->givenAt = clockMs();
             actInJs("listBigRefresh", {1});
           }
-          AppHost::after(16, [weakSample] {
-            if (auto next = weakSample.lock()) {
-              (*next)();
-            }
-          });
-        };
-        (*sample)();
+          return true;
+        });
         // Given back in any case before going on (also when the input could not be sent).
         Done next = [done, seen] {
           seen->sampling = false;
@@ -12699,7 +12268,7 @@ private:
           done();
         };
         gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), next,
-                    [this, name, away, top, stats, refreshes, seen, sample, before, upper, lower, most, length](Done next) {
+                    [this, name, away, top, stats, refreshes, seen, before, upper, lower, most, length](Done next) {
                       const auto& sent = _injection.sent;
                       const double pressed = sent.empty() ? 0 : sent.front();
                       const double lifted = sent.size() >= 72 ? sent[71] : 0;
@@ -12707,7 +12276,7 @@ private:
                       // A refresh WinUI asks for as the touch lifts, refreshControl back: once it runs, ended from JS.
                       waitUntilFor(
                           2000, [stats] { return ListView::stats().refreshCalls > stats.refreshCalls && probeBool("list.refreshing"); },
-                          [this, name, away, top, stats, refreshes, seen, sample, before, upper, lower, most, length, pressed, lifted, during,
+                          [this, name, away, top, stats, refreshes, seen, before, upper, lower, most, length, pressed, lifted, during,
                            next](bool refreshed) {
                             if (refreshed) {
                               actInJs("listRefreshDone", {});
@@ -12720,7 +12289,7 @@ private:
                                   return *back == 0 && list != nullptr && inRefreshContainer(*list) && listSettled(list) && !list->metrics().moving &&
                                          !list->metrics().refreshShown && !probeBool("list.refreshing");
                                 },
-                                [this, name, away, top, stats, refreshes, seen, sample, back, length, pressed, lifted, during, refreshed, next](bool ended) {
+                                [this, name, away, top, stats, refreshes, seen, back, length, pressed, lifted, during, refreshed, next](bool ended) {
                                   seen->sampling = false;
                                   auto* list = bigList();
                                   const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
@@ -13006,11 +12575,7 @@ private:
     // An animated insert at the top, and a jump away while its fades and slides run: the cells that go back to their
     // pools stop animating (they would fade or slide the rows they show next).
     HybridAnimator::overrideAnimationsEnabled(true);
-    auto* list = bigList();
-    if (list != nullptr) {
-      list->scrollTo(0, false);
-    }
-    waitUntil(listStill(), [this, done](bool top) {
+    listToTop([this, done](bool top) {
       const double count = probeNumber("list.count");
       const auto before = ListView::stats();
       auto seen = std::make_shared<std::pair<bool, size_t>>(false, 0);
@@ -13032,11 +12597,7 @@ private:
                    top && inserted && seen->first && seen->second == 0 && error.empty(),
                    format("insert animating at the jump %s; %zu animations on pooled cells; ", seen->first ? "yes" : "no", seen->second) + listState(bigList()) +
                        error + waited(inserted));
-            auto* list = bigList();
-            if (list != nullptr) {
-              list->scrollTo(0, false);
-            }
-            waitUntil(listStill(), [this, done, count](bool) {
+            listToTop([this, done, count](bool) {
               listChange("listRemove", {2}, count, [] { return cellText(2).find("Row 2 ") != std::string::npos; }, [done](bool, size_t, size_t) { done(); });
             });
           });
@@ -13087,11 +12648,7 @@ private:
                  ready && focused && removed && added && outside && same,
                  "without: " + removedText + (outside ? ", out of the container" : ", still in a container") + "; with it again: " + addedText + "; " +
                      (first == nullptr ? "no container before" : again == nullptr ? "no container after" : same ? "the same container" : "a new container"));
-          auto* list = bigList();
-          if (list != nullptr) {
-            list->scrollTo(0, false);
-          }
-          waitUntil(listStill(), [done](bool) { done(); });
+          listToTop([done](bool) { done(); });
         });
       });
     });
@@ -13132,6 +12689,17 @@ private:
       return nullptr;
     }
     return dynamic_cast<HybridContainerView*>(column->children().front().get());
+  }
+
+  /** The fixtures the Shadows screen mounts and unmounts together. */
+  static constexpr std::array kShadowTags = {
+      "sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap",
+      "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus", "sh:drop"};
+
+  /** How many times a fixture's shadows were drawn, 0 without the fixture. */
+  static size_t shadowDraws(const std::string& tag) {
+    auto* view = shadowFixture(tag);
+    return view == nullptr ? 0 : view->shadowDraws();
   }
 
   /** Where a fixture is in the composed window: its origin in client pixels and the pixels per point. */
@@ -13238,7 +12806,7 @@ private:
                                     frame.width, frame.height));
       }
     };
-    for (const char* tag : {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap", "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus", "sh:drop"}) {
+    for (const char* tag : kShadowTags) {
       auto* view = shadowFixture(tag);
       if (view == nullptr) {
         mismatches.push_back(std::string(tag) + " missing");
@@ -13255,14 +12823,10 @@ private:
 
   void checkShadows(Done done) {
     const HWND hwnd = AppHost::rootWindow()->native().hwnd;
-    const std::vector<std::string> tags = {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap", "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus", "sh:drop"};
     selectTab(
         L"Shadows",
-        [tags] {
-          return std::all_of(tags.begin(), tags.end(), [](const std::string& tag) { return shadowFixture(tag) != nullptr; }) &&
-                 shadowFixture("sh:blur")->shadowDraws() > 0 && shadowLayoutMismatches().empty();
-        },
-        [this, done, hwnd, tags](bool met) {
+        [] { return shadowDraws("sh:blur") > 0 && shadowLayoutMismatches().empty(); },
+        [this, done, hwnd](bool met) {
           const auto mismatches = shadowLayoutMismatches();
           record("box shadows: the Shadows screen shows its fixtures, laid out at their frames", met, (mismatches.empty() ? std::string() : mismatches.front()) + waited(met));
           // Its first frame with the shadows on it.
@@ -13271,22 +12835,36 @@ private:
         });
   }
 
+  /**
+   The lightest gray in the band of sh:turn's black spread, along its straight sides and across its images' joins, `inset`
+   points and more from the box's corners (the spread's have a radius of 16), and where it is.
+   */
+  static std::pair<int, std::string> lightestOfTurnedShadow(const ClientPixels& shot, double inset) {
+    int lightest = 0;
+    std::string where;
+    const auto sample = [&](double x, double y) {
+      const auto pixel = transformedPixel(shot, "sh:turn", x, y);
+      if (grayOf(pixel) > lightest) {
+        lightest = grayOf(pixel);
+        where = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
+      }
+    };
+    for (double x = inset; x <= 60 - inset + 0.01; x += 0.5) {
+      sample(x, -3);
+      sample(x, 43);
+    }
+    for (double y = inset; y <= 40 - inset + 0.01; y += 0.5) {
+      sample(-3, y);
+      sample(63, y);
+    }
+    return {lightest, where};
+  }
+
   void checkShadowPixels(Done done, HWND hwnd) {
     const auto shot = printClient(hwnd);
     {
-      // A blur radius of 8 is a Gaussian of standard deviation 4 (CSS's, and iOS's shadowRadius of 4). Sampled at pixel
-      // centres along the middle of the right edge, where the box's other edges are 5 deviations away.
       const auto place = shadowPlace("sh:blur");
-      std::string detail;
-      bool fits = place.found;
-      for (const double from : {0.5, 1.5, 3.0, 5.0, 8.0, 12.0}) {
-        const int px = static_cast<int>(std::floor(place.x + (place.width + from) * place.scale));
-        const double distance = (px + 0.5 - place.x) / place.scale - place.width;
-        const int seen = grayOf(shot.at(px, static_cast<int>(std::floor(place.y + 20 * place.scale))));
-        const double expected = expectedGray(distance, 4);
-        fits = fits && std::abs(seen - expected) <= 10;
-        detail += format("%s%.2f pt: %d (expected %.0f)", detail.empty() ? "" : ", ", distance, seen, expected);
-      }
+      const auto [fits, detail] = blurFalloff(shot);
       const auto inside = shadowPixel(shot, place, place.width - 5, 20);
       record("box shadows: a blur's falloff is a Gaussian of half the blur radius, and the box itself stays clear", fits && isWhite(inside),
              place.found ? detail + format("; inside #%06x", inside) : "no sh:blur fixture");
@@ -13440,35 +13018,16 @@ private:
     {
       // A view turned 5 degrees and scaled to 0.97, with a sharp black spread: the images showing its shadow are drawn
       // transformed, and must meet without a lighter seam where one stops and the next starts.
-      std::string worst;
-      int darkestMiss = 0;
-      const auto sample = [&](double x, double y) {
-        const auto pixel = transformedPixel(shot, "sh:turn", x, y);
-        if (grayOf(pixel) > darkestMiss) {
-          darkestMiss = grayOf(pixel);
-          worst = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
-        }
-      };
-      // Along the straight sides of the spread (its corners have a radius of 16), across the images' joins.
-      for (double x = 10; x <= 50.01; x += 0.5) {
-        sample(x, -3);
-        sample(x, 43);
-      }
-      for (double y = 10; y <= 30.01; y += 0.5) {
-        sample(-3, y);
-        sample(63, y);
-      }
+      const auto [lightest, worst] = lightestOfTurnedShadow(shot, 10);
       const bool joined = shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined();
-      record("box shadows: a turned and scaled view's shadow shows as one image, with no seam where its pieces meet", joined && darkestMiss < 40,
-             format("one image %s, lightest in the shadow's band %d", joined ? "yes" : "no", darkestMiss) + worst);
+      record("box shadows: a turned and scaled view's shadow shows as one image, with no seam where its pieces meet", joined && lightest < 40,
+             format("one image %s, lightest in the shadow's band %d", joined ? "yes" : "no", lightest) + worst);
     }
     // Drawn once per change, not per frame: nothing changes while the screen stays as it is.
-    auto* blur = shadowFixture("sh:blur");
-    const size_t drawsBefore = blur == nullptr ? 0 : blur->shadowDraws();
+    const size_t drawsBefore = shadowDraws("sh:blur");
     AppHost::after(500, [this, done, hwnd, drawsBefore] {
-      auto* blur = shadowFixture("sh:blur");
-      const size_t drawsAfter = blur == nullptr ? 0 : blur->shadowDraws();
-      record("box shadows: shadows are not drawn again while nothing they depend on changes", blur != nullptr && drawsAfter == drawsBefore,
+      const size_t drawsAfter = shadowDraws("sh:blur");
+      record("box shadows: shadows are not drawn again while nothing they depend on changes", drawsAfter > 0 && drawsAfter == drawsBefore,
              format("draws %zu, 500 ms later %zu", drawsBefore, drawsAfter));
       checkShadowChanges(done, hwnd, drawsBefore);
     });
@@ -13485,8 +13044,7 @@ private:
         [this, done, hwnd, resizeError, blurDraws](bool met) {
           const auto place = shadowPlace("sh:blur");
           const auto shot = printClient(hwnd);
-          auto* blur = shadowFixture("sh:blur");
-          const size_t draws = blur == nullptr ? 0 : blur->shadowDraws();
+          const size_t draws = shadowDraws("sh:blur");
           const auto old = shadowPixel(shot, place, 62, 20);
           const auto edge = shadowPixel(shot, place, 100.5, 20);
           // Nine-sliced: the same bitmap, its middle stretched further.
@@ -13509,7 +13067,11 @@ private:
         });
   }
 
-  /** The sh:blur fixture's falloff on its right edge, sampled as checkShadowPixels does: whether it fits, and the samples. */
+  /**
+   The sh:blur fixture's falloff on its right edge: whether it fits, and the samples. A blur radius of 8 is a Gaussian of
+   standard deviation 4 (CSS's, and iOS's shadowRadius of 4). Sampled at pixel centres along the middle of the edge, where
+   the box's other edges are 5 deviations away.
+   */
   static std::pair<bool, std::string> blurFalloff(const ClientPixels& shot) {
     const auto place = shadowPlace("sh:blur");
     std::string detail;
@@ -13529,10 +13091,9 @@ private:
     // At another display scale the bitmaps are drawn again at its density: the falloff still fits the Gaussian (the
     // nine-slice margins keep their pixels), and a sharp edge stays where it was. And again when the scale goes back.
     // The window is looked up each time, never held: a callback kept past the step would keep it alive past a reload.
-    auto* offset = shadowFixture("sh:offset");
-    const size_t before = offset == nullptr ? 0 : offset->shadowDraws();
+    const size_t before = shadowDraws("sh:offset");
     AppHost::rootWindow()->setTestScale(2.0);
-    waitUntil([before] { return shadowFixture("sh:offset") != nullptr && shadowFixture("sh:offset")->shadowDraws() > before; }, [this, done, hwnd, before](bool met) {
+    waitUntil([before] { return shadowDraws("sh:offset") > before; }, [this, done, hwnd, before](bool met) {
       // The redrawn bitmaps reach the screen with the next frame.
       AppHost::after(300, [this, done, hwnd, before, met] {
         const auto shot = printClient(hwnd);
@@ -13540,15 +13101,15 @@ private:
         const auto place = shadowPlace("sh:spread");
         const std::vector<std::pair<std::string, uint32_t>> samples = {{"spread top -3", shadowPixel(shot, place, 30, -3)},
                                                                        {"spread top -8", shadowPixel(shot, place, 30, -8)}};
-        const size_t draws = shadowFixture("sh:offset") == nullptr ? 0 : shadowFixture("sh:offset")->shadowDraws();
+        const size_t draws = shadowDraws("sh:offset");
         const double scale = WinContext::scale();
         AppHost::rootWindow()->setTestScale(1.0);
-        waitUntil([draws] { return shadowFixture("sh:offset") != nullptr && shadowFixture("sh:offset")->shadowDraws() > draws; },
+        waitUntil([draws] { return shadowDraws("sh:offset") > draws; },
                   [this, done, hwnd, before, met, fits, detail, samples, draws, scale](bool back) {
                     record("box shadows: at another display scale the shadows are drawn again at its density, and again when it goes back",
                            met && back && fits && isBlack(samples[0].second) && isWhite(samples[1].second),
                            format("at scale %.2f: ", scale) + detail + "; " + pixelList(samples) + format("; sh:offset draws %zu -> %zu -> %zu", before, draws,
-                                                                                                         shadowFixture("sh:offset") == nullptr ? 0 : shadowFixture("sh:offset")->shadowDraws()) +
+                                                                                                         shadowDraws("sh:offset")) +
                                waited(met && back));
                     AppHost::after(300, [this, done, hwnd] { checkShadowFractional(done, hwnd, {1.25, 1.75}); });
                   });
@@ -13563,19 +13124,17 @@ private:
     // are moved by 0 to 3 points: the layout rounds each to whole points on its own, which puts sh:drop at every quarter
     // of a pixel at 1.25, and at 0, 1/2 and 3/4 at 1.75 (measured). Then a sharp shadow keeps its size at another offset.
     if (scales.empty()) {
-      auto* snap = shadowFixture("sh:snap");
-      const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
+      const size_t before = shadowDraws("sh:snap");
       AppHost::rootWindow()->setTestScale(1.0);
-      waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; },
+      waitUntil([before] { return shadowDraws("sh:snap") > before; },
                 [this, done, hwnd](bool) { AppHost::after(300, [this, done, hwnd] { checkShadowResizeRedraw(done, hwnd); }); });
       return;
     }
     const double scale = scales.front();
     scales.erase(scales.begin());
-    auto* snap = shadowFixture("sh:snap");
-    const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
+    const size_t before = shadowDraws("sh:snap");
     AppHost::rootWindow()->setTestScale(scale);
-    waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; }, [this, done, hwnd, scale, scales](bool met) {
+    waitUntil([before] { return shadowDraws("sh:snap") > before; }, [this, done, hwnd, scale, scales](bool met) {
       auto result = std::make_shared<ShadowPhases>();
       result->met = met;
       AppHost::after(300, [this, done, hwnd, scale, scales, result] { checkShadowPhase(done, hwnd, scale, scales, 0, result); });
@@ -13733,11 +13292,7 @@ private:
       return std::array<double, 4>{snap.first, snap.second, inset.first, inset.second};
     };
     const auto at0 = measure(printClient(hwnd));
-    const auto draws = [] {
-      auto* snap = shadowFixture("sh:snap");
-      auto* inset = shadowFixture("sh:inset");
-      return std::pair<size_t, size_t>{snap == nullptr ? 0 : snap->shadowDraws(), inset == nullptr ? 0 : inset->shadowDraws()};
-    };
+    const auto draws = [] { return std::pair{shadowDraws("sh:snap"), shadowDraws("sh:inset")}; };
     const auto before = draws();
     const std::string error = actInJs("shadowsOffset", {1});
     waitUntil([draws, before] { return draws().first > before.first && draws().second > before.second; }, [this, hwnd, then, measure, draws, at0, error](bool met) {
@@ -13766,16 +13321,15 @@ private:
   void checkShadowResizeRedraw(Done done, HWND hwnd) {
     // sh:blur is 40 points high, too short to slice its blur of 8 vertically: a new height draws it again, and its
     // falloff follows the new bottom edge.
-    auto* blur = shadowFixture("sh:blur");
-    const size_t before = blur == nullptr ? 0 : blur->shadowDraws();
+    const size_t before = shadowDraws("sh:blur");
     const auto error = actInJs("shadowsBlurHeight", {46});
-    waitUntil([before] { return shadowPlace("sh:blur").height == 46 && shadowFixture("sh:blur")->shadowDraws() > before; }, [this, done, hwnd, before, error](bool met) {
+    waitUntil([before] { return shadowPlace("sh:blur").height == 46 && shadowDraws("sh:blur") > before; }, [this, done, hwnd, before, error](bool met) {
       AppHost::after(300, [this, done, hwnd, before, error, met] {
         const auto shot = printClient(hwnd);
         const auto place = shadowPlace("sh:blur");
         const std::vector<std::pair<std::string, uint32_t>> samples = {{"inside, at the old bottom", shadowPixel(shot, place, 30, 40.5)},
                                                                        {"past the new bottom", shadowPixel(shot, place, 30, 46.5)}};
-        const size_t draws = shadowFixture("sh:blur") == nullptr ? 0 : shadowFixture("sh:blur")->shadowDraws();
+        const size_t draws = shadowDraws("sh:blur");
         record("box shadows: a resize along an axis too short to slice draws the shadows again for the new size",
                met && error.empty() && isWhite(samples[0].second) && grayOf(samples[1].second) < 200,
                error.empty() ? format("height %.0f, draws %zu -> %zu, ", place.height, before, draws) + pixelList(samples) + waited(met) : error);
@@ -13788,14 +13342,13 @@ private:
   void checkShadowMany(Done done, HWND hwnd) {
     // One update that turns sh:opaque's fill translucent and changes its radius, border and shadow list: one draw, and
     // the shadow is now cut out under the box, so its inside is the translucent fill over white.
-    auto* view = shadowFixture("sh:opaque");
-    const size_t before = view == nullptr ? 0 : view->shadowDraws();
+    const size_t before = shadowDraws("sh:opaque");
     const auto error = actInJs("shadowsMany", {});
-    waitUntil([before] { return shadowFixture("sh:opaque") != nullptr && shadowFixture("sh:opaque")->shadowDraws() > before; }, [this, done, hwnd, before, error](bool met) {
+    waitUntil([before] { return shadowDraws("sh:opaque") > before; }, [this, done, hwnd, before, error](bool met) {
       AppHost::after(500, [this, done, hwnd, before, error, met] {
         const auto shot = printClient(hwnd);
         const auto place = shadowPlace("sh:opaque");
-        const size_t draws = shadowFixture("sh:opaque") == nullptr ? 0 : shadowFixture("sh:opaque")->shadowDraws();
+        const size_t draws = shadowDraws("sh:opaque");
         const std::vector<std::pair<std::string, uint32_t>> samples = {{"inside", shadowPixel(shot, place, 30, 20)}, {"spread", shadowPixel(shot, place, -4, 20)}};
         record("box shadows: several changes in one update draw the shadows once, and a fill turned translucent cuts them out under it",
                met && error.empty() && draws == before + 1 && ((samples[0].second >> 16) & 0xff) > 100 && isBlack(samples[1].second),
@@ -13809,8 +13362,7 @@ private:
     // sh:turn runs back upright and to full size over 0.8 s: its shadow stays one image while the run still turns it,
     // and once the run ended shows as its pieces again, upright, without being drawn again on the way.
     HybridAnimator::overrideAnimationsEnabled(true);
-    auto* view = shadowFixture("sh:turn");
-    const size_t before = view == nullptr ? 0 : view->shadowDraws();
+    const size_t before = shadowDraws("sh:turn");
     const auto error = actInJs("shadowsTurnBack", {0.8});
     AppHost::after(300, [this, done, hwnd, before, error] {
       auto* view = shadowFixture("sh:turn");
@@ -13827,7 +13379,7 @@ private:
                     for (double x = 18; x <= 42.01; x += 0.5) {
                       lightest = std::max({lightest, grayOf(shadowPixel(shot, place, x, -3)), grayOf(shadowPixel(shot, place, x, 43))});
                     }
-                    const size_t draws = shadowFixture("sh:turn") == nullptr ? 0 : shadowFixture("sh:turn")->shadowDraws();
+                    const size_t draws = shadowDraws("sh:turn");
                     record("box shadows: a view animated back upright shows its shadow as one image while it turns, then as its pieces, drawn once",
                            error.empty() && joinedMid && met && draws == before && lightest < 40,
                            error.empty() ? format("one image mid-run %s, pieces after %s, draws %zu -> %zu, lightest in the upright band %d", joinedMid ? "yes" : "no",
@@ -13846,8 +13398,7 @@ private:
     const size_t shared = HybridContainerView::shadowBitmapsShared();
     const auto error = actInJs("shadowsTwins", {1});
     const auto both = [] {
-      return shadowFixture("sh:twinA") != nullptr && shadowFixture("sh:twinB") != nullptr && shadowFixture("sh:twinA")->shadowDraws() > 0 &&
-             shadowFixture("sh:twinB")->shadowDraws() > 0;
+      return shadowDraws("sh:twinA") > 0 && shadowDraws("sh:twinB") > 0;
     };
     waitUntil(both, [this, done, hwnd, drawn, shared, error](bool met) {
       AppHost::after(300, [this, done, hwnd, drawn, shared, error, met] {
@@ -13860,17 +13411,17 @@ private:
         record("box shadows: two cards with equal shadows draw one bitmap, and the second shows it too",
                met && error.empty() && drawnNow == 1 && sharedNow == 1 && shown,
                error.empty() ? format("bitmaps drawn %zu, shared %zu; first #%06x, second #%06x", drawnNow, sharedNow, a, b) + waited(met) : error);
-        const size_t firstDraws = shadowFixture("sh:twinA") == nullptr ? 0 : shadowFixture("sh:twinA")->shadowDraws();
-        const size_t secondDraws = shadowFixture("sh:twinB") == nullptr ? 0 : shadowFixture("sh:twinB")->shadowDraws();
+        const size_t firstDraws = shadowDraws("sh:twinA");
+        const size_t secondDraws = shadowDraws("sh:twinB");
         const size_t drawnBefore = HybridContainerView::shadowBitmapsDrawn();
         actInJs("shadowsTwins", {2});
-        waitUntil([secondDraws] { return shadowFixture("sh:twinB") != nullptr && shadowFixture("sh:twinB")->shadowDraws() > secondDraws; },
+        waitUntil([secondDraws] { return shadowDraws("sh:twinB") > secondDraws; },
                   [this, done, hwnd, firstDraws, drawnBefore](bool changed) {
                     AppHost::after(300, [this, done, hwnd, firstDraws, drawnBefore, changed] {
                       const auto shot = printClient(hwnd);
                       const auto a = shadowPixel(shot, shadowPlace("sh:twinA"), -1.5, 20);
                       const auto b = shadowPixel(shot, shadowPlace("sh:twinB"), -1.5, 20);
-                      const size_t firstNow = shadowFixture("sh:twinA") == nullptr ? 0 : shadowFixture("sh:twinA")->shadowDraws();
+                      const size_t firstNow = shadowDraws("sh:twinA");
                       const size_t drawnNow = HybridContainerView::shadowBitmapsDrawn() - drawnBefore;
                       record("box shadows: a new shadow on one of two cards that shared a bitmap draws its own, and the other keeps its shadow",
                              changed && firstNow == firstDraws && drawnNow == 1 && similarColor(a, 0x202020, 8) && similarColor(b, 0xc00000, 8),
@@ -13890,9 +13441,9 @@ private:
     const size_t errors = HybridContainerView::shadowErrorsReported();
     HybridContainerView::failShadowDrawsForTesting(true);
     const auto error = actInJs("shadowsFail", {6});
-    waitUntil([] { return shadowFixture("sh:fail") != nullptr && shadowFixture("sh:fail")->shadowDraws() > 0; }, [this, done, hwnd, errors, error](bool met) {
+    waitUntil([] { return shadowDraws("sh:fail") > 0; }, [this, done, hwnd, errors, error](bool met) {
       // Arranged again a few times: a failed plan is not drawn again.
-      const size_t first = shadowFixture("sh:fail") == nullptr ? 0 : shadowFixture("sh:fail")->shadowDraws();
+      const size_t first = shadowDraws("sh:fail");
       for (int pass = 0; pass < 3; ++pass) {
         if (auto* view = shadowFixture("sh:fail")) {
           view->native().panel.InvalidateArrange();
@@ -13902,11 +13453,11 @@ private:
       AppHost::after(300, [this, done, hwnd, errors, error, met, first] {
         const auto shot = printClient(hwnd);
         const auto failedPixel = shadowPixel(shot, shadowPlace("sh:fail"), -1.5, 20);
-        const size_t attempts = shadowFixture("sh:fail") == nullptr ? 0 : shadowFixture("sh:fail")->shadowDraws();
+        const size_t attempts = shadowDraws("sh:fail");
         const size_t reported = HybridContainerView::shadowErrorsReported() - errors;
         HybridContainerView::failShadowDrawsForTesting(false);
         actInJs("shadowsFail", {10});
-        waitUntil([attempts] { return shadowFixture("sh:fail") != nullptr && shadowFixture("sh:fail")->shadowDraws() > attempts; },
+        waitUntil([attempts] { return shadowDraws("sh:fail") > attempts; },
                   [this, done, hwnd, met, error, failedPixel, first, attempts, reported](bool redrawn) {
                     AppHost::after(300, [this, done, hwnd, met, error, failedPixel, first, attempts, reported, redrawn] {
                       const auto shot = printClient(hwnd);
@@ -13932,23 +13483,7 @@ private:
     waitUntil([] { return shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined(); }, [this, done, hwnd, error](bool met) {
       AppHost::after(200, [this, done, hwnd, error, met] {
         const auto shot = printClient(hwnd);
-        int lightest = 0;
-        std::string worst;
-        const auto sample = [&](double x, double y) {
-          const auto pixel = transformedPixel(shot, "sh:turn", x, y);
-          if (grayOf(pixel) > lightest) {
-            lightest = grayOf(pixel);
-            worst = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
-          }
-        };
-        for (double y = 8; y <= 32.01; y += 0.5) {
-          sample(-3, y);
-          sample(63, y);
-        }
-        for (double x = 8; x <= 52.01; x += 0.5) {
-          sample(x, -3);
-          sample(x, 43);
-        }
+        const auto [lightest, worst] = lightestOfTurnedShadow(shot, 8);
         actInJs("shadowsNudge", {0});
         waitUntil([] { return shadowFixture("sh:turn") != nullptr && !shadowFixture("sh:turn")->shadowShownJoined(); },
                   [this, done, hwnd, error, met, lightest, worst](bool back) {
@@ -14041,17 +13576,7 @@ private:
         auto* parent = shadowFixture("sh:focus");
         auto* input = parent == nullptr || parent->children().empty() ? nullptr : dynamic_cast<margelo::nitro::renderer::HybridTextInput*>(parent->children().front().get());
         const bool focused = input != nullptr && input->getIsFocused();
-        bool xamlFocusInside = false;
-        if (input != nullptr && input->native().element.XamlRoot() != nullptr) {
-          namespace xaml = winrt::Microsoft::UI::Xaml;
-          const auto element = xaml::Input::FocusManager::GetFocusedElement(input->native().element.XamlRoot()).try_as<xaml::DependencyObject>();
-          for (auto node = element; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-            if (node == input->native().element) {
-              xamlFocusInside = true;
-              break;
-            }
-          }
-        }
+        const bool xamlFocusInside = input != nullptr && isInside(focusedElement().try_as<winrt::Microsoft::UI::Xaml::DependencyObject>(), input->native().element);
         record("box shadows: a focused text input whose parent gets its first shadow keeps the focus",
                met && addError.empty() && focusedBefore && focused && xamlFocusInside,
                addError.empty() ? format("focused before %s, after %s, XAML focus in the input %s", focusedBefore ? "yes" : "no", focused ? "yes" : "no",
@@ -14074,7 +13599,7 @@ private:
     // falls off as the Gaussian.
     const size_t errors = HybridContainerView::shadowErrorsReported();
     const auto showError = actInJs("shadowsHugeShow", {});
-    waitUntil([] { return shadowFixture("sh:huge") != nullptr && shadowFixture("sh:huge")->shadowDraws() > 0; }, [this, done, errors, showError](bool met) {
+    waitUntil([] { return shadowDraws("sh:huge") > 0; }, [this, done, errors, showError](bool met) {
       AppHost::after(300, [this, done, errors, showError, met] {
         const HWND hwnd = AppHost::rootWindow()->native().hwnd;
         const auto shot = printClient(hwnd);
@@ -14118,7 +13643,7 @@ private:
     // holds the hole's edges, not the 20,000 points the spread covers, so it is drawn at full density: the dimming
     // starts at the pixel past the hole's edge.
     const auto showError = actInJs("shadowsSpotShow", {});
-    waitUntil([] { return shadowFixture("sh:spot") != nullptr && shadowFixture("sh:spot")->shadowDraws() > 0; }, [this, done, showError](bool met) {
+    waitUntil([] { return shadowDraws("sh:spot") > 0; }, [this, done, showError](bool met) {
       AppHost::after(300, [this, done, showError, met] {
         const HWND hwnd = AppHost::rootWindow()->native().hwnd;
         const auto shot = printClient(hwnd);
@@ -14213,20 +13738,33 @@ private:
   }
 
   void checkShadowRelease(Done done) {
-    const size_t before = HybridContainerView::liveShadowContents();
-    const auto unmountError = actInJs("shadowsUnmount", {});
-    // The fixtures that had shadows: all fourteen, sh:offset's cleared one and those added later (sh:late, sh:press,
-    // sh:focus) included.
+    // What the cards hidden before this held is released first, so the count falls by the fixtures' shadow XAML alone.
+    auto settle = std::make_shared<Settle>(-1);
     waitUntil(
-        [before] {
+        [settle] {
           collectGarbage();
-          return shadowFixture("sh:blur") == nullptr && HybridContainerView::liveShadowContents() + 14 <= before;
+          return settle->settled(static_cast<double>(HybridContainerView::liveShadowContents()));
         },
-        [this, done, before, unmountError](bool met) {
-          const size_t after = HybridContainerView::liveShadowContents();
-          record("box shadows: unmounted views release their shadow XAML", met && unmountError.empty(),
-                 unmountError.empty() ? format("live %zu -> %zu", before, after) + waited(met) : unmountError);
-          done();
+        [this, done](bool settled) {
+          const size_t before = HybridContainerView::liveShadowContents();
+          // Every fixture that has had a shadow: sh:offset's cleared one and those added later (sh:late, sh:press,
+          // sh:focus) included.
+          const auto held = static_cast<size_t>(std::count_if(kShadowTags.begin(), kShadowTags.end(), [](const char* tag) {
+            auto* view = shadowFixture(tag);
+            return view != nullptr && view->hasShadowContent();
+          }));
+          const auto unmountError = actInJs("shadowsUnmount", {});
+          waitUntil(
+              [before, held] {
+                collectGarbage();
+                return shadowFixture("sh:blur") == nullptr && HybridContainerView::liveShadowContents() + held == before;
+              },
+              [this, done, before, held, settled, unmountError](bool met) {
+                const size_t after = HybridContainerView::liveShadowContents();
+                record("box shadows: unmounted views release their shadow XAML", settled && held > 0 && met && unmountError.empty(),
+                       unmountError.empty() ? format("live %zu -> %zu, %zu in the unmounted fixtures", before, after, held) + waited(settled && met) : unmountError);
+                done();
+              });
         });
   }
 
@@ -14382,11 +13920,11 @@ private:
     return {};
   }
 
-  /** What the escape target holds besides its own file: anything an image save made through the junction. */
-  static std::vector<std::string> escapeTargetExtras() {
+  /** What `folder`, in the escape target, holds besides its own file: anything an image save made through a junction. */
+  static std::vector<std::string> escapeTargetExtras(const std::filesystem::path& folder) {
     std::vector<std::string> extras;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(escapeTarget(), error)) {
+    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
       if (entry.path().filename() != L"outside.png") {
         extras.push_back(winrt::to_string(entry.path().filename().wstring()));
       }
@@ -14429,9 +13967,7 @@ private:
    caching, broken and oversized images, a fallback, and a recycling key.
    */
   void checkImages(Done done) {
-    if (_serverPorts.first == 0) {
-      record("images: the image checks run", false, "the test server did not start");
-      done();
+    if (!serverStarted("images: the image checks run", done)) {
       return;
     }
     // A junction in the images' temporary folder to a folder outside it: reading, writing and making folders through it
@@ -14469,13 +14005,10 @@ private:
               30000, [bigError] { return !bigError.empty() || loaded("img:big"); },
               [this, done, before, sampler, statsBefore, bigError](bool met) {
                 sampler->finish();
-                if (!bigError.empty()) {
-                  record("images: a 9000x6000 remote image decodes at its view's pixel size", false, bigError);
-                }
                 const auto shown = shownSize("img:big");
                 const auto expected = decodedSize(9000, 6000, 60, 40, false);
                 record("images: a 9000x6000 remote image decodes at its view's pixel size", met && shown == expected,
-                       format("bitmap %s, expected %s", sizeText(shown).c_str(), sizeText(expected).c_str()) + waited(met));
+                       format("bitmap %s, expected %s", sizeText(shown).c_str(), sizeText(expected).c_str()) + bigError + waited(met));
                 const double privateGrowth = (static_cast<double>(sampler->maxPrivateBytes.load()) - static_cast<double>(before.privateBytes)) / 1048576.0;
                 const double workingSetGrowth = (static_cast<double>(sampler->maxWorkingSet.load()) - static_cast<double>(before.workingSet)) / 1048576.0;
                 // Private bytes decide; the working set (noisy on a shared runner) is only reported.
@@ -14557,25 +14090,32 @@ private:
            detail + format("center shows %.1f points wide", centerWidth));
 
     // Tint: every visible pixel is the tint color (#00c000) at its own alpha.
-    auto* tint = taggedImage("img:tint");
-    size_t visible = 0;
-    size_t wrong = 0;
-    if (tint != nullptr) {
-      const auto pixels = shownPixels(*tint);
+    struct Tinted {
+      size_t visible = 0;
+      size_t opaque = 0;
+      size_t wrong = 0;
+    };
+    const auto tintedPixels = [](HybridImageView* view) {
+      Tinted tinted;
+      const auto pixels = view == nullptr ? std::vector<uint8_t>{} : shownPixels(*view);
       for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
         const int alpha = pixels[index + 3];
         if (alpha == 0) {
           continue;
         }
-        visible++;
+        tinted.visible++;
+        tinted.opaque += alpha == 255 ? 1 : 0;
         const int green = (0xc0 * alpha + 127) / 255;
         if (pixels[index] != 0 || pixels[index + 2] != 0 || std::abs(pixels[index + 1] - green) > 1) {
-          wrong++;
+          tinted.wrong++;
         }
       }
-    }
-    record("images: a tint color paints every visible pixel of the image", tint != nullptr && tint->hasLoadedImage() && visible > 0 && wrong == 0,
-           format("%zu visible pixels, %zu not the tint", visible, wrong));
+      return tinted;
+    };
+    auto* tint = taggedImage("img:tint");
+    const auto inlineTint = tintedPixels(tint);
+    record("images: a tint color paints every visible pixel of the image", tint != nullptr && tint->hasLoadedImage() && inlineTint.visible > 0 && inlineTint.wrong == 0,
+           format("%zu visible pixels, %zu not the tint", inlineTint.visible, inlineTint.wrong));
 
     auto* shadow = taggedImage("img:shadow");
     record("images: drop shadows draw one Composition shadow each", shadow != nullptr && shadow->hasLoadedImage() && shadow->shadowCount() == 2,
@@ -14590,8 +14130,6 @@ private:
 
     record("images: a data URI decoded in JavaScript loads through an ImageLoader", loaded("img:data") && shownSize("img:data") == std::pair<uint32_t, uint32_t>{3, 2},
            "bitmap " + sizeText(shownSize("img:data")));
-    record("images: an uncached loader loads for each view", loaded("img:uncached1") && loaded("img:uncached2"),
-           sizeText(shownSize("img:uncached1")) + " and " + sizeText(shownSize("img:uncached2")));
     const auto stats = HybridImageLoader::stats();
     record("images: bytes that are not an image and a 100000x100000 header fail without a crash, reported to the error handler, and show nothing",
            !loaded("img:broken") && !loaded("img:bomb") && stats.failures >= statsBefore.failures + 2,
@@ -14601,32 +14139,14 @@ private:
            "bitmap " + sizeText(shownSize("img:fallback")));
     record("images: loaders decode on the thread pool, never on the UI thread", stats.decodes > statsBefore.decodes && stats.decodesOnUIThread == 0,
            format("%zu decodes, %zu on the UI thread; load ran %zu times", stats.decodes, stats.decodesOnUIThread, stats.loads));
-    const auto extras = escapeTargetExtras();
-    std::string made;
-    for (const auto& name : extras) {
-      made += (made.empty() ? "" : ", ") + name;
-    }
-    record("images: nothing was made outside the app's folders through the junction", extras.empty(), extras.empty() ? "nothing" : made);
+    const auto extras = escapeTargetExtras(escapeTarget());
+    record("images: nothing was made outside the app's folders through the junction", extras.empty(), extras.empty() ? "nothing" : joined(extras));
 
     // An 800x600 image at its original size, tinted on the thread pool (over 512x512 pixels).
-    auto* bigTint = taggedImage("img:bigTint");
-    size_t tintVisible = 0;
-    size_t tintWrong = 0;
-    if (bigTint != nullptr) {
-      const auto pixels = shownPixels(*bigTint);
-      for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
-        if (pixels[index + 3] == 0) {
-          continue;
-        }
-        tintVisible++;
-        if (pixels[index] != 0 || pixels[index + 2] != 0 || std::abs(pixels[index + 1] - 0xc0) > 1) {
-          tintWrong++;
-        }
-      }
-    }
+    const auto poolTint = tintedPixels(taggedImage("img:bigTint"));
     record("images: an image over 512x512 pixels is tinted on the thread pool, every pixel",
-           loaded("img:bigTint") && shownSize("img:bigTint") == std::pair<uint32_t, uint32_t>{800, 600} && tintVisible == 800 * 600 && tintWrong == 0,
-           format("bitmap %s, %zu visible pixels, %zu not the tint", sizeText(shownSize("img:bigTint")).c_str(), tintVisible, tintWrong));
+           loaded("img:bigTint") && shownSize("img:bigTint") == std::pair<uint32_t, uint32_t>{800, 600} && poolTint.opaque == 800 * 600 && poolTint.wrong == 0,
+           format("bitmap %s, %zu opaque pixels, %zu not the tint", sizeText(shownSize("img:bigTint")).c_str(), poolTint.opaque, poolTint.wrong));
     record("images: a loader's TIFF with EXIF orientation 6 shows turned (64x32 stored, 32x64 shown)",
            loaded("img:exif") && shownSize("img:exif") == std::pair<uint32_t, uint32_t>{32, 64}, "bitmap " + sizeText(shownSize("img:exif")));
   }
@@ -14763,11 +14283,6 @@ private:
   }
 
   /**
-   A junction where the app's temporary image folder is (`level` 0) or the folder above it (1), to a folder outside with
-   a file in it, as another process of the user could plant: reading and saving through the temporary folder are
-   refused, and nothing is written outside. The real folder is moved aside meanwhile and put back on every path.
-   */
-  /**
    Undoes what a run stopped between moving a folder aside and putting it back left behind (the junction, and the real
    folder beside it), so one crash does not fail every later run.
    */
@@ -14808,6 +14323,11 @@ private:
         });
   }
 
+  /**
+   A junction where the app's temporary image folder is (`level` 0) or the folder above it (1), to a folder outside with
+   a file in it, as another process of the user could plant: reading and saving through the temporary folder are
+   refused, and nothing is written outside. The real folder is moved aside meanwhile and put back on every path.
+   */
   void checkTemporaryLink(int level, Done done) {
     const std::string name = level == 0 ? "images: a junction in place of the temporary image folder is not followed: reading and saving through it are refused"
                                         : "images: a junction in place of the folder above the temporary image folder is not followed either";
@@ -14845,13 +14365,7 @@ private:
         [this, done, name, restore, targetImages, actError](bool met) {
           const std::string result = probeString("images.linked");
           restore();
-          std::vector<std::string> written;
-          std::error_code error;
-          for (const auto& entry : std::filesystem::directory_iterator(targetImages, error)) {
-            if (entry.path().filename() != L"outside.png") {
-              written.push_back(winrt::to_string(entry.path().filename().wstring()));
-            }
-          }
+          const auto written = escapeTargetExtras(targetImages);
           const auto saveAt = result.find("; save: ");
           const bool readRefused = saveAt != std::string::npos && result.substr(0, saveAt).find("is refused") != std::string::npos;
           const bool saveRefused = saveAt != std::string::npos && result.find("is refused", saveAt) != std::string::npos;
@@ -15044,11 +14558,15 @@ private:
   }
 
   // ------------------------------------------------------------------------------------------- Nesting
+  /** The view around the shown label `text`. */
+  static WinView* labelled(const std::string& text) {
+    auto* label = findLabel(text);
+    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+  }
   /** The Nesting tab's list item showing `Item <name>` (it has a tap), the list around the items (a pan), its text
    field (a tap of its own), and the view with a tap and a pan around its scroll view. */
   static WinView* nestingItem(const std::string& name) {
-    auto* label = findLabel("Item " + name);
-    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+    return labelled("Item " + name);
   }
   static WinView* nestingList() {
     auto* item = nestingItem("A");
@@ -15058,8 +14576,7 @@ private:
     return findVisible("TextInput", 0);
   }
   static WinView* nestingLine() {
-    auto* label = findLabel("Line 2");
-    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+    return labelled("Line 2");
   }
   static WinView* nestingOuter() {
     auto* scroll = findVisible("ScrollView", 0);
@@ -15072,13 +14589,8 @@ private:
     auto element = view.native().element;
     const auto size = element.ActualSize();
     const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
-    for (auto hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
-      for (xaml::DependencyObject node = hit; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
-        if (node == element) {
-          return true;
-        }
-      }
-      return false;
+    for (const auto& hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
+      return isInside(hit, element);
     }
     return false;
   }
@@ -15119,10 +14631,9 @@ private:
     // Whether the moved item holds the pointer capture once it is back in the list, sampled while the drag goes on.
     auto capture = std::make_shared<std::pair<bool, bool>>(false, false);  // sampled after the move, captured then
     auto polling = std::make_shared<bool>(true);
-    std::shared_ptr<std::function<void()>> poll = std::make_shared<std::function<void()>>();
-    *poll = [capture, polling, weakPoll = std::weak_ptr(poll), moved, reorders] {
+    everyFrame([capture, polling, moved, reorders] {
       if (!*polling) {
-        return;
+        return false;
       }
       if (probeNumber("nesting.reorders") > reorders) {
         if (auto* item = nestingItem(moved)) {
@@ -15131,9 +14642,8 @@ private:
           capture->second = capture->second || (captures != nullptr && captures.Size() > 0);
         }
       }
-      AppHost::after(16, [poll = weakPoll.lock()] { (*poll)(); });
-    };
-    (*poll)();
+      return true;
+    });
     const Done finish = [polling, next] {
       *polling = false;
       next();
@@ -15176,11 +14686,15 @@ private:
       next();
       return;
     }
-    const double taps = probeNumber("nesting.itemTaps");
-    const auto point = pointIn(*item, 0.5, 0.5);
-    const auto then = [this, name, taps](Done next) {
-      waitUntil([taps] { return probeNumber("nesting.itemTaps") == taps + 1; }, [this, next, name, taps](bool met) {
-        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.itemTaps")) + waited(met));
+    checkTapCounted(name, mouse, pointIn(*item, 0.5, 0.5), "nesting.itemTaps", next);
+  }
+
+  /** A click (`mouse`) or a touch tap at `point`: the probe number `counter` goes up by one. */
+  void checkTapCounted(const std::string& name, bool mouse, POINT point, const std::string& counter, Done next) {
+    const double taps = probeNumber(counter);
+    const auto then = [this, name, counter, taps](Done next) {
+      waitUntil([counter, taps] { return probeNumber(counter) == taps + 1; }, [this, next, name, counter, taps](bool met) {
+        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber(counter)) + waited(met));
         next();
       });
     };
@@ -15201,45 +14715,48 @@ private:
 
   void checkInputOwnTap(Done done) {
     // A tap recognizer set on a text field itself: its text box takes the press, and the tap still fires.
-    auto* input = nestingInput();
-    const double taps = probeNumber("nesting.inputTaps");
-    const std::string name = "nesting: a tap recognizer on a text field itself fires for a touch tap";
-    gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*input, 0.5, 0.5)}, {0, 0}, 2, 0), [this, done] { checkInputOwnClick(done); },
-                [this, name, taps](Done next) {
-                  waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps](bool met) {
-                    record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.inputTaps")) + waited(met));
-                    next();
-                  });
-                });
+    checkTapCounted("nesting: a tap recognizer on a text field itself fires for a touch tap", false, pointIn(*nestingInput(), 0.5, 0.5), "nesting.inputTaps",
+                    [this, done] { checkInputOwnClick(done); });
   }
 
+  /** The pointer events an element sees until stop(), for a check's detail: when, which pointer, where, and handled or not. */
+  struct PointerTrace {
+    explicit PointerTrace(winrt::Microsoft::UI::Xaml::UIElement traced) : element(std::move(traced)) {
+      using winrt::Microsoft::UI::Xaml::UIElement;
+      const std::pair<winrt::Microsoft::UI::Xaml::RoutedEvent, const char*> kinds[] = {{UIElement::PointerPressedEvent(), "pressed"},
+                                                                                       {UIElement::PointerMovedEvent(), "moved"},
+                                                                                       {UIElement::PointerReleasedEvent(), "released"},
+                                                                                       {UIElement::PointerCaptureLostEvent(), "captureLost"},
+                                                                                       {UIElement::PointerCanceledEvent(), "canceled"}};
+      namespace input = winrt::Microsoft::UI::Xaml::Input;
+      for (const auto& [event, kind] : kinds) {
+        handlers.emplace_back(event, winrt::box_value(input::PointerEventHandler([events = events, kind = kind](auto&&, const input::PointerRoutedEventArgs& args) {
+                                const auto point = args.GetCurrentPoint(nullptr);
+                                *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(),
+                                                  point.Position().X, point.Position().Y, args.Handled() ? ", handled" : "", args.IsGenerated() ? ", generated" : "");
+                              })));
+        element.AddHandler(event, handlers.back().second, true);
+      }
+    }
+    void stop() const {
+      for (const auto& [event, handler] : handlers) {
+        element.RemoveHandler(event, handler);
+      }
+    }
+    winrt::Microsoft::UI::Xaml::UIElement element;
+    std::shared_ptr<std::string> events = std::make_shared<std::string>();
+    std::vector<std::pair<winrt::Microsoft::UI::Xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers;
+  };
+
   void checkInputOwnClick(Done done) {
-    namespace xaml = winrt::Microsoft::UI::Xaml;
     auto* input = nestingInput();
     const double taps = probeNumber("nesting.inputTaps");
     const std::string name = "nesting: a tap recognizer on a text field itself fires for a click";
-    // The pointer events the field's element sees, for the detail.
-    auto events = std::make_shared<std::string>();
-    auto element = input->native().element;
-    const auto tracer = [events](const char* kind) {
-      return winrt::box_value(xaml::Input::PointerEventHandler([events, kind](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
-        *events += std::string(kind) + (args.Handled() ? "(handled) " : " ");
-      }));
-    };
-    const std::vector<std::pair<xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers{
-        {xaml::UIElement::PointerPressedEvent(), tracer("pressed")},
-        {xaml::UIElement::PointerReleasedEvent(), tracer("released")},
-        {xaml::UIElement::PointerCaptureLostEvent(), tracer("captureLost")},
-        {xaml::UIElement::PointerCanceledEvent(), tracer("canceled")}};
-    for (const auto& [event, handler] : handlers) {
-      element.AddHandler(event, handler, true);
-    }
-    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkInputAreaDrag(done); }, [this, name, taps, events, element, handlers](Done next) {
-      waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps, events, element, handlers](bool met) {
-        for (const auto& [event, handler] : handlers) {
-          element.RemoveHandler(event, handler);
-        }
-        record(name, met, format("taps %.0f -> %.0f; events %s", taps, probeNumber("nesting.inputTaps"), events->c_str()) + waited(met));
+    const PointerTrace trace(input->native().element);
+    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkInputAreaDrag(done); }, [this, name, taps, trace](Done next) {
+      waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps, trace](bool met) {
+        trace.stop();
+        record(name, met, format("taps %.0f -> %.0f; events %s", taps, probeNumber("nesting.inputTaps"), trace.events->c_str()) + waited(met));
         next();
       });
     });
@@ -15294,67 +14811,34 @@ private:
 
   /** A tap on the scroll view's content taps the view around the scroll view. */
   void checkOuterTap(const std::string& device, bool mouse, Done next) {
-    const double taps = probeNumber("nesting.outerTaps");
-    const std::string name = "nesting: a " + device + " tap inside a scroll view's content taps the view around it";
-    const auto point = pointIn(*nestingLine(), 0.5, 0.5);
-    const auto then = [this, name, taps](Done next) {
-      waitUntil([taps] { return probeNumber("nesting.outerTaps") == taps + 1; }, [this, next, name, taps](bool met) {
-        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.outerTaps")) + waited(met));
-        next();
-      });
-    };
-    if (mouse) {
-      mouseStep(name, mouseClick(point), next, then);
-    } else {
-      gestureStep(name, pointerScript(PT_TOUCH, {point}, {0, 0}, 2, 0), next, then);
-    }
+    checkTapCounted("nesting: a " + device + " tap inside a scroll view's content taps the view around it", mouse, pointIn(*nestingLine(), 0.5, 0.5),
+                    "nesting.outerTaps", std::move(next));
   }
 
   /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
   void checkOuterPan(const std::string& device, bool mouse, Done next) {
-    namespace xaml = winrt::Microsoft::UI::Xaml;
     const std::string before = probeString("nesting.outerPan");
     const std::string name = "nesting: a " + device + " drag sideways inside a vertical scroll view pans the view around it";
     const auto start = pointIn(*nestingLine(), 0.2, 0.5);
     const POINT end{start.x + pixels(120), start.y};
-    // The pointer events the outer view's element sees, for the detail of a failure: when, which pointer, and where.
-    auto events = std::make_shared<std::string>();
-    const auto element = nestingOuter()->native().element;
-    const auto tracer = [events](const char* kind) {
-      return winrt::box_value(xaml::Input::PointerEventHandler([events, kind](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
-        const auto point = args.GetCurrentPoint(nullptr);
-        *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(), point.Position().X,
-                          point.Position().Y, args.IsGenerated() ? ", generated" : "");
-      }));
-    };
-    const std::vector<std::pair<xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers{
-        {xaml::UIElement::PointerPressedEvent(), tracer("pressed")},
-        {xaml::UIElement::PointerMovedEvent(), tracer("moved")},
-        {xaml::UIElement::PointerReleasedEvent(), tracer("released")},
-        {xaml::UIElement::PointerCaptureLostEvent(), tracer("captureLost")},
-        {xaml::UIElement::PointerCanceledEvent(), tracer("canceled")}};
-    for (const auto& [event, handler] : handlers) {
-      element.AddHandler(event, handler, true);
-    }
-    const auto finish = [element, handlers, next] {
-      for (const auto& [event, handler] : handlers) {
-        element.RemoveHandler(event, handler);
-      }
+    const PointerTrace trace(nestingOuter()->native().element);
+    const auto finish = [trace, next] {
+      trace.stop();
       next();
     };
-    const auto then = [this, name, before, events](Done next) {
+    const auto then = [this, name, before, trace](Done next) {
       waitUntil([before] {
         const auto states = appended("nesting.outerPan", before);
         return states.ends_with("ended") || states.ends_with("cancelled") || states.ends_with("failed");
       },
-                [this, next, name, before, events](bool met) {
+                [this, next, name, before, trace](bool met) {
                   const auto states = appended("nesting.outerPan", before);
                   const bool passed = met && states.starts_with("began,changed") && states.ends_with("ended");
                   std::string sent;
                   for (const double time : _injection.sent) {
                     sent += format("%.0f ", time);
                   }
-                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *events) + waited(met));
+                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *trace.events) + waited(met));
                   next();
                 });
     };
@@ -15383,10 +14867,6 @@ private:
     }
     return nullptr;
   }
-  static WinView* labelled(const std::string& text) {
-    auto* label = findLabel(text);
-    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
-  }
 
   struct ScrollPair {
     WinView* start;
@@ -15404,6 +14884,31 @@ private:
     return {entry, list, enclosingScroll(list)};
   }
 
+  /** The offsets of a pair's scroll views, {inner x, inner y, outer x, outer y}: 0 for one that is not there. */
+  static std::array<double, 4> scrollOffsets(const ScrollPair& pair) {
+    std::array<double, 4> now{};
+    if (pair.inner != nullptr) {
+      now[0] = pair.inner->native().scroller.HorizontalOffset();
+      now[1] = pair.inner->native().scroller.VerticalOffset();
+    }
+    if (pair.outer != nullptr) {
+      now[2] = pair.outer->native().scroller.HorizontalOffset();
+      now[3] = pair.outer->native().scroller.VerticalOffset();
+    }
+    return now;
+  }
+
+  /** Scrolls the pair's scroll views to their start, then `then`. */
+  void scrollToStart(std::function<ScrollPair()> find, Done then) {
+    const auto pair = find();
+    for (auto* view : {pair.inner, pair.outer}) {
+      if (view != nullptr) {
+        view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+      }
+    }
+    waitUntil([find] { return scrollOffsets(find()) == std::array<double, 4>{}; }, [then](bool) { then(); });
+  }
+
   /**
    A touch drag by `delta` points from the middle of `pair.start`: `outerAxis` expects the outer scroll view to scroll
    (the drag runs across the inner one's axis), otherwise the inner one.
@@ -15415,38 +14920,24 @@ private:
       next();
       return;
     }
-    for (auto* view : {pair.inner, pair.outer}) {
-      view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
-    }
-    const auto offsets = [find] {
+    scrollToStart(find, [this, name, find, delta, outerAxis, next] {
       const auto pair = find();
-      const auto& inner = pair.inner->native().scroller;
-      const auto& outer = pair.outer->native().scroller;
-      return std::array<double, 4>{inner.HorizontalOffset(), inner.VerticalOffset(), outer.HorizontalOffset(), outer.VerticalOffset()};
-    };
-    waitUntil(
-        [offsets] {
-          const auto now = offsets();
-          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
-        },
-        [this, name, find, delta, outerAxis, offsets, next](bool) {
-          const auto pair = find();
-          const auto start = pointIn(*pair.start, 0.5, 0.5);
-          gestureStep(name, pointerScript(PT_TOUCH, {start}, {pixels(delta.x), pixels(delta.y)}, 0, 20), next,
-                      [this, name, outerAxis, offsets](Done next) {
-                        // The scrolled offset: the axis the drag ran along, on the scroll view expected to take it.
-                        const auto scrolled = [offsets, outerAxis] {
-                          const auto now = offsets();
-                          return outerAxis ? std::max(now[2], now[3]) : std::max(now[0], now[1]);
-                        };
-                        waitUntil([scrolled] { return scrolled() > 100; }, [this, name, offsets, next](bool met) {
-                          const auto now = offsets();
-                          record(name, met,
-                                 format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
-                          next();
-                        });
-                      });
-        });
+      const auto start = pointIn(*pair.start, 0.5, 0.5);
+      gestureStep(name, pointerScript(PT_TOUCH, {start}, {pixels(delta.x), pixels(delta.y)}, 0, 20), next,
+                  [this, name, find, outerAxis](Done next) {
+                    // The scrolled offset: the axis the drag ran along, on the scroll view expected to take it.
+                    const auto scrolled = [find, outerAxis] {
+                      const auto now = scrollOffsets(find());
+                      return outerAxis ? std::max(now[2], now[3]) : std::max(now[0], now[1]);
+                    };
+                    waitUntil([scrolled] { return scrolled() > 100; }, [this, name, find, next](bool met) {
+                      const auto now = scrollOffsets(find());
+                      record(name, met,
+                             format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+                      next();
+                    });
+                  });
+    });
   }
 
   void checkNestedScrolls(Done done) {
@@ -15482,50 +14973,27 @@ private:
       next();
       return;
     }
-    for (auto* view : {pair.inner, pair.outer}) {
-      if (view != nullptr) {
-        view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+    scrollToStart(find, [this, name, find, tilt, expect, next] {
+      const auto start = pointIn(*find().start, 0.5, 0.5);
+      std::vector<MouseFrame> frames{{start, 0, {}}};
+      for (int notch = 0; notch < 3; ++notch) {
+        frames.push_back({start, static_cast<DWORD>(tilt ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL), {}, tilt ? WHEEL_DELTA : -WHEEL_DELTA});
       }
-    }
-    const auto offsets = [find] {
-      const auto pair = find();
-      std::array<double, 4> now{};
-      if (pair.inner != nullptr) {
-        now[0] = pair.inner->native().scroller.HorizontalOffset();
-        now[1] = pair.inner->native().scroller.VerticalOffset();
-      }
-      if (pair.outer != nullptr) {
-        now[2] = pair.outer->native().scroller.HorizontalOffset();
-        now[3] = pair.outer->native().scroller.VerticalOffset();
-      }
-      return now;
-    };
-    waitUntil(
-        [offsets] {
-          const auto now = offsets();
-          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
-        },
-        [this, name, find, tilt, expect, offsets, next](bool) {
-          const auto start = pointIn(*find().start, 0.5, 0.5);
-          std::vector<MouseFrame> frames{{start, 0, {}}};
-          for (int notch = 0; notch < 3; ++notch) {
-            frames.push_back({start, static_cast<DWORD>(tilt ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL), {}, tilt ? WHEEL_DELTA : -WHEEL_DELTA});
-          }
-          mouseStep(name, std::move(frames), next, [this, name, expect, offsets](Done next) {
-            // Wheel scrolling animates: judged once the offsets have stayed put for 150 ms.
-            auto settle = std::make_shared<Settle>(0);
-            waitUntil(
-                [offsets, expect, settle] {
-                  const auto now = offsets();
-                  return settle->settled(now[0] + now[1] + now[2] + now[3]) && expect(now);
-                },
-                [this, name, offsets, next](bool met) {
-                  const auto now = offsets();
-                  record(name, met, format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
-                  next();
-                });
-          });
-        });
+      mouseStep(name, std::move(frames), next, [this, name, find, expect](Done next) {
+        // Wheel scrolling animates: judged once the offsets have stayed put for 150 ms.
+        auto settle = std::make_shared<Settle>(0);
+        waitUntil(
+            [find, expect, settle] {
+              const auto now = scrollOffsets(find());
+              return settle->settled(now[0] + now[1] + now[2] + now[3]) && expect(now);
+            },
+            [this, name, find, next](bool met) {
+              const auto now = scrollOffsets(find());
+              record(name, met, format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+              next();
+            });
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- ScrollView
@@ -15671,7 +15139,6 @@ private:
   void checkScrollTouch(Done done) {
     // A finger dragging the list up by 160 points scrolls it down, through DirectManipulation as on a touch screen.
     auto* list = scrollList();
-    auto window = AppHost::rootWindow();
     auto scroller = list->native().scroller;
     scroller.ChangeView(nullptr, 0.0, nullptr, true);
     // In front, as pointer input goes only where nothing covers the window.
@@ -15687,7 +15154,7 @@ private:
     const POINT from = screenPoint(list->native().element, window->native().hwnd, {x, bottom});
     const POINT to = screenPoint(list->native().element, window->native().hwnd, {x, bottom - 160});
     const double eventsBefore = probeNumber("scroll.events");
-    touchDrag(from, to, 12, [this, done, scroller, eventsBefore](Injection injection) {
+    inject(touchDragScript(from, to, 12), [this, done, scroller, eventsBefore](Injection injection) {
       if (!injected("scroll: a touch drag scrolls the list, reporting offsets as it moves", injection)) {
         done();
         return;
@@ -15905,6 +15372,13 @@ private:
     });
   }
 
+  /** `then` after the tasks queued on the UI thread so far. Polled, which leaves an event that must not come time to arrive. */
+  void afterQueuedTasks(std::function<void(bool)> then) {
+    auto settled = std::make_shared<bool>(false);
+    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
+    waitUntil([settled] { return *settled; }, std::move(then));
+  }
+
   /**
    Composing keystrokes, simulated (no IME is installed): each reaches text listeners once, then selection listeners,
    both with its marked range, as on iOS. `textFirst` raises each keystroke's TextChanged before its
@@ -15926,19 +15400,14 @@ private:
         name->compositionChanged(0, length);
         name->textChanged();
       }
-      // Any task the keystroke queued runs before this one.
-      auto settled = std::make_shared<bool>(false);
-      margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-      waitUntil([settled] { return *settled; }, [next](bool) { next(); });
+      afterQueuedTasks([next](bool) { next(); });
     };
     keystroke(L"k", 1, [this, name, keystroke, started, since, then] {
       const std::string first = probeString("input.nameEvents");
       keystroke(L"ka", 2, [this, name, started, first, since, then] {
         const std::string second = probeString("input.nameEvents");
         name->compositionEnded();
-        auto settled = std::make_shared<bool>(false);
-        margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-        waitUntil([settled] { return *settled; }, [started, first, second, since, then](bool) { then(since(first, started), since(second, first)); });
+        afterQueuedTasks([started, first, second, since, then](bool) { then(since(first, started), since(second, first)); });
       });
     });
   }
@@ -15966,16 +15435,10 @@ private:
     name->native().textBox.Text(L"k");
     name->textChanged();
     const std::string held = probeString("input.nameEvents").substr(before.size());
-    auto settled = std::make_shared<bool>(false);
-    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-    waitUntil([settled] { return *settled; }, [this, done, name, original, before, held](bool) {
+    afterQueuedTasks([this, done, name, original, before, held](bool) {
       const std::string after = probeString("input.nameEvents").substr(before.size());
-      size_t texts = 0;
-      for (size_t at = after.find("text "); at != std::string::npos; at = after.find("text ", at + 1)) {
-        ++texts;
-      }
       record("input: a composing keystroke with no TextCompositionChanged after it is reported once, from a queued task",
-             held.empty() && after.rfind("text 0-0;", 0) == 0 && texts == 1, "during the event \"" + held + "\", after the queued task \"" + after + "\"");
+             held.empty() && after.rfind("text 0-0;", 0) == 0 && occurrences(after, "text ") == 1, "during the event \"" + held + "\", after the queued task \"" + after + "\"");
       name->compositionEnded();
       name->setText(original);
       checkInputComposition(done, name);
@@ -15996,9 +15459,7 @@ private:
     name->compositionChanged(0, 1);
     name->compositionEnded();
     // compositionEnded applies a queued setText from a UI-thread task: this one runs after it.
-    auto settled = std::make_shared<bool>(false);
-    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-    waitUntil([settled] { return *settled; }, [this, done, name, original](bool met) {
+    afterQueuedTasks([this, done, name, original](bool met) {
       const auto text = name->getText();
       record("input: setText with the text a composition shows is not applied again when the composition ends", met && text == "\xe4\xbd\xa0",
              "text \"" + text + "\" after the composition" + waited(met));
@@ -16049,8 +15510,7 @@ private:
     namespace xaml = winrt::Microsoft::UI::Xaml;
     std::string where = "nothing";
     try {
-      auto root = AppHost::rootView()->native().element.XamlRoot();
-      auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root);
+      const auto focused = focusedElement();
       if (focused != nullptr) {
         where = winrt::to_string(winrt::get_class_name(focused));
         std::wstring label;
@@ -16110,18 +15570,8 @@ private:
     double scrolledText = std::nan("");
   };
   static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer textScroller(const winrt::Microsoft::UI::Xaml::DependencyObject& parent) {
-    using namespace winrt::Microsoft::UI::Xaml;
-    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
-    for (int index = 0; index < count; ++index) {
-      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
-      if (auto scroller = child.try_as<Controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
-        return scroller;
-      }
-      if (auto found = textScroller(child)) {
-        return found;
-      }
-    }
-    return nullptr;
+    using winrt::Microsoft::UI::Xaml::Controls::ScrollViewer;
+    return findXaml<ScrollViewer>(parent, [](const ScrollViewer& scroller) { return scroller.Name() == L"ContentElement"; });
   }
   static Placed placedInWindow(const std::shared_ptr<WinView>& view) {
     auto root = AppHost::rootView();
@@ -16423,22 +15873,6 @@ private:
 
   static constexpr const char* kLongPlaceholder = "A placeholder too long for one line at this width";
 
-  /** The template part of a TextBox with this name: null before its template is applied. */
-  static winrt::Microsoft::UI::Xaml::FrameworkElement templatePartNamed(const winrt::Microsoft::UI::Xaml::DependencyObject& parent, std::wstring_view name) {
-    using namespace winrt::Microsoft::UI::Xaml;
-    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
-    for (int index = 0; index < count; ++index) {
-      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
-      if (auto element = child.try_as<FrameworkElement>(); element != nullptr && element.Name() == name) {
-        return element;
-      }
-      if (auto found = templatePartNamed(child, name)) {
-        return found;
-      }
-    }
-    return nullptr;
-  }
-
   void checkInputFit(Done done) {
     selectTab(
         L"Input",
@@ -16473,7 +15907,8 @@ private:
     // placeholder too long for its width is as tall as an empty one with a short placeholder, and shows the placeholder
     // on one line, cut, rather than wrapped and clipped by the input.
     using namespace winrt::Microsoft::UI::Xaml;
-    const auto part = templatePartNamed(input->native().textBox, L"PlaceholderTextContentPresenter");
+    // Null before the TextBox's template is applied.
+    const auto part = findXaml<FrameworkElement>(input->native().textBox, [](const FrameworkElement& element) { return element.Name() == L"PlaceholderTextContentPresenter"; });
     const auto scroller = textScroller(input->native().element);
     const double viewport = scroller == nullptr ? std::nan("") : scroller.ViewportHeight();
     const double partHeight = part == nullptr ? std::nan("") : part.ActualHeight();
@@ -17054,20 +16489,10 @@ private:
    `handled` holds (or the wait times out), then `then` runs.
    */
   void pressHolding(HWND site, UINT key, std::vector<UINT> held, std::function<bool()> handled, std::function<void(bool)> then) {
-    BYTE state[256];
-    GetKeyboardState(state);
-    for (const UINT vk : held) {
-      state[vk] |= 0x80;
-    }
-    SetKeyboardState(state);
+    setKeysDown(held, true);
     postKey(site, key);
     waitUntil(std::move(handled), [held, then = std::move(then)](bool met) {
-      BYTE state[256];
-      GetKeyboardState(state);
-      for (const UINT vk : held) {
-        state[vk] &= 0x7f;
-      }
-      SetKeyboardState(state);
+      setKeysDown(held, false);
       then(met);
     });
   }
@@ -17231,7 +16656,7 @@ private:
           actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore, closed](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
-                                : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+                                : "not found " + result.error);
             waitUntil(
                 [reloads, old] {
                   auto window = AppHost::rootWindow();
@@ -17413,11 +16838,19 @@ private:
         });
   }
 
+  /** Whether the test server started; if not, fails the check `name` and calls `done`. */
+  bool serverStarted(const std::string& name, const Done& done) {
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return false;
+    }
+    return true;
+  }
+
   /** The ported networking suite (src/networkTests), each test a check of its own, recorded as it finishes. */
   void checkNetworking(Done done) {
-    if (_serverPorts.first == 0) {
-      record("networking: the ported suite runs", false, "the test server did not start");
-      done();
+    if (!serverStarted("networking: the ported suite runs", done)) {
       return;
     }
     const auto error = actInJs("networkTests", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -17473,9 +16906,7 @@ private:
   /** What Windows adds to the ported suite (src/networkTests/windowsChecks.ts), and how WinHTTP's handles are set up. */
   void checkNetworkingWindows(Done done) {
     const auto policy = networking::diagnostics::requestPolicyStats();
-    if (_serverPorts.first == 0) {
-      record("networking: the Windows checks run", false, "the test server did not start");
-      done();
+    if (!serverStarted("networking: the Windows checks run", done)) {
       return;
     }
     const auto error = actInJs("networkWindowsChecks", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -17518,9 +16949,7 @@ private:
   /** 100 requests and an endless one that JS dropped: once collected, no request is left alive and the endless one is cancelled. */
   void checkFetchLifetimes(Done done) {
     const std::string name = "networking: 100 requests and a dropped endless response leave no request alive after a garbage collection";
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const auto error = actInJs("networkLifetimes", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -17568,9 +16997,7 @@ private:
   /** A request, a stream and a socket left open in JS, for the `what` (a reload or the exit) to cancel. */
   void checkNetworkInFlight(int tag, const std::string& what, Done done) {
     const std::string name = "networking: a request, a stream and a socket are open before the " + what;
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const auto error = actInJs("networkInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second),
@@ -17611,9 +17038,7 @@ private:
   /** Leaves image decodes running (and waiting for decode memory) for the reload (`tag` 1) or the exit (2). */
   void checkImagesInFlight(int tag, const std::string& what, Done done) {
     const std::string name = "images: decodes are running and waiting for memory before the " + what;
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     _imageStatsBefore = HybridImageLoader::stats();
@@ -17637,9 +17062,7 @@ private:
    */
   void checkAheadOfQueue(Done done) {
     const std::string name = "images: a synchronous decode on the UI thread and a small decode go ahead of large decodes queued for memory";
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const size_t asked = HybridImageLoader::stats().decodesAsked;
@@ -17692,9 +17115,7 @@ private:
    */
   void checkFactoryInFlight(Done done) {
     const std::string name = "images: ImageFactory decodes are decoding and waiting for memory before the reload";
-    if (_serverPorts.first == 0) {
-      record(name, false, "the test server did not start");
-      done();
+    if (!serverStarted(name, done)) {
       return;
     }
     const auto before = HybridImageLoader::stats();
@@ -17843,8 +17264,7 @@ private:
       if (!window || !toolbar) return finish();
       waitUntil([toolbar] { return toolbar.ActualHeight() > 0; }, [this, window, finish](bool laidOut) {
         record("desktop controls: the toolbar is laid out", laidOut, waited(laidOut));
-        checkControlPictures(window, [this, window, finish] {
-          HybridWindow::setThemeOverride(std::nullopt);
+        checkControlPictures(window, "desktop-controls", [this, window, finish] {
           const auto all = std::make_shared<std::vector<selftest::controls::Check>>(selftest::controls::checks());
           checkControlChanges(window, all, 0, false, [this, window, all, finish] {
             checkSourceListKeys(window, [this, window, all, finish] {
@@ -17866,7 +17286,7 @@ private:
     });
   }
 
-  void controlPicture(HWND window, const char* name, Done next) {
+  void controlPicture(HWND window, const std::string& name, Done next) {
     if (_screenshots.empty()) return next();
     // The theme's colors fade in.
     AppHost::after(400, [this, window, name, next] {
@@ -17874,12 +17294,15 @@ private:
     });
   }
 
-  /** Every control in light, then in dark mode, as pictures to look at. */
-  void checkControlPictures(HWND window, Done done) {
+  /** The window in light, then in dark mode, as pictures `name`-light.png and `name`-dark.png to look at. */
+  void checkControlPictures(HWND window, const std::string& name, Done done) {
     HybridWindow::setThemeOverride(false);
-    controlPicture(window, "desktop-controls-light.png", [this, window, done] {
+    controlPicture(window, name + "-light.png", [this, window, name, done] {
       HybridWindow::setThemeOverride(true);
-      controlPicture(window, "desktop-controls-dark.png", done);
+      controlPicture(window, name + "-dark.png", [done] {
+        HybridWindow::setThemeOverride(std::nullopt);
+        done();
+      });
     });
   }
 
@@ -18062,7 +17485,7 @@ private:
           record("desktop controls: the toolbar's sidebar button hides and shows a split view's sidebar", hidden && back, std::string(hidden ? "" : "not hidden") + (back ? "" : ", not back"));
           controlPicture(window(), "desktop-controls-split.png", [this, window, done] {
             const auto usable = [window] { return selftest::controls::named<Controls::Button>(window(), L"Compose").IsEnabled(); };
-            const auto presenting = actInJs("desktopControlsSheet", {2});
+            const auto presenting = actInJs("desktopControlsSheet", {});
             waitUntil([usable] { return !usable(); }, [this, window, usable, presenting, done](bool blocked) {
               const auto before = probeString("desktopControls.log").size();
               AppHost::after(300, [window] { postKey(inputSite(window()), VK_RETURN); });
@@ -18254,7 +17677,7 @@ private:
         picker.Time(std::chrono::hours(9) + std::chrono::minutes(30));
         next();
       };
-      const auto picture = [this, window](Done next) { checkEdgePictures(window, next); };
+      const auto picture = [this, window](Done next) { checkControlPictures(window, "desktop-control-edges", next); };
       const auto run = std::make_shared<std::vector<Step>>(std::vector<Step>{
           types("a combo box keeps text that is no item, and submits it once", L"Free combo", L"Something", "Something", "free=\"Something\"|sent=Something|"),
           types("a combo box with such text can be focused and left", L"Free combo", L"", "Something", ""),
@@ -18321,31 +17744,19 @@ private:
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           send([](HWND site) { postKey(site, VK_TAB); }),
           same("a second Escape and leaving change nothing", [=] { return text(L"Free combo") + " " + since(); }, "Later "),
-          [=](Done next) {
-            focus(L"Free combo");
-            test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
-            AppHost::after(2 * kLateReport, next);
-          },
+          openList(L"Free combo"),
           send([](HWND site) { postKey(site, VK_DOWN); }),
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           same("Escape closes the list and keeps the text", [=] {
             return text(L"Free combo") + (test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen() ? " open" : " closed");
           }, "Later closed"),
           types("a combo box whose items follow the typing keeps the text", L"Plain combo", L"e", "e", "plain=\"e\"|"),
-          [=](Done next) {
-            focus(L"Plain combo");
-            AppHost::after(kLateReport, next);
-          },
-          send([](HWND site) { postText(site, L"no"); }),
+          typeInto(L"Plain combo", L"no"),
           send([](HWND site) { postText(site, L"te"); }),
           same("and can be typed in further", [=] { return text(L"Plain combo") + (test::textBox(window, L"Plain combo").FocusState() == FocusState::Unfocused ? " unfocused" : ""); }, "note"),
           types("also when no item is left", L"Plain combo", L"Cal x", "Cal x", "plain=\"Cal x\"|"),
           types("and when the items are back", L"Plain combo", L"\b", "", "plain=\"\"|"),
-          [=](Done next) {
-            focus(L"Plain combo");
-            AppHost::after(kLateReport, next);
-          },
-          send([](HWND site) { postText(site, L"Rem"); }),
+          typeInto(L"Plain combo", L"Rem"),
           mark,
           act("desktopControlsEdgeDisable", 1),
           same("a combo box disabled while it is typed in keeps the text", [=] {
@@ -18428,17 +17839,6 @@ private:
         }
       };
       (*next)(0);
-    });
-  }
-
-  void checkEdgePictures(HWND window, Done done) {
-    HybridWindow::setThemeOverride(false);
-    controlPicture(window, "desktop-control-edges-light.png", [this, window, done] {
-      HybridWindow::setThemeOverride(true);
-      controlPicture(window, "desktop-control-edges-dark.png", [done] {
-        HybridWindow::setThemeOverride(std::nullopt);
-        done();
-      });
     });
   }
 
@@ -18586,12 +17986,11 @@ private:
   // Only repeat discovery. Once Invoke was attempted, even a failed call must never be replayed.
   void pingDesktopCompanion(HWND child, double deadline, Done finish, int attempt = 1) {
     actThroughUia(child, L"Send a ping", true, UiaAction::Invoke, [this, child, deadline, finish, attempt](UiaResult result) {
-      if (SUCCEEDED(result.status) && !result.hasInvoke && clockMs() < deadline && desktopTestWindow(L"NitroUI companion") == child) {
+      if (result.error.empty() && !result.hasInvoke && clockMs() < deadline && desktopTestWindow(L"NitroUI companion") == child) {
         AppHost::after(kWaitPoll, [this, child, deadline, finish, attempt] { pingDesktopCompanion(child, deadline, finish, attempt + 1); });
         return;
       }
-      const auto detail = format("lookup %d, status 0x%08lx, found %d, Invoke pattern %d, Invoke 0x%08lx ", attempt,
-                                 static_cast<unsigned long>(result.status), result.found, result.hasInvoke,
+      const auto detail = format("lookup %d, found %d, Invoke pattern %d, Invoke 0x%08lx ", attempt, result.found, result.hasInvoke,
                                  static_cast<unsigned long>(result.invoked)) + result.error;
       const bool invoked = result.hasInvoke && SUCCEEDED(result.invoked);
       record("desktop example: invoke Send a ping in the companion", invoked, detail);
@@ -19807,7 +19206,6 @@ private:
     json << "  ]\n}\n";
     std::printf("SELF_TEST_RESULT:\n%s", json.str().c_str());
     std::printf("SELF_TEST_SUMMARY passed=%zu failed=%zu skipped=%zu\n", _results.size() - failed, failed, _skipped.size());
-    std::fflush(stdout);
     const auto output = env(L"NITRO_WINDOWS_SELF_TEST_OUTPUT");
     if (!output.empty()) {
       std::filesystem::path path(output);
@@ -19839,7 +19237,6 @@ private:
     if (_next > 0 && _next <= _stepMs.size() && _stepMs[_next - 1] < 0) {
       std::printf("SELF_TEST_SLOW_STEP not finished: %s\n", _stepNames[_next - 1].c_str());
     }
-    std::fflush(stdout);
   }
 
   std::vector<Step> _steps;

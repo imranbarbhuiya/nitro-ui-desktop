@@ -268,11 +268,6 @@ LoopbackResponse loopbackGet(int port, const std::wstring& path, int timeoutMs) 
       !WinHttpReceiveResponse(request, nullptr)) {
     response.error = lastError("the loopback GET");
   } else {
-    DWORD status = 0;
-    DWORD size = sizeof(status);
-    WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-                        WINHTTP_NO_HEADER_INDEX);
-    response.status = static_cast<int>(status);
     char buffer[4096];
     DWORD read = 0;
     while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {

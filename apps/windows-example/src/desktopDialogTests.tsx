@@ -1,21 +1,11 @@
 import { createDesktopWindow, DesktopDialog, type DesktopWindow } from 'nitro-ui-desktop'
 import { View, ViewController, type ViewRef } from 'nitro-ui-renderer'
-import { check } from './desktopTests'
+import { check, expectError } from './desktopTests'
 import { probeState } from './probeState'
 
 const state = probeState.desktopDialog
 let owner: DesktopWindow | undefined
 let closingOwner: DesktopWindow | undefined
-
-async function expectError(call: () => Promise<unknown>, message: string): Promise<void> {
-  try {
-    await call()
-  } catch (error) {
-    check(String(error).includes(message), `Expected "${message}", got ${String(error)}`)
-    return
-  }
-  throw new Error(`Expected "${message}"`)
-}
 
 async function checkLifetime(): Promise<void> {
   const title = 'Nitro invalid dialog'

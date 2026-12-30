@@ -2,9 +2,10 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Image, Text, View } from 'nitro-ui-renderer'
 import { type Image as NativeImage, ImageFactory, ImageLoader } from 'nitro-ui-renderer/hybrids'
 import logo from './assets/logo.svg'
+import { messageOf } from './checkRunner'
 import { runImageChecks } from './imageTests'
 import { BASE, configureTestServer } from './networkTests/testServer'
-import { probeActions, probeState } from './probeState'
+import { probeActions, probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 /** A 3 by 2 blue PNG as a data URI: upstream has no URI sources, so a loader decodes the URI in JavaScript. */
@@ -75,8 +76,6 @@ probeActions.imagesFactoryInFlight = (port = 0, rawHeadersPort = 0) => {
   )
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /** The images `imagesAheadDecode` decodes ahead of the queue: 3000x2000 (24 MiB) and 1024x1024 (4 MiB). */
 let aheadImages: [ArrayBuffer, ArrayBuffer] | undefined
 
@@ -96,7 +95,7 @@ probeActions.imagesAheadQueue = (port = 0, rawHeadersPort = 0) => {
       probeState.images.ahead = 'ready'
     })
     .catch((error: unknown) => {
-      probeState.images.ahead = `error: ${errorText(error)}`
+      probeState.images.ahead = `error: ${messageOf(error)}`
     })
 }
 
@@ -114,7 +113,7 @@ probeActions.imagesAheadDecode = () => {
   try {
     sync = ImageFactory.loadFromEncodedImageData(images[0])
   } catch (error) {
-    probeState.images.ahead = `error: ${errorText(error)}`
+    probeState.images.ahead = `error: ${messageOf(error)}`
     return
   }
   const syncMs = Date.now() - started
@@ -123,7 +122,7 @@ probeActions.imagesAheadDecode = () => {
       probeState.images.ahead = `synchronous ${sync.width}x${sync.height} in ${syncMs} ms; pool ${pooled.width}x${pooled.height} in ${Date.now() - started - syncMs} ms`
     },
     (error: unknown) => {
-      probeState.images.ahead = `error: ${errorText(error)}`
+      probeState.images.ahead = `error: ${messageOf(error)}`
     },
   )
 }
@@ -141,7 +140,7 @@ probeActions.imagesLinkedPrepare = () => {
         probeState.images.linked = 'ready'
       },
       (error: unknown) => {
-        probeState.images.linked = `error: ${errorText(error)}`
+        probeState.images.linked = `error: ${messageOf(error)}`
       },
     )
 }
@@ -154,13 +153,13 @@ probeActions.imagesLinkedProbe = () => {
     ImageFactory.loadFromFile(`${temporaryFolder}\\outside.png`)
     read = 'read'
   } catch (error) {
-    read = errorText(error)
+    read = messageOf(error)
   }
   ImageFactory.createBlankImage(2, 2, true, { r: 0, g: 0, b: 1, a: 1 })
     .saveToFileAsync(`${temporaryFolder}\\linked-save.png`, 'png')
     .then(
       () => 'saved',
-      (error: unknown) => errorText(error),
+      (error: unknown) => messageOf(error),
     )
     .then((save) => {
       probeState.images.linked = `read: ${read}; save: ${save}`
@@ -270,57 +269,49 @@ export function ImagesScreen() {
   const dataLoader = useMemo(() => new ImageLoader(async () => dataUriBytes(dataUri)), [])
 
   useEffect(() => {
-    probeActions.imagesStart = (port = 0, rawHeadersPort = 0) => {
-      configureTestServer(port, rawHeadersPort)
-      probeState.images.shown = true
-      const loaders = remoteLoaders()
-      setRemote(loaders)
-      runImageChecks(loaders)
-    }
-    // First, alone, so the self-test can measure its memory: 9000 by 6000 pixels (54 MB of gray), decoded at the view's size.
-    probeActions.imagesBig = (port = 0, rawHeadersPort = 0) => {
-      configureTestServer(port, rawHeadersPort)
-      setBig(new ImageLoader(() => fetchImage(`${BASE}/image/png?w=9000&h=6000&gray&id=big`)))
-    }
-    probeActions.imagesRecycle = () => {
-      setRecycled(true)
-    }
-    probeActions.imagesRemoveDisposable = () => {
-      setDisposable(false)
-    }
-    probeActions.imagesRecycleRelease = () => {
-      releaseRecycle()
-    }
-    probeActions.imagesHeavy = (variant = 0) => {
-      setHeavy(heavyLoaders(variant))
-    }
-    probeActions.imagesHeavyDone = () => {
-      setHeavy(null)
-    }
-    probeActions.imagesTwins = () => {
-      setTwins(true)
-    }
-    // Wider than Direct3D's largest texture, and 8192 by 8192 at its own size.
-    probeActions.imagesOversized = () => {
-      setOversized({
-        wide: ImageFactory.createBlankImage(32768, 1, true, { r: 0, g: 0.5, b: 1, a: 1 }),
-        large: ImageFactory.createBlankImage(8192, 8192, true, { r: 1, g: 0.5, b: 0, a: 1 }),
-      })
-    }
-    probeActions.imagesOversizedDone = () => {
-      setOversized(null)
-    }
+    const unregister = registerProbeActions({
+      imagesStart: (port = 0, rawHeadersPort = 0) => {
+        configureTestServer(port, rawHeadersPort)
+        const loaders = remoteLoaders()
+        setRemote(loaders)
+        runImageChecks(loaders)
+      },
+      // First, alone, so the self-test can measure its memory: 9000 by 6000 pixels (54 MB of gray), decoded at the view's size.
+      imagesBig: (port = 0, rawHeadersPort = 0) => {
+        configureTestServer(port, rawHeadersPort)
+        setBig(new ImageLoader(() => fetchImage(`${BASE}/image/png?w=9000&h=6000&gray&id=big`)))
+      },
+      imagesRecycle: () => {
+        setRecycled(true)
+      },
+      imagesRemoveDisposable: () => {
+        setDisposable(false)
+      },
+      imagesRecycleRelease: () => {
+        releaseRecycle()
+      },
+      imagesHeavy: (variant = 0) => {
+        setHeavy(heavyLoaders(variant))
+      },
+      imagesHeavyDone: () => {
+        setHeavy(null)
+      },
+      imagesTwins: () => {
+        setTwins(true)
+      },
+      // Wider than Direct3D's largest texture, and 8192 by 8192 at its own size.
+      imagesOversized: () => {
+        setOversized({
+          wide: ImageFactory.createBlankImage(32768, 1, true, { r: 0, g: 0.5, b: 1, a: 1 }),
+          large: ImageFactory.createBlankImage(8192, 8192, true, { r: 1, g: 0.5, b: 0, a: 1 }),
+        })
+      },
+      imagesOversizedDone: () => {
+        setOversized(null)
+      },
+    })
     return () => {
-      delete probeActions.imagesStart
-      delete probeActions.imagesBig
-      delete probeActions.imagesRecycle
-      delete probeActions.imagesRemoveDisposable
-      delete probeActions.imagesRecycleRelease
-      delete probeActions.imagesHeavy
-      delete probeActions.imagesHeavyDone
-      delete probeActions.imagesTwins
-      delete probeActions.imagesOversized
-      delete probeActions.imagesOversizedDone
+      unregister()
       // A gate for the next time the screen is shown.
       recycleGate = new Promise<void>((resolve) => {
         releaseRecycle = resolve

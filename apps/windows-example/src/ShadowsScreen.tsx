@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimationCurve, TapGestureRecognizer, Text, TextInput, View, type ViewRef } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 const black = '#000000'
@@ -80,95 +80,68 @@ export function ShadowsScreen() {
   }, [])
 
   useEffect(() => {
-    probeActions.shadowsResize = (width = 100) => setBlurWidth(width)
-    probeActions.shadowsRadius = (radius = 2) => setSpreadRadius(radius)
-    probeActions.shadowsShift = (points = 0) => setShift(points)
-    probeActions.shadowsOffset = (points = 0) => setNudge(points)
-    probeActions.shadowsClear = () => setOffsetShadows([])
-    probeActions.shadowsAddLate = () => setLateShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
-    probeActions.shadowsUnmount = () => setFixturesShown(false)
-    probeActions.shadowsPressAdd = () => setPressShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
-    probeActions.shadowsFocusAdd = () => setFocusShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
-    // A live resize: the large card's width grows by `step` points a frame for `frames` frames, as a window being
-    // dragged larger resizes a view that fills it.
-    probeActions.shadowsDragShow = () => {
-      setDragWidth(900)
-      setDragShown(true)
-    }
-    probeActions.shadowsDragRun = (frames = 60, step = 5) => {
-      probeState.shadows.dragFrames = 0
-      probeState.shadows.dragDone = false
-      let start = 0
-      const advance = (time: number) => {
-        if (start === 0) start = time
-        const frame = ++probeState.shadows.dragFrames
-        setDragWidth(900 + step * frame)
-        if (frame < frames) {
-          requestAnimationFrame(advance)
-        } else {
-          probeState.shadows.dragMs = time - start
-          probeState.shadows.dragDone = true
+    return registerProbeActions({
+      shadowsResize: (width = 100) => setBlurWidth(width),
+      shadowsRadius: (radius = 2) => setSpreadRadius(radius),
+      shadowsShift: (points = 0) => setShift(points),
+      shadowsOffset: (points = 0) => setNudge(points),
+      shadowsClear: () => setOffsetShadows([]),
+      shadowsAddLate: () => setLateShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }]),
+      shadowsUnmount: () => setFixturesShown(false),
+      shadowsPressAdd: () => setPressShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }]),
+      shadowsFocusAdd: () => setFocusShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }]),
+      // A live resize: the large card's width grows by `step` points a frame for `frames` frames, as a window being
+      // dragged larger resizes a view that fills it.
+      shadowsDragShow: () => {
+        setDragWidth(900)
+        setDragShown(true)
+      },
+      shadowsDragRun: (frames = 60, step = 5) => {
+        probeState.shadows.dragFrames = 0
+        probeState.shadows.dragDone = false
+        let start = 0
+        const advance = (time: number) => {
+          if (start === 0) start = time
+          const frame = ++probeState.shadows.dragFrames
+          setDragWidth(900 + step * frame)
+          if (frame < frames) {
+            requestAnimationFrame(advance)
+          } else {
+            probeState.shadows.dragMs = time - start
+            probeState.shadows.dragDone = true
+          }
         }
-      }
-      requestAnimationFrame(advance)
-    }
-    probeActions.shadowsDragHide = () => setDragShown(false)
-    probeActions.shadowsHugeShow = () => setHugeShown(true)
-    probeActions.shadowsHugeHide = () => setHugeShown(false)
-    probeActions.shadowsSpotShow = () => setSpotShown(true)
-    probeActions.shadowsSpotHide = () => setSpotShown(false)
-    probeActions.shadowsBlurHeight = (height = 46) => setBlurHeight(height)
-    probeActions.shadowsTwins = (state = 1) => setTwins(state)
-    // The card drawn while drawing fails, with a corner radius (-1 hides it).
-    probeActions.shadowsFail = (radius = 0) => setFailRadius(radius)
-    // Animates sh:turn back to upright and full size, or turns it again at once.
-    probeActions.shadowsTurnBack = (duration = 0.8) => {
-      const view = turnRef.current
-      view
-        ?.animate(duration, AnimationCurve.Linear, () => {
-          view.setRotation(0)
-          view.setScale(1, 1, 1)
-        })
-        .startAnimation()
-    }
-    // Moves sh:turn by part of a pixel, or back.
-    probeActions.shadowsNudge = (by = 0.5) => turnRef.current?.setTranslation(by, by, 0)
-    probeActions.shadowsTurn = () => {
-      turnRef.current?.setRotation(5)
-      turnRef.current?.setScale(0.97, 0.97, 1)
-    }
-    // Several of what the shadows depend on in one update: a translucent fill, a radius, a border and the list.
-    probeActions.shadowsMany = () =>
-      setOpaque({ background: '#1d2c4980', radius: 20, border: 2, shadows: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }] })
-    return () => {
-      for (const name of [
-        'shadowsResize',
-        'shadowsRadius',
-        'shadowsClear',
-        'shadowsAddLate',
-        'shadowsUnmount',
-        'shadowsPressAdd',
-        'shadowsFocusAdd',
-        'shadowsDragShow',
-        'shadowsDragRun',
-        'shadowsDragHide',
-        'shadowsHugeShow',
-        'shadowsHugeHide',
-        'shadowsSpotShow',
-        'shadowsSpotHide',
-        'shadowsBlurHeight',
-        'shadowsTwins',
-        'shadowsFail',
-        'shadowsTurnBack',
-        'shadowsTurn',
-        'shadowsNudge',
-        'shadowsMany',
-        'shadowsShift',
-        'shadowsOffset',
-      ]) {
-        delete probeActions[name]
-      }
-    }
+        requestAnimationFrame(advance)
+      },
+      shadowsDragHide: () => setDragShown(false),
+      shadowsHugeShow: () => setHugeShown(true),
+      shadowsHugeHide: () => setHugeShown(false),
+      shadowsSpotShow: () => setSpotShown(true),
+      shadowsSpotHide: () => setSpotShown(false),
+      shadowsBlurHeight: (height = 46) => setBlurHeight(height),
+      shadowsTwins: (state = 1) => setTwins(state),
+      // The card drawn while drawing fails, with a corner radius (-1 hides it).
+      shadowsFail: (radius = 0) => setFailRadius(radius),
+      // Animates sh:turn back to upright and full size, or turns it again at once.
+      shadowsTurnBack: (duration = 0.8) => {
+        const view = turnRef.current
+        view
+          ?.animate(duration, AnimationCurve.Linear, () => {
+            view.setRotation(0)
+            view.setScale(1, 1, 1)
+          })
+          .startAnimation()
+      },
+      // Moves sh:turn by part of a pixel, or back.
+      shadowsNudge: (by = 0.5) => turnRef.current?.setTranslation(by, by, 0),
+      shadowsTurn: () => {
+        turnRef.current?.setRotation(5)
+        turnRef.current?.setScale(0.97, 0.97, 1)
+      },
+      // Several of what the shadows depend on in one update: a translucent fill, a radius, a border and the list.
+      shadowsMany: () =>
+        setOpaque({ background: '#1d2c4980', radius: 20, border: 2, shadows: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }] }),
+    })
   }, [])
 
   return (

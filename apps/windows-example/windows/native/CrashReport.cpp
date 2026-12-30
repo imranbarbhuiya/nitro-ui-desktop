@@ -59,21 +59,11 @@ namespace {
 
 namespace mux = winrt::Microsoft::UI::Xaml;
 using margelo::nitro::windows::AppHost;
+using nitro_example::env;
 
 constexpr DWORD kCppException = 0xE06D7363;
 constexpr USHORT kMostFrames = 48;
 constexpr ULONGLONG kDbgHelpWaitMs = 2000;
-
-std::wstring env(const wchar_t* name) {
-  nitro_example::applyTestArguments();
-  const DWORD length = GetEnvironmentVariableW(name, nullptr, 0);
-  if (length == 0) {
-    return {};
-  }
-  std::wstring value(length, L'\0');
-  value.resize(GetEnvironmentVariableW(name, value.data(), length));
-  return value;
-}
 
 std::string utf8(const std::wstring& text) {
   if (text.empty()) {
@@ -108,8 +98,6 @@ struct ThreadState {
   Thrown lastThrow;
   /** Set while this thread prints a report: a crash in the report itself goes on unreported. */
   bool reportingHere = false;
-  /** Set while this thread is in DbgHelp: a fault in there reports no symbols (and takes no lock it holds). */
-  bool inDbgHelp = false;
   /** Until when the report under way waits for DbgHelp (GetTickCount64), 0 when none is. */
   ULONGLONG dbgHelpUntil = 0;
 };
@@ -170,32 +158,23 @@ void loadDbgHelp() {
   loadFunction(module, "MiniDumpWriteDump", dbgHelpFunctions.writeDump);
 }
 
-/**
- DbgHelp for this thread, if it gets it in time: the report under way waits at most until its `dbgHelpUntil` in all, a
- use outside one at most kDbgHelpWaitMs. Not entered on a thread that is in DbgHelp already.
- */
+/** DbgHelp for this thread, only inside a Report, which waits for it at most until its `dbgHelpUntil` in all. */
 struct DbgHelpUse {
   ThreadState* state = threadState();
   bool entered = false;
   DbgHelpUse() {
-    if (state == nullptr || state->inDbgHelp) {
-      return;
-    }
-    const ULONGLONG until = state->dbgHelpUntil != 0 ? state->dbgHelpUntil : GetTickCount64() + kDbgHelpWaitMs;
     while (!TryEnterCriticalSection(&dbgHelp)) {
-      if (GetTickCount64() >= until) {
+      if (GetTickCount64() >= state->dbgHelpUntil) {
         // Given up: the rest of this report does not wait again.
         state->dbgHelpUntil = 1;
         return;
       }
       Sleep(5);
     }
-    state->inDbgHelp = true;
     entered = true;
   }
   ~DbgHelpUse() {
     if (entered) {
-      state->inDbgHelp = false;
       LeaveCriticalSection(&dbgHelp);
     }
   }
@@ -283,7 +262,7 @@ std::wstring exeDirectory() {
 
 /**
  Symbols for the frames' function names and lines, looking for PDBs next to the exe only (no symbol server). Inside a
- DbgHelpUse; tried once (a fault inside SymInitialize does not come back here: `inDbgHelp`).
+ DbgHelpUse; tried once (a fault inside SymInitialize does not come back here: `reportingHere`).
  */
 bool symbolsReady() {
   static bool tried = false;
@@ -445,12 +424,7 @@ int32_t __stdcall exceptionEscaping(void* returnAddress) noexcept {
   {
     const Report report;
     if (report.first && escapesPrinted.fetch_add(1) < 20) {
-      std::string what;
-      try {
-        throw;
-      } catch (...) {
-        what = describeCurrent();
-      }
+      const std::string what = describeCurrent();
       const std::string caller = callerOfAppFrames(thrown);
       std::printf("NITRO_ESCAPED %s, reaching a WinRT caller at %s%s (thread %lu)\n", what.c_str(), moduleAndOffset(returnAddress).c_str(),
                   caller.starts_with("CoreMessagingXP.dll") ? ", from a DispatcherQueue handler (unless a frame in between catches it, the queue ends the process)" : "",
@@ -462,10 +436,6 @@ int32_t __stdcall exceptionEscaping(void* returnAddress) noexcept {
     return previousToHresult(returnAddress);
   }
   try {
-    throw;
-  } catch (const winrt::hresult_error&) {
-    return defaultHresult();
-  } catch (const std::exception&) {
     return defaultHresult();
   } catch (...) {
     // As C++/WinRT does without a handler: the exception leaves a noexcept function.

@@ -1,20 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GestureRecognizerState, PanGestureRecognizer, ScrollView, ScrollViewContent, TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { withState } from './gestureStates'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
-const stateNames: Record<GestureRecognizerState, string> = {
-  [GestureRecognizerState.Possible]: 'possible',
-  [GestureRecognizerState.Began]: 'began',
-  [GestureRecognizerState.Changed]: 'changed',
-  [GestureRecognizerState.Ended]: 'ended',
-  [GestureRecognizerState.Cancelled]: 'cancelled',
-  [GestureRecognizerState.Failed]: 'failed',
-}
-
 function record(list: 'listPan' | 'outerPan' | 'inputAreaPan', state: GestureRecognizerState) {
-  const nesting = probeState.nesting
-  nesting[list] = nesting[list] === '' ? stateNames[state] : `${nesting[list]},${stateNames[state]}`
+  probeState.nesting[list] = withState(probeState.nesting[list], state)
 }
 
 const lines = Array.from({ length: 10 }, (_, index) => `Line ${index + 1}`)
@@ -59,12 +50,11 @@ export function NestingScreen() {
     return [tap]
   }, [])
   useEffect(() => {
-    probeActions.nestingReorderOnPan = () => {
-      reorder.current = true
-    }
-    return () => {
-      delete probeActions.nestingReorderOnPan
-    }
+    return registerProbeActions({
+      nestingReorderOnPan: () => {
+        reorder.current = true
+      },
+    })
   }, [])
   useEffect(() => {
     probeState.nesting.order = items.join('')

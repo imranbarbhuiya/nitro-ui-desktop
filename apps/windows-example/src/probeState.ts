@@ -20,10 +20,7 @@ export const probeState = {
   scroll: {
     /** onScroll calls of the vertical list. */
     events: 0,
-    x: 0,
     y: 0,
-    /** onScroll calls of the horizontal chip row. */
-    rowEvents: 0,
     rowX: 0,
   },
   input: {
@@ -42,10 +39,9 @@ export const probeState = {
     dismissed: 0,
     dismissError: '',
     /**
-     The "Clear the row and open a sheet" handler: how often it ran, the sheets it presented that finished presenting
-     and that were dismissed, and the error it threw, if any.
+     The "Clear the row and open a sheet" handler: the sheets it presented that finished presenting and that were
+     dismissed, and the error it threw, if any.
      */
-    clearAndPresent: 0,
     sheetsShown: 0,
     sheetsClosed: 0,
     clearAndPresentError: '',
@@ -134,13 +130,6 @@ export const probeState = {
   },
   /** What still ran of what `timersWhileBusy` cancelled, the calls its interval got, and whether it is over. */
   timers: { cancelledFrames: 0, cancelledTimeouts: 0, intervals: 0, finished: false },
-  motion: {
-    /** The Motion box's model values after the latest action. */
-    opacity: 1,
-    x: 0,
-    scale: 1,
-    rotation: 0,
-  },
   nesting: {
     /** The states the list's pan reported, comma-separated, and its latest translation. */
     listPan: '',
@@ -237,8 +226,6 @@ export const probeState = {
     pan: '',
   },
   images: {
-    /** Whether the Images screen shows the test server's images. */
-    shown: false,
     /** The image checks (src/imageTests.ts): result lines as in `network.results`, their count, and whether all ran. */
     results: '',
     total: 0,
@@ -262,3 +249,11 @@ export const probeState = {
  screens while they are shown: what a button does, without the latency of pressing it through UI Automation.
  */
 export const probeActions: Record<string, (...args: number[]) => void> = {}
+
+/** Registers `actions` for a screen, which calls what this returns to take them away again. */
+export function registerProbeActions(actions: typeof probeActions): () => void {
+  Object.assign(probeActions, actions)
+  return () => {
+    for (const name of Object.keys(actions)) delete probeActions[name]
+  }
+}

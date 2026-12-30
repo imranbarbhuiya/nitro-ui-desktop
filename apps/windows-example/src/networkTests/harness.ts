@@ -9,7 +9,6 @@ interface TestCase {
   name: string
   run: TestFunction
   timeout: number
-  suite: Suite
 }
 
 interface Suite {
@@ -51,7 +50,7 @@ function currentSuite(): Suite {
 
 export function it(name: string, run: TestFunction, timeout?: number): void {
   const suite = currentSuite()
-  suite.tests.push({ name: name, run: run, timeout: Math.max(timeout ?? 0, MINIMUM_TIMEOUT), suite: suite })
+  suite.tests.push({ name: name, run: run, timeout: Math.max(timeout ?? 0, MINIMUM_TIMEOUT) })
 }
 
 export function beforeAll(hook: Hook): void {
@@ -266,16 +265,15 @@ class Matchers {
   toHaveLength(expected: number): void {
     this.check(isObject(this.actual) || typeof this.actual === 'string' ? (this.actual as { length: number }).length === expected : false, `to have length ${expected}`)
   }
-  toMatch(expected: RegExp | string): void {
-    const actual = String(this.actual)
-    this.check(typeof expected === 'string' ? actual.includes(expected) : expected.test(actual), `to match ${String(expected)}`)
+  toMatch(expected: RegExp): void {
+    this.check(expected.test(String(this.actual)), `to match ${String(expected)}`)
   }
   toHaveProperty(path: string | string[], ...value: unknown[]): void {
     const property = propertyAt(this.actual, path)
     const passed = property.found && (value.length === 0 || equals(property.value, value[0]))
     this.check(passed, `to have property ${show(path)}${value.length === 0 ? '' : ` = ${show(value[0])}`}${property.found ? ` (it is ${show(property.value)})` : ''}`)
   }
-  toThrow(expected?: Constructor | string | RegExp): void {
+  toThrow(expected?: Constructor): void {
     let thrown: unknown
     let threw = false
     try {
@@ -284,15 +282,9 @@ class Matchers {
       threw = true
       thrown = error
     }
-    let passed = threw
-    if (threw && expected !== undefined) {
-      const message = thrown instanceof Error ? thrown.message : String(thrown)
-      if (typeof expected === 'string') passed = message.includes(expected)
-      else if (expected instanceof RegExp) passed = expected.test(message)
-      else passed = thrown instanceof expected
-    }
+    const passed = threw && (expected === undefined || thrown instanceof expected)
     if (passed === this.negated) {
-      throw new Error(`expected the function ${this.negated ? 'not ' : ''}to throw${expected === undefined ? '' : ` ${typeof expected === 'function' ? expected.name : String(expected)}`}${threw ? `; it threw ${show(thrown)}` : ''}`)
+      throw new Error(`expected the function ${this.negated ? 'not ' : ''}to throw${expected === undefined ? '' : ` ${expected.name}`}${threw ? `; it threw ${show(thrown)}` : ''}`)
     }
   }
 }

@@ -16,6 +16,7 @@
 // Without the variable it does nothing. Debug builds only (NITRO_WINDOWS_DEV_TOOLS): a Release build has no probe, and
 // src/exitProbe.ts does nothing there.
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
+#include "TestArguments.hpp"
 #include <NitroModules/HybridClass.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
 #include <NitroModules/HybridObject.hpp>
@@ -31,11 +32,8 @@
 
 namespace {
 
-/** NITRO_WINDOWS_EXIT_PROBE, or empty. */
 std::wstring probeVariable() {
-  wchar_t value[32]{};
-  const DWORD length = GetEnvironmentVariableW(L"NITRO_WINDOWS_EXIT_PROBE", value, 32);
-  return length == 0 || length >= 32 ? std::wstring() : std::wstring(value, length);
+  return nitro_example::env(L"NITRO_WINDOWS_EXIT_PROBE");
 }
 
 class ExitProbe final : public margelo::nitro::HybridObject {

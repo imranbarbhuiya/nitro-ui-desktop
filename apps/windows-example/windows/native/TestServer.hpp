@@ -38,9 +38,8 @@ private:
   std::wstring _outputPath;
 };
 
-/** A response to `loopbackGet`: the status and body, or the error. */
+/** A response to `loopbackGet`: the body, or the error. */
 struct LoopbackResponse {
-  int status = 0;
   std::string body;
   std::string error;
 };

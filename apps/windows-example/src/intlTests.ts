@@ -149,20 +149,3 @@ export function intlChecks(): ProbeCheck[] {
   })
   return checks
 }
-
-/** Microseconds per call, for the calls an app makes in a list. */
-export function intlTimings(): string {
-  const names = Array.from({ length: 2000 }, (_, index) => `name ${(index * 7919) % 2000}`)
-  const measure = (label: string, count: number, run: (index: number) => void) => {
-    const start = performance.now()
-    for (let index = 0; index < count; index++) run(index)
-    return `${label} ${(((performance.now() - start) * 1000) / count).toFixed(1)}`
-  }
-  return [
-    measure('first number', 1, () => (1234.5).toLocaleString('pl-PL')),
-    measure('first date', 1, () => afternoon.toLocaleString('pl-PL')),
-    measure('numbers', 5000, (index) => index.toLocaleString()),
-    measure('dates', 5000, (index) => new Date(index * 1e7).toLocaleDateString()),
-    measure('sort of 2,000 by localeCompare', 1, () => names.slice().sort((a, b) => a.localeCompare(b))),
-  ].join(', ')
-}

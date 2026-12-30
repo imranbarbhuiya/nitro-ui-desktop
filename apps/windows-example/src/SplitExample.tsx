@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createSplitNavigator, useNavigation, useRoute, useSplitView, type SplitBehavior, type SplitDisplayMode, type SplitNavigationProp } from 'nitro-ui-navigation'
-import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { ScrollView, ScrollViewContent, Text, TextInput, View } from 'nitro-ui-renderer'
+import { probeActions, probeState, registerProbeActions } from './probeState'
+import { Button } from './StackExample'
 import { useExampleTheme } from './theme'
 
 type SplitParams = {
@@ -27,18 +28,13 @@ export function SplitExample() {
   // Bumped to mount the navigator again (the self-test's first mount with a display mode set).
   const [mount, setMount] = useState(0)
   useEffect(() => {
-    probeActions.splitPrefersCollapsed = (on = 1) => setCollapsed(on !== 0)
-    probeActions.splitDisplayMode = (index = 0) => setDisplayMode(displayModes[index] ?? 'automatic')
-    probeActions.splitBehavior = (index = 0) => setSplitBehavior(splitBehaviors[index] ?? 'automatic')
-    probeActions.splitMinimumDetailWidth = (width = 0) => setMinimumDetailWidth(width === 0 ? undefined : width)
-    probeActions.splitRemount = () => setMount((count) => count + 1)
-    return () => {
-      delete probeActions.splitPrefersCollapsed
-      delete probeActions.splitDisplayMode
-      delete probeActions.splitBehavior
-      delete probeActions.splitMinimumDetailWidth
-      delete probeActions.splitRemount
-    }
+    return registerProbeActions({
+      splitPrefersCollapsed: (on = 1) => setCollapsed(on !== 0),
+      splitDisplayMode: (index = 0) => setDisplayMode(displayModes[index] ?? 'automatic'),
+      splitBehavior: (index = 0) => setSplitBehavior(splitBehaviors[index] ?? 'automatic'),
+      splitMinimumDetailWidth: (width = 0) => setMinimumDetailWidth(width === 0 ? undefined : width),
+      splitRemount: () => setMount((count) => count + 1),
+    })
   }, [])
   return (
     <Split.Navigator
@@ -70,23 +66,6 @@ export function SplitExample() {
 
 type Navigation = SplitNavigationProp<SplitParams>
 
-function Button({ label, onTap }: { label: string; onTap: () => void }) {
-  const theme = useExampleTheme()
-  const gestures = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = onTap
-    return [gesture]
-    // The buttons' handlers use only values that stay the same while a screen is mounted.
-  }, [])
-  return (
-    <View style={{ background: theme.chip, cornerRadius: 10, borderColor: theme.border }} layout={{ paddingVertical: 8, paddingHorizontal: 16, borderWidth: 1 }} gestureRecognizers={gestures}>
-      <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
-        {label}
-      </Text>
-    </View>
-  )
-}
-
 /** Records what the split tells its screens, for the self-test. */
 function useRecordSplit() {
   const split = useSplitView()
@@ -115,19 +94,15 @@ function Library() {
     return navigation.addListener('state', record)
   }, [navigation])
   useEffect(() => {
-    probeActions.splitShowDetail = (n = 1) => navigation.showDetail('Item', { n: n })
-    probeActions.splitPush = () => navigation.push('Item', { n: 100 + nextItem++ })
-    probeActions.splitPushHeaderless = () => navigation.push('Item', { n: 900 + nextItem++ })
-    probeActions.splitPopToTop = () => navigation.dispatch({ type: 'POP_TO_TOP' })
-    probeActions.splitPop = () => navigation.goBack()
-    probeActions.splitShowSidebar = () => split.showSidebar()
-    probeActions.splitHideSidebar = () => split.hideSidebar()
-    probeActions.splitHideInspector = () => split.hideInspector()
-    return () => {
-      for (const name of ['splitShowDetail', 'splitPush', 'splitPushHeaderless', 'splitPopToTop', 'splitPop', 'splitShowSidebar', 'splitHideSidebar', 'splitHideInspector']) {
-        delete probeActions[name]
-      }
-    }
+    return registerProbeActions({
+      splitShowDetail: (n = 1) => navigation.showDetail('Item', { n: n }),
+      splitPush: () => navigation.push('Item', { n: 100 + nextItem++ }),
+      splitPushHeaderless: () => navigation.push('Item', { n: 900 + nextItem++ }),
+      splitPop: () => navigation.goBack(),
+      splitShowSidebar: () => split.showSidebar(),
+      splitHideSidebar: () => split.hideSidebar(),
+      splitHideInspector: () => split.hideInspector(),
+    })
   }, [navigation, split])
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 16, gap: 10, alignItems: 'flex-start' }}>

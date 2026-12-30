@@ -3,6 +3,7 @@ import { Platform } from 'nitro-ui-core'
 import { isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
+import { messageOf } from './checkRunner'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { checkClipboard, checkDesktop, checkNotifications, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
 import { desktopControlActions } from './desktopControlTests'
@@ -11,7 +12,7 @@ import { desktopInteractionActions } from './desktopInteractionTests'
 import { desktopMenuActions } from './desktopMenuTests'
 import { desktopPopupActions } from './desktopPopupTests'
 import { desktopWindowActions } from './desktopWindowTests'
-import { intlChecks, intlTimings } from './intlTests'
+import { intlChecks } from './intlTests'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
@@ -59,7 +60,7 @@ export function installSelfTestProbe(controller: ViewController): void {
   const consoleError = console.error.bind(console)
   console.error = (...args: unknown[]) => {
     probeState.console.errors++
-    probeState.console.lastError = args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(' ')
+    probeState.console.lastError = args.map(messageOf).join(' ')
     consoleError(...args)
   }
   const appearanceEvents: string[] = []
@@ -96,7 +97,7 @@ export function installSelfTestProbe(controller: ViewController): void {
     for (const entry of links) {
       const refuse = (error: unknown) => {
         entry.outcome = 'refused'
-        entry.message = error instanceof Error ? error.message : String(error)
+        entry.message = messageOf(error)
       }
       try {
         Linking.openURL(entry.url).then(() => {
@@ -125,7 +126,6 @@ export function installSelfTestProbe(controller: ViewController): void {
           detail: `${frame.width}x${frame.height}`,
         },
         ...intlChecks(),
-        { name: 'Intl: microseconds per call', passed: true, detail: intlTimings() },
       ],
       appearanceEvents: [...appearanceEvents],
       colorScheme: colorScheme,
@@ -207,16 +207,12 @@ export function installSelfTestProbe(controller: ViewController): void {
   probeActions.stackFirstState = (mode = 1) => {
     presentFirstStateStack(controller, mode)
   }
-  probeActions.stackFirstStateClose = () => {
-    dismissFirstStateStack()
-  }
+  probeActions.stackFirstStateClose = dismissFirstStateStack
   // A split navigator in a presented controller, its inspector in a sheet over it.
   probeActions.sheetSplit = () => {
     presentSheetSplit(controller)
   }
-  probeActions.sheetSplitClose = () => {
-    dismissSheetSplit()
-  }
+  probeActions.sheetSplitClose = dismissSheetSplit
   // A frame callback and a timer each cancel another that is due with them, and an interval falls due many times, all
   // while JS is busy: the UI thread has the calls queued by the time it is free.
   probeActions.timersWhileBusy = () => {
@@ -245,15 +241,9 @@ export function installSelfTestProbe(controller: ViewController): void {
     }
   }
   // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
-  probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {
-    runNetworkTests(port, rawHeadersPort)
-  }
-  probeActions.networkInFlight = (port = 0, rawHeadersPort = 0, tag = 0) => {
-    startInFlightNetworking(port, rawHeadersPort, tag)
-  }
-  probeActions.networkWindowsChecks = (port = 0, rawHeadersPort = 0) => {
-    runWindowsNetworkChecks(port, rawHeadersPort)
-  }
+  probeActions.networkTests = runNetworkTests
+  probeActions.networkInFlight = startInFlightNetworking
+  probeActions.networkWindowsChecks = runWindowsNetworkChecks
   probeActions.networkLifetimes = (port = 0, rawHeadersPort = 0) => {
     startFetchLifetimes(port, rawHeadersPort, 'lifetime-endless')
   }

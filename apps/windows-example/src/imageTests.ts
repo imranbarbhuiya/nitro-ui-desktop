@@ -4,21 +4,12 @@
 import { type Image, ImageFactory, type ImageLoader } from 'nitro-ui-renderer/hybrids'
 import huge from './assets/huge.svg'
 import logo from './assets/logo.svg'
+import { type Check, messageOf, runChecks, sleep } from './checkRunner'
 import { BASE } from './networkTests/testServer'
 import { probeState } from './probeState'
 
-type Check = {
-  name: string
-  /** Resolves with what was seen if the check passed; throws with what was seen if not. */
-  run: () => Promise<string>
-}
-
 /** The loaders the Images screen shows, which some checks ask again. */
 export type ImageCheckLoaders = { modes: ImageLoader }
-
-const oneLine = (text: string) => text.replace(/[\t\r\n]+/g, ' ')
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-const sleep = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
 
 function outcome(run: () => unknown): string {
   try {
@@ -269,8 +260,7 @@ function checks(loaders: ImageCheckLoaders): Check[] {
         const detail = `100000x100000 header: ${header}; 20000x20000 header: ${area}; 96-megapixel image: ${full}; truncated: ${truncated}; corrupt: ${corrupt}; garbage: ${garbage}; empty: ${empty}; SVG data 1000000x1000000: ${wide}; SVG data with entity expansion: ${laughs}; bundled SVG 1000000x1000000: ${bundled}; blank 10000x10000: ${blank}; blank 40000x1: ${side}; resize to 30000x30000: ${resize}; resize to 4294967396x10: ${wrap}; ICO around a 257x1 PNG: ${icoWide}; around a 1x8192 PNG: ${icoTall}; around a 256x256 PNG: ${icoLargest}`
         const pixels = /^accepted: (\d+)x(\d+) pixels$/.exec(bundled)
         const passed =
-          header.includes('32768 a side') && area.includes('67108864 pixels') && full.includes('67108864 pixels') && (truncated === 'accepted: 64x64' || truncated.includes('could not be decoded')) &&
-          (corrupt === 'accepted: 64x64' || corrupt.includes('could not be decoded')) &&
+          header.includes('32768 a side') && area.includes('67108864 pixels') && full.includes('67108864 pixels') && truncated === 'accepted: 64x64' && corrupt === 'accepted: 64x64' &&
           garbage.includes('not an image') && empty.includes('empty') && pixels !== null && Number(pixels[1]) * Number(pixels[2]) <= 64 * 1024 * 1024 &&
           wide.includes('SVG') && wide.includes('bundled') && laughs.includes('SVG') && laughs.includes('bundled') && blank.includes('MiB') && side.includes('32768') && resize.includes('MiB') && wrap.includes('32768') &&
           icoWide.includes('PNG of 257x1') && icoWide.includes('at most 256 a side') && icoTall.includes('PNG of 1x8192') && icoTall.includes('at most 256 a side') &&
@@ -434,19 +424,9 @@ export function runImageChecks(loaders: ImageCheckLoaders): void {
   images.results = ''
   images.total = list.length
   images.done = false
-  void (async () => {
-    for (const check of list) {
-      const started = Date.now()
-      let passed = true
-      let detail: string
-      try {
-        detail = await check.run()
-      } catch (error) {
-        passed = false
-        detail = messageOf(error)
-      }
-      images.results += `${passed ? 'PASS' : 'FAIL'}\t${Date.now() - started}\t${oneLine(check.name)}\t${oneLine(detail)}\n`
-    }
+  void runChecks(list, (line) => {
+    images.results += line
+  }).then(() => {
     images.done = true
-  })()
+  })
 }

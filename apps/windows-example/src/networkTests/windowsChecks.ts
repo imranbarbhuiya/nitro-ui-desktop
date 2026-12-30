@@ -3,18 +3,10 @@
 // once JS drops them. The native self-test (windows/native/SelfTest.cpp) runs them after the ported suite and records
 // each result line; test-server/server.ts serves the endpoints, on loopback only.
 import { Networking, WebSocket } from 'nitro-networking'
+import { type Check, messageOf, oneLine, runChecks, sleep } from '../checkRunner'
 import { probeState } from '../probeState'
 import { BASE, configureTestServer, RAW_HEADERS_BASE, WS_BASE } from './testServer'
 
-type Check = {
-  name: string
-  /** Resolves with what was seen if the check passed; throws with what was seen if not. */
-  run: () => Promise<string>
-}
-
-const oneLine = (text: string) => text.replace(/[\t\r\n]+/g, ' ')
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-const sleep = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds))
 const port = () => new URL(BASE).port
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>
@@ -355,21 +347,11 @@ export function runWindowsNetworkChecks(serverPort: number, rawHeadersPort: numb
   network.windows = ''
   network.windowsTotal = checks.length
   network.windowsDone = false
-  void (async () => {
-    for (const check of checks) {
-      const started = Date.now()
-      let passed = true
-      let detail: string
-      try {
-        detail = await check.run()
-      } catch (error) {
-        passed = false
-        detail = messageOf(error)
-      }
-      network.windows += `${passed ? 'PASS' : 'FAIL'}\t${Date.now() - started}\t${oneLine(check.name)}\t${oneLine(detail)}\n`
-    }
+  void runChecks(checks, (line) => {
+    network.windows += line
+  }).then(() => {
     network.windowsDone = true
-  })()
+  })
 }
 
 /**

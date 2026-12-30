@@ -7,6 +7,7 @@ import {
 import { useNavigation } from 'nitro-ui-navigation'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
 import { Widgets } from 'nitro-ui-widgets'
+import { messageOf } from './checkRunner'
 import { accents, initialFocus, isFocusData, type Accent } from './focusData'
 import { useExampleTheme } from './theme'
 
@@ -90,8 +91,6 @@ function Detail({ children }: { children: string }) {
   return <Text fontSize={14} color={theme.textSecondary} numberOfLines={3}>{children}</Text>
 }
 
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
-
 function Companion({ win, ping }: { win: DesktopWindow, ping: () => void }) {
   const theme = useExampleTheme()
   const [sent, setSent] = useState(0)
@@ -137,7 +136,7 @@ function WindowDemo() {
       setOpened(true)
       win.focus()
     } catch (error) {
-      setError(errorText(error))
+      setError(messageOf(error))
     }
   }
 
@@ -173,7 +172,7 @@ function DragDemo() {
           { view: source.current, x, y },
         )
       } catch (error) {
-        setResult(errorText(error))
+        setResult(messageOf(error))
       }
     },
   })
@@ -214,7 +213,7 @@ function Files() {
       setFile(path)
       setStatus('Selected file')
     } catch (error) {
-      if (parent.current) setStatus(errorText(error))
+      if (parent.current) setStatus(messageOf(error))
     }
   }
   function fileAction(action: 'copy' | 'reveal') {
@@ -223,7 +222,7 @@ function Files() {
       else DesktopShell.revealInFileManager(file)
       setStatus(action === 'copy' ? 'Path copied to the clipboard.' : 'Selected in File Explorer.')
     } catch (error) {
-      setStatus(errorText(error))
+      setStatus(messageOf(error))
     }
   }
   return (
@@ -299,7 +298,7 @@ function SystemTools() {
       try {
         DesktopShortcuts.unregister(hotkey.current)
       } catch (error) {
-        console.warn(errorText(error))
+        console.warn(messageOf(error))
       }
       hotkey.current = undefined
     }
@@ -310,7 +309,7 @@ function SystemTools() {
       DesktopApp.activate()
       setStatus(`Requested activation from the ${from}.`)
     } catch (error) {
-      setStatus(errorText(error))
+      setStatus(messageOf(error))
     }
   }
   function toggleTray() {
@@ -329,7 +328,7 @@ function SystemTools() {
       setStatus('Find “NitroUI desktop tools” in the notification area, then choose Show NitroUI from its menu.')
     } catch (error) {
       icon?.remove()
-      setStatus(errorText(error))
+      setStatus(messageOf(error))
     }
   }
   function toggleShortcut() {
@@ -347,7 +346,7 @@ function SystemTools() {
         setStatus(`Switch to another app and press ${shortcut} to bring this window forward.`)
       }
     } catch (error) {
-      setStatus(errorText(error))
+      setStatus(messageOf(error))
     }
   }
   async function notify() {
@@ -358,7 +357,7 @@ function SystemTools() {
       await DesktopNotifications.show({ id: notificationId, title: 'NitroUI desktop tools', body: 'Click to return to the example.' })
       if (listener.current) setStatus('Sent a silent notification. Check Notification Center if no banner appears.')
     } catch (error) {
-      setStatus(errorText(error))
+      setStatus(messageOf(error))
     }
   }
   return (

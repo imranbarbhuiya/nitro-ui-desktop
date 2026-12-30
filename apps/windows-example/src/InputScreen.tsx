@@ -14,8 +14,9 @@ import {
   type TextInputEdit,
   type TextInputRef,
 } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { useExampleTheme } from './theme'
+import { useTap } from './useTap'
 
 /** A marked (IME composition) range as the probe logs it: `start-end`, or `none`. */
 function markedRange(range: { start: number; end: number } | undefined): string {
@@ -44,14 +45,6 @@ function linesOf(lines: number): string {
 /** `words` words, `w1 w2 …`, one line at a wide width and several at a narrow one; empty for 0. */
 function wordsOf(words: number): string {
   return Array.from({ length: words }, (_, index) => `w${index + 1}`).join(' ')
-}
-
-function useTap(onTap: () => void) {
-  return useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = onTap
-    return [gesture]
-  }, [onTap])
 }
 
 /** A sheet the "Clear the row and open a sheet" button presents. */
@@ -168,32 +161,23 @@ export function InputScreen() {
     [theme],
   )
   useEffect(() => {
-    probeActions.inputSelfSizingSetText = (lines = 0) => selfSizingRef.current?.setText(linesOf(lines))
-    probeActions.inputSelfSizingRowSetText = (lines = 0) => rowInputRef.current?.setText(linesOf(lines))
-    probeActions.inputSelfSizingEndSetText = (lines = 0) => endRowInputRef.current?.setText(linesOf(lines))
-    probeActions.inputSelfSizingEndClear = (mode = 0) => setEndClear((current) => ({ count: current.count + 1, mode: mode }))
-    probeActions.inputFitSetText = (words = 0) => fitInputRef.current?.setText(wordsOf(words))
-    probeActions.inputFitWidth = (width = 400) => setFitWidth(width)
-    probeActions.inputFitBorder = (width = 1) => setFitBorder(width)
-    probeActions.inputMany = (count = 0, selfSizing = 0) => {
-      setManySelfSizing(selfSizing !== 0)
-      setManyInputs(count)
-    }
-    return () => {
-      delete probeActions.inputSelfSizingSetText
-      delete probeActions.inputSelfSizingRowSetText
-      delete probeActions.inputSelfSizingEndSetText
-      delete probeActions.inputSelfSizingEndClear
-      delete probeActions.inputFitSetText
-      delete probeActions.inputFitWidth
-      delete probeActions.inputFitBorder
-      delete probeActions.inputMany
-    }
+    return registerProbeActions({
+      inputSelfSizingSetText: (lines = 0) => selfSizingRef.current?.setText(linesOf(lines)),
+      inputSelfSizingRowSetText: (lines = 0) => rowInputRef.current?.setText(linesOf(lines)),
+      inputSelfSizingEndSetText: (lines = 0) => endRowInputRef.current?.setText(linesOf(lines)),
+      inputSelfSizingEndClear: (mode = 0) => setEndClear((current) => ({ count: current.count + 1, mode: mode })),
+      inputFitSetText: (words = 0) => fitInputRef.current?.setText(wordsOf(words)),
+      inputFitWidth: (width = 400) => setFitWidth(width),
+      inputFitBorder: (width = 1) => setFitBorder(width),
+      inputMany: (count = 0, selfSizing = 0) => {
+        setManySelfSizing(selfSizing !== 0)
+        setManyInputs(count)
+      },
+    })
   }, [])
   // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.
   const clearAndPresent = useMemo(
     () => () => {
-      probeState.input.clearAndPresent++
       try {
         rowInputRef.current?.setText('')
         const sheet = new ViewController()

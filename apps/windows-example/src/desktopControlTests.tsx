@@ -247,7 +247,6 @@ function EdgeScene() {
 const Split = createSplitNavigator<{ Folders: undefined }>()
 let split: DesktopWindow | undefined
 let splitController: ViewController | undefined
-let sheet: ViewController | undefined
 
 /** A split view that the toolbar's sidebar button hides and shows, in a window without a title bar of its own. */
 function SplitScene() {
@@ -309,11 +308,10 @@ export const desktopControlActions = {
   desktopControlsSplit() {
     split = createDesktopWindow({ title: 'Nitro split controls', width: 900, height: 500, titleBarStyle: 'hiddenInset' }, () => <SplitScene />)
   },
-  desktopControlsSheet(shown = 1) {
-    if (shown === 0) return sheet?.dismiss(false, () => { sheet = undefined })
+  desktopControlsSheet() {
     if (!splitController) throw new Error('missing split scene')
-    sheet = new ViewController()
-    renderRoot(<SplitText text="A sheet" sheet button={shown === 2 ? 'In the sheet' : undefined} />, sheet)
+    const sheet = new ViewController()
+    renderRoot(<SplitText text="A sheet" sheet button="In the sheet" />, sheet)
     splitController.present(sheet, false, () => {})
   },
   desktopControlsEdges() {

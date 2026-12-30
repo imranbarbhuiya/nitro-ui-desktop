@@ -13,13 +13,8 @@ const First = createStackNavigator<FirstStateParams>()
 
 type InitialState = NonNullable<ComponentProps<typeof NavigationContainer>['initialState']>
 
-/** The screens a link opens, as an app's own link handler builds them: each path segment one screen over the last. */
-const screensForPath: Record<string, keyof FirstStateParams> = { home: 'FirstHome', sheet: 'FirstSheet' }
-
-/** A partial state, as from a deep link: `home/sheet` is the home screen with the modal sheet over it. */
-function stateFromPath(path: string): InitialState {
-  return { routes: path.split('/').map((segment) => ({ name: screensForPath[segment] ?? 'FirstHome' })) }
-}
+/** A partial state, as from a deep link: the home screen with the modal sheet over it. */
+const linkedState: InitialState = { routes: [{ name: 'FirstHome' }, { name: 'FirstSheet' }] }
 
 /** The state the container had when it last showed its sheet, as an app persists it (JSON) to restore it on launch. */
 let savedState: string | undefined
@@ -53,7 +48,7 @@ let presented: ViewController | undefined
  * link (`mode` 1, a partial state) or restored from the state saved the last time (`mode` 2, the full state as JSON).
  */
 export function presentFirstStateStack(over: ViewController, mode: number): void {
-  const initialState = mode === 2 && savedState !== undefined ? (JSON.parse(savedState) as InitialState) : stateFromPath('home/sheet')
+  const initialState = mode === 2 && savedState !== undefined ? (JSON.parse(savedState) as InitialState) : linkedState
   probeState.firstState.restored = mode === 2 && savedState !== undefined ? 1 : 0
   const container = createRef<ComponentRef<typeof NavigationContainer>>()
   const controller = new ViewController()

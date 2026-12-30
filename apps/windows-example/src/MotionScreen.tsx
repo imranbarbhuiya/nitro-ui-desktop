@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimationCurve, type Animator, TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
-import { probeActions, probeState } from './probeState'
+import { probeActions } from './probeState'
 import { useExampleTheme } from './theme'
 
 /** A tappable chip that calls the latest `onPress`. */
@@ -37,17 +37,12 @@ export function MotionScreen() {
   const [boxShown, setBoxShown] = useState(true)
   const [values, setValues] = useState('opacity 1.00, x 0, scale 1.00, rotation 0')
 
-  /** Copies the box's model values to the label and the probe. */
+  /** Copies the box's model values to the label. */
   const report = () => {
     const box = boxRef.current
     if (box == null) {
       return
     }
-    const motion = probeState.motion
-    motion.opacity = box.opacity
-    motion.x = box.translation.x
-    motion.scale = box.scale.x
-    motion.rotation = box.rotation
     setValues(`opacity ${box.opacity.toFixed(2)}, x ${box.translation.x.toFixed(0)}, scale ${box.scale.x.toFixed(2)}, rotation ${box.rotation.toFixed(0)}`)
   }
 

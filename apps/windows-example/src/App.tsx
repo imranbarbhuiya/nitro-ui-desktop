@@ -7,6 +7,7 @@ import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import counterIcon from './assets/tab-counter.svg'
 import templateIcon from './assets/tab-template.svg'
+import { messageOf } from './checkRunner'
 import { DesktopScreen } from './DesktopScreen'
 import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
@@ -15,7 +16,7 @@ import { InputScreen } from './InputScreen'
 import { ListExample } from './ListExample'
 import { MotionScreen } from './MotionScreen'
 import { NestingScreen } from './NestingScreen'
-import { probeActions, probeState } from './probeState'
+import { probeState, registerProbeActions } from './probeState'
 import { ScrollScreen } from './ScrollScreen'
 import { ShadowsScreen } from './ShadowsScreen'
 import { SplitExample } from './SplitExample'
@@ -45,19 +46,17 @@ export function App() {
   const [hasTabColors, setHasTabColors] = useState(false)
   const [stackIcon, setStackIcon] = useState<NativeImage | undefined>(undefined)
   useEffect(() => {
-    probeActions.stackTabIcon = (shown) => {
-      if (shown === 0) {
-        setStackIcon(undefined)
-        return
-      }
-      const image = shown === 2 ? templateIcon : logo
-      image.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
-    }
-    probeActions.tabColors = (on) => setHasTabColors(on !== 0)
-    return () => {
-      delete probeActions.stackTabIcon
-      delete probeActions.tabColors
-    }
+    return registerProbeActions({
+      stackTabIcon: (shown) => {
+        if (shown === 0) {
+          setStackIcon(undefined)
+          return
+        }
+        const image = shown === 2 ? templateIcon : logo
+        image.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
+      },
+      tabColors: (on) => setHasTabColors(on !== 0),
+    })
   }, [])
   return (
     <NavigationContainer>
@@ -81,10 +80,6 @@ export function App() {
   )
 }
 
-/**
- * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
- * bundled font and a paragraph cut at three lines, which the self-test checks render.
- */
 /** The gradient the Gallery's masked views show through a pill and through text. */
 const maskGradient = {
   type: 'linear-gradient' as const,
@@ -103,59 +98,56 @@ const glassEffects = ['regular', 'clear', 'none'] as const
 const glassSchemes = ['system', 'light', 'dark'] as const
 const glassStripes = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#2563eb', '#9333ea', '#ec4899']
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
+/**
+ * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
+ * bundled font and a paragraph cut at three lines, which the self-test checks render.
+ */
 function GalleryScreen() {
   const theme = useExampleTheme()
   const abelRef = useRef<Label | null>(null)
   useEffect(() => {
-    // Through the JS bindings, for the native self-test: names that are not font names, and bytes that are not a font.
-    probeActions.galleryFonts = () => {
-      const label = abelRef.current
-      if (label == null) {
-        throw new Error('The Abel label is not mounted.')
-      }
-      const original = label.font
-      const refusals = notFontNames.map((name) => {
-        try {
-          label.font = name
-          return `${name}: accepted`
-        } catch (error) {
-          return `${name}: ${errorMessage(error)}`
+    return registerProbeActions({
+      // Through the JS bindings, for the native self-test: names that are not font names, and bytes that are not a font.
+      galleryFonts: () => {
+        const label = abelRef.current
+        if (label == null) {
+          throw new Error('The Abel label is not mounted.')
         }
-      })
-      try {
-        label.font = longFontName
-        probeState.fonts.longName = 'accepted'
-      } catch (error) {
-        probeState.fonts.longName = errorMessage(error)
-      }
-      label.font = original
-      probeState.fonts.refusals = refusals.join('\n')
-      try {
-        Fonts.registerFont('nitro-selftest-invalid', new Uint8Array(64).fill(7).buffer)
-        probeState.fonts.invalid = 'accepted'
-      } catch (error) {
-        probeState.fonts.invalid = errorMessage(error)
-      }
-    }
-    return () => {
-      delete probeActions.galleryFonts
-    }
+        const original = label.font
+        const refusals = notFontNames.map((name) => {
+          try {
+            label.font = name
+            return `${name}: accepted`
+          } catch (error) {
+            return `${name}: ${messageOf(error)}`
+          }
+        })
+        try {
+          label.font = longFontName
+          probeState.fonts.longName = 'accepted'
+        } catch (error) {
+          probeState.fonts.longName = messageOf(error)
+        }
+        label.font = original
+        probeState.fonts.refusals = refusals.join('\n')
+        try {
+          Fonts.registerFont('nitro-selftest-invalid', new Uint8Array(64).fill(7).buffer)
+          probeState.fonts.invalid = 'accepted'
+        } catch (error) {
+          probeState.fonts.invalid = messageOf(error)
+        }
+      },
+    })
   }, [])
   const [glass, setGlass] = useState({ effect: 0, tinted: false, scheme: 0, animated: true })
   useEffect(() => {
-    // For the self-test: the glass card's effect, tint, color scheme and animation.
-    probeActions.glassEffect = (index = 0) => setGlass((current) => ({ ...current, effect: index }))
-    probeActions.glassTint = (on = 1) => setGlass((current) => ({ ...current, tinted: on !== 0 }))
-    probeActions.glassScheme = (index = 0) => setGlass((current) => ({ ...current, scheme: index }))
-    probeActions.glassAnimated = (on = 1) => setGlass((current) => ({ ...current, animated: on !== 0 }))
-    return () => {
-      delete probeActions.glassEffect
-      delete probeActions.glassTint
-      delete probeActions.glassScheme
-      delete probeActions.glassAnimated
-    }
+    return registerProbeActions({
+      // For the self-test: the glass card's effect, tint, color scheme and animation.
+      glassEffect: (index = 0) => setGlass((current) => ({ ...current, effect: index })),
+      glassTint: (on = 1) => setGlass((current) => ({ ...current, tinted: on !== 0 })),
+      glassScheme: (index = 0) => setGlass((current) => ({ ...current, scheme: index })),
+      glassAnimated: (on = 1) => setGlass((current) => ({ ...current, animated: on !== 0 })),
+    })
   }, [])
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', alignItems: 'center', padding: 24, gap: 16 }}>

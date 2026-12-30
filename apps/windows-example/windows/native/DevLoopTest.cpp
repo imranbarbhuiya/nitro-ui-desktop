@@ -21,6 +21,8 @@
 #include "DevHttp.hpp"
 #include "NativeWindow.hpp"
 #include "DevInternal.hpp"
+#include "TestArguments.hpp"
+#include "TestHelpers.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroWindows/AppHost.hpp>
@@ -41,23 +43,11 @@
 namespace {
 
 using margelo::nitro::windows::AppHost;
+using nitro_example::env;
+using selftest::format;
+using selftest::inputSite;
+using selftest::narrow;
 namespace dev = margelo::nitro::dev;
-
-std::wstring env(const wchar_t* name) {
-  wchar_t buffer[2048];
-  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
-  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
-}
-
-std::string narrow(BSTR text) {
-  return text == nullptr ? std::string() : winrt::to_string(std::wstring_view(text, SysStringLen(text)));
-}
-
-std::string format(const char* pattern, auto... values) {
-  char buffer[512];
-  std::snprintf(buffer, sizeof(buffer), pattern, values...);
-  return buffer;
-}
 
 /** The visible top-level windows of this process: the app's window and the dev server launcher's. */
 std::vector<HWND> processWindows() {
@@ -213,24 +203,6 @@ void runUia(std::function<Seen(Uia&)> work, std::function<void(Seen)> done) {
     }
     margelo::nitro::windows::enqueueOnUIThread([done, seen] { done(seen); });
   }).detach();
-}
-
-/** The child window XAML reads keyboard messages from: posting to it reaches only this app's window. */
-HWND inputSite(HWND window) {
-  HWND found = nullptr;
-  EnumChildWindows(
-      window,
-      [](HWND child, LPARAM context) -> BOOL {
-        wchar_t name[128];
-        GetClassNameW(child, name, static_cast<int>(std::size(name)));
-        if (std::wstring_view(name).find(L"InputSite") != std::wstring_view::npos) {
-          *reinterpret_cast<HWND*>(context) = child;
-          return FALSE;
-        }
-        return TRUE;
-      },
-      reinterpret_cast<LPARAM>(&found));
-  return found;
 }
 
 LPARAM keyData(UINT key) {
@@ -478,6 +450,17 @@ private:
     return uia.byName(name) != nullptr ? Seen{true, winrt::to_string(name) + " shown"} : Seen{false, winrt::to_string(name) + " not shown"};
   }
 
+  /** Types `url` in the server list's box and invokes Connect. */
+  static Seen connectTo(Uia& uia, const std::wstring& url) {
+    auto field = uia.byId(L"DevServerURL");
+    auto connect = uia.byName(L"Connect");
+    if (field == nullptr || connect == nullptr) {
+      return {false, "no URL field or Connect button"};
+    }
+    const bool typed = Uia::setValue(*field, url);
+    return {typed && Uia::invoke(*connect), typed ? "URL set and Connect invoked" : "the URL field takes no value"};
+  }
+
   static Seen loadingHidden(Uia& uia) {
     // Something gone counts only where there are windows to look in.
     if (uia.roots.empty()) {
@@ -506,17 +489,19 @@ private:
     return window == nullptr ? nullptr : inputSite(window->native().hwnd);
   }
 
-  /** Presses `key` with Ctrl (and Shift when `shift`) held for this thread, as the shortcut handlers read them. */
-  void pressShortcut(UINT key, bool shift, std::function<bool()> handled, std::function<void(bool)> then, int repeats = 0) {
+  void pressEscape() {
+    if (const HWND target = site(); target != nullptr) {
+      postKey(target, VK_ESCAPE);
+    }
+  }
+
+  /** Presses `key` with Ctrl held for this thread, as the shortcut handlers read them. */
+  void pressShortcut(UINT key, std::function<bool()> handled, std::function<void(bool)> then, int repeats = 0) {
     const HWND target = site();
     BYTE state[256];
     GetKeyboardState(state);
     state[VK_CONTROL] |= 0x80;
     state[VK_LCONTROL] |= 0x80;
-    if (shift) {
-      state[VK_SHIFT] |= 0x80;
-      state[VK_LSHIFT] |= 0x80;
-    }
     SetKeyboardState(state);
     if (target != nullptr && repeats == 0) {
       postKey(target, key);
@@ -538,7 +523,7 @@ private:
       AppHost::after(held, [then, met] {
         BYTE state[256];
         GetKeyboardState(state);
-        for (const UINT vk : {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT}) {
+        for (const UINT vk : {VK_CONTROL, VK_LCONTROL}) {
           state[vk] &= 0x7f;
         }
         SetKeyboardState(state);
@@ -570,7 +555,6 @@ private:
              session.has_value() ? format("server %s, offline bundle %s, app loaded %s", session->serverURL.c_str(), session->offline ? "yes" : "no",
                                           session->appLoaded ? "yes" : "no")
                                  : std::string("no dev session"));
-      _reloads = AppHost::reloadCount();
       until(loadingHidden, [this, done](Seen seen) {
         record("dev loop: the loading indicator goes once the app rendered", seen.ok, seen.detail);
         openDevTab([this, done](Seen seen) {
@@ -704,7 +688,7 @@ private:
 
   void checkMenu(Done done) {
     pressShortcut(
-        'D', false, [] { return dev::ui::menuVisible(); },
+        'D', [] { return dev::ui::menuVisible(); },
         [this, done](bool) {
           until(
               [](Uia& uia) -> Seen {
@@ -720,10 +704,7 @@ private:
               },
               [this, done](Seen menu) {
                 record("dev menu: Ctrl+D opens it, connected to the dev server", menu.ok, menu.detail);
-                const HWND target = site();
-                if (target != nullptr) {
-                  postKey(target, VK_ESCAPE);
-                }
+                pressEscape();
                 until([](Uia& uia) { return Seen{!uia.roots.empty() && uia.byId(L"DevMenu") == nullptr, "menu closed"}; }, [this, done](Seen closed) {
                   record("dev menu: Escape closes it", closed.ok, closed.detail + ", focus then \"" + focusSeen() + "\"");
                   done();
@@ -738,7 +719,7 @@ private:
     const uint64_t loads = dev::loadsStarted();
     const uint64_t opened = dev::httpStats().opened;
     pressShortcut(
-        'R', false, [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
+        'R', [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
         [this, done, reloads, loads, opened](bool reloaded) {
           openDevTab([this, done, reloads, loads, opened, reloaded](Seen) {
             until(
@@ -763,10 +744,6 @@ private:
         4);
   }
 
-  /**
-   A reload while the server chosen last is still downloading (Ctrl+R right after picking another server) loads that
-   server, not the one the app ran from. The other server is this one as `localhost`.
-   */
   /** Reloads from the test's server (after a check that loaded from another), then `then`. */
   void backToTestServer(std::function<void(bool)> then) {
     const size_t back = AppHost::reloadCount();
@@ -820,14 +797,7 @@ private:
           const size_t picked = AppHost::reloadCount();
           const std::wstring url(winrt::to_hstring(other));
           until(
-              [url](Uia& uia) -> Seen {
-                auto field = uia.byId(L"DevServerURL");
-                auto connect = uia.byName(L"Connect");
-                if (field == nullptr || connect == nullptr) {
-                  return {false, "no URL field or Connect button"};
-                }
-                return {Uia::setValue(*field, url) && Uia::invoke(*connect), "URL set and Connect invoked"};
-              },
+              [url](Uia& uia) { return connectTo(uia, url); },
               [this, done, other, started, listShown, reloaded, listKept, picked](Seen connected) {
                 waitFor(
                     [picked] { return AppHost::reloadCount() > picked && AppHost::rootWindow() != nullptr && dev::currentSession().has_value(); },
@@ -852,9 +822,8 @@ private:
    */
   void checkRuntimeLauncherEndsWithIt(Done done) {
     const size_t reloads = AppHost::reloadCount();
-    auto opened = std::make_shared<int>(0);
     dev::DevSession::reload();
-    dev::launcher::show([opened](const std::string&) { ++*opened; }, [] {}, true);
+    dev::launcher::show([](const std::string&) {}, [] {}, true);
     const bool listShown = dev::launcher::visible();
     waitFor(
         [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
@@ -994,16 +963,13 @@ private:
             },
             [this, done](Seen opened) {
               waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, opened](bool fieldFocused) {
-                pressShortcut('D', false, [] { return dev::ui::menuVisible(); }, [this, done, opened, fieldFocused](bool menuShown) {
+                pressShortcut('D', [] { return dev::ui::menuVisible(); }, [this, done, opened, fieldFocused](bool menuShown) {
                   waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done, opened, fieldFocused, menuShown](bool menuFocused) {
                     const std::string inMenu = focusSeen();
                     // Stays there: the app's sheet does not pull it back.
                     AppHost::after(500, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu] {
                       const std::string kept = focusSeen();
-                      const HWND target = site();
-                      if (target != nullptr) {
-                        postKey(target, VK_ESCAPE);
-                      }
+                      pressEscape();
                       waitFor([] { return !dev::ui::menuVisible(); }, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept](bool closed) {
                         waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept, closed](bool back) {
                           runUia(probeSheetShown, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept, closed, back](Seen sheet) {
@@ -1027,9 +993,7 @@ private:
   /**
    Two console errors in one turn, logged from the app's sheet with its field focused: the second draws the error sheet
    again before the first one's first layout, and the sheet still takes the focus (Escape dismisses it, not the app's).
-   A regression check: over the app's window the sheet takes the focus at once, before its first layout, so this passes
-   without the focus the sheet asks for again at a redraw. That is for a sheet drawn into a launcher window made in the
-   same call, which happened only while a runtime was torn down, where errors are now dropped.
+   Over the app's window the sheet takes the focus at once, so this passes even without `focusPending` (DevErrors.cpp).
    */
   void checkTwoErrorsOverAppSheet(Done done) {
     until(
@@ -1045,17 +1009,13 @@ private:
                 const size_t logged = dev::errors::reportCount() - before;
                 waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done, fieldFocused, inField, shown, logged](bool sheetFocused) {
                   const std::string inSheet = focusSeen();
-                  const HWND target = site();
-                  if (target != nullptr) {
-                    postKey(target, VK_ESCAPE);
-                  }
+                  pressEscape();
                   waitFor([] { return !dev::errors::sheetVisible(); }, [this, done, fieldFocused, inField, shown, logged, sheetFocused, inSheet](bool closed) {
                     runUia(probeSheetShown, [this, done, fieldFocused, inField, shown, logged, sheetFocused, inSheet, closed](Seen sheet) {
                       record("errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
                              fieldFocused.ok && inField && shown && logged == 2 && sheetFocused && closed && sheet.ok,
                              fieldFocused.detail + ", " + std::to_string(logged) + " errors logged, " + (shown ? "sheet shown" : "no sheet") + ", focus \"" + inSheet +
-                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail +
-                                 " (a regression check: over the app's window the sheet takes the focus at once)");
+                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail);
                       dev::errors::hide();
                       invoke(L"Close probe sheet", [this, done](Seen) {
                         until([](Uia& uia) -> Seen {
@@ -1078,10 +1038,7 @@ private:
       const std::string inSheet = focusSeen();
       AppHost::after(500, [this, done, sheetFocused, inSheet] {
         const std::string kept = focusSeen();
-        const HWND target = site();
-        if (target != nullptr) {
-          postKey(target, VK_ESCAPE);
-        }
+        pressEscape();
         waitFor([] { return !dev::errors::sheetVisible(); }, [this, done, sheetFocused, inSheet, kept](bool closed) {
           waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, sheetFocused, inSheet, kept, closed](bool back) {
             runUia(probeSheetShown, [this, done, sheetFocused, inSheet, kept, closed, back](Seen sheet) {
@@ -1098,6 +1055,10 @@ private:
     });
   }
 
+  /**
+   A reload while the server chosen last is still downloading (Ctrl+R right after picking another server) loads that
+   server, not the one the app ran from. The other server is this one as `localhost`.
+   */
   void checkReloadKeepsChosenServer(Done done) {
     const std::string port = _serverURL.substr(_serverURL.rfind(':'));
     const std::string other = "http://localhost" + port;
@@ -1348,10 +1309,7 @@ private:
           return {error != nullptr && field != nullptr && text.find("Could not connect") != std::string::npos, "error \"" + text + "\""};
         },
         [this, done](Seen seen) {
-          bool launcherWindow = false;
-          for (const HWND window : processWindows()) {
-            launcherWindow = launcherWindow || windowTitle(window).find(L"Dev Server") != std::wstring::npos;
-          }
+          const bool launcherWindow = launcherWindowOpen();
           record("launcher: an unreachable dev server shows the launcher with the error", seen.ok && launcherWindow && AppHost::rootWindow() == nullptr,
                  seen.detail + (launcherWindow ? ", in the launcher window" : ", no launcher window"));
           done();
@@ -1462,15 +1420,7 @@ private:
     }
     static const std::wstring typed = L"http://someone:Kq7zXv9w@127.0.0.1:1";
     until(
-        [](Uia& uia) -> Seen {
-          auto field = uia.byId(L"DevServerURL");
-          auto connect = uia.byName(L"Connect");
-          if (field == nullptr || connect == nullptr) {
-            return {false, "no URL field or Connect button"};
-          }
-          const bool set = Uia::setValue(*field, typed);
-          return {set && Uia::invoke(*connect), set ? "typed and Connect invoked" : "the URL field takes no value"};
-        },
+        [](Uia& uia) { return connectTo(uia, typed); },
         [this, done, wrong, count = cases.size() + stored.size()](Seen typedSeen) {
           until(
               [](Uia& uia) -> Seen {
@@ -1507,26 +1457,11 @@ private:
   void checkLauncherConnect(Done done) {
     const std::wstring url(winrt::to_hstring(_serverURL));
     until(
-        [url](Uia& uia) -> Seen {
-          auto field = uia.byId(L"DevServerURL");
-          auto connect = uia.byName(L"Connect");
-          if (field == nullptr || connect == nullptr) {
-            return {false, "no URL field or Connect button"};
-          }
-          const bool typed = Uia::setValue(*field, url);
-          return {typed && Uia::invoke(*connect), typed ? "URL set and Connect invoked" : "the URL field takes no value"};
-        },
+        [url](Uia& uia) { return connectTo(uia, url); },
         [this, done](Seen typed) {
           waitFor([] { return AppHost::rootWindow() != nullptr; }, [this, done, typed](bool shown) {
             until(
-                [](Uia&) -> Seen {
-                  for (const HWND window : processWindows()) {
-                    if (windowTitle(window).find(L"Dev Server") != std::wstring::npos) {
-                      return {false, "launcher window still open"};
-                    }
-                  }
-                  return {true, "launcher window closed"};
-                },
+                [](Uia&) { return launcherWindowOpen() ? Seen{false, "launcher window still open"} : Seen{true, "launcher window closed"}; },
                 [this, done, typed, shown](Seen closed) {
                   const auto& session = dev::currentSession();
                   record("launcher: a URL typed through UI Automation connects and the app loads",
@@ -1550,7 +1485,6 @@ private:
   int _passed = 0;
   int _failed = 0;
   int _requests = 0;
-  size_t _reloads = 0;
   bool _finished = false;
 };
 
