@@ -77,6 +77,34 @@ const folders = ['Inbox', 'Work', 'Personal', 'Travel']
 
 const dayGroups = ['Today', 'Yesterday', 'Earlier This Week', 'Last Week', 'Earlier This Month']
 
+function messageText(i: number) {
+  return {
+    sender: senders[i % senders.length] ?? 'Amina Patel',
+    subject: subjects[i % subjects.length] ?? 'Design review notes',
+    preview: previews[i % previews.length] ?? '',
+    folder: folders[i % folders.length] ?? 'Inbox',
+  }
+}
+
+function messageItem(i: number): ListItem<InboxListTypes> {
+  const { sender, subject, preview, folder } = messageText(i)
+  const minute = String(i % 60).padStart(2, '0')
+  const hour = String(8 + (Math.floor(i / 60) % 12)).padStart(2, '0')
+  return {
+    key: `msg-${i}`,
+    type: 'message',
+    data: {
+      avatarIndex: i % 24,
+      sender: sender,
+      subject: subject,
+      preview: preview,
+      timestamp: `${hour}:${minute}`,
+      unread: i < 12 || i % 17 === 0,
+      folder: folder,
+    },
+  }
+}
+
 function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
   const normalized = query.trim().toLowerCase()
   const items: ListItem<InboxListTypes>[] = []
@@ -100,25 +128,7 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
           },
         })
       } else {
-        const sender = senders[i % senders.length] ?? 'Amina Patel'
-        const subject = subjects[i % subjects.length] ?? 'Design review notes'
-        const preview = previews[i % previews.length] ?? ''
-        const folder = folders[i % folders.length] ?? 'Inbox'
-        const minute = String(i % 60).padStart(2, '0')
-        const hour = String(8 + (Math.floor(i / 60) % 12)).padStart(2, '0')
-        items.push({
-          key: `msg-${i}`,
-          type: 'message',
-          data: {
-            avatarIndex: i % 24,
-            sender: sender,
-            subject: subject,
-            preview: preview,
-            timestamp: `${hour}:${minute}`,
-            unread: i < 12 || i % 17 === 0,
-            folder: folder,
-          },
-        })
+        items.push(messageItem(i))
       }
     }
     return items
@@ -129,27 +139,10 @@ function buildInboxItems(query: string): ListItem<InboxListTypes>[] {
     if (i % 50 === 0) {
       continue
     }
-    const sender = senders[i % senders.length] ?? 'Amina Patel'
-    const subject = subjects[i % subjects.length] ?? 'Design review notes'
-    const preview = previews[i % previews.length] ?? ''
-    const folder = folders[i % folders.length] ?? 'Inbox'
+    const { sender, subject, preview, folder } = messageText(i)
     const haystack = `${sender} ${subject} ${preview} ${folder}`.toLowerCase()
     if (haystack.includes(normalized)) {
-      const minute = String(i % 60).padStart(2, '0')
-      const hour = String(8 + (Math.floor(i / 60) % 12)).padStart(2, '0')
-      items.push({
-        key: `msg-${i}`,
-        type: 'message',
-        data: {
-          avatarIndex: i % 24,
-          sender: sender,
-          subject: subject,
-          preview: preview,
-          timestamp: `${hour}:${minute}`,
-          unread: i < 12 || i % 17 === 0,
-          folder: folder,
-        },
-      })
+      items.push(messageItem(i))
       matches += 1
     }
   }
@@ -167,7 +160,7 @@ export function ListScreen({
   onClearSearch: () => void
   onMatchCountChange?: (count: number) => void
 }) {
-  const avatars = useMemo(() => getProceduralAvatarPool(), [])
+  const avatars = getProceduralAvatarPool()
   const dataSource = useMemo(() => new ListDataSource<InboxListTypes>(), [])
   const [itemCount, setItemCount] = useState(TOTAL_ROWS)
 
@@ -189,28 +182,19 @@ export function ListScreen({
     }, 0)
   }
   const [measuredFps, setMeasuredFps] = useState<number>(0)
-  const [rafUnavailable, setRafUnavailable] = useState<boolean>(false)
   const scrollOffset = useRef(0)
   const readScrollOffset = useCallback(() => scrollOffset.current, [])
   const recordScroll = useCallback((event: ScrollEvent) => {
     scrollOffset.current = event.contentOffset.y
   }, [])
 
-  // Measure live FPS via requestAnimationFrame (gracefully handle display-asleep CVDisplayLink errors).
+  // Measure live FPS via requestAnimationFrame.
   useEffect(() => {
     let active = true
     let rafId = 0
     let frames = 0
     let windowStart = 0
     let lastWall = 0
-
-    const scheduleNext = () => {
-      try {
-        rafId = requestAnimationFrame(tick)
-      } catch {
-        setRafUnavailable(true)
-      }
-    }
 
     const tick = (frameTimestamp: number) => {
       if (!active) {
@@ -230,14 +214,12 @@ export function ListScreen({
           windowStart = frameTimestamp
         }
       }
-      scheduleNext()
+      rafId = requestAnimationFrame(tick)
     }
-    scheduleNext()
+    rafId = requestAnimationFrame(tick)
     return () => {
       active = false
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId)
-      }
+      cancelAnimationFrame(rafId)
     }
   }, [])
 
@@ -362,10 +344,9 @@ export function ListScreen({
       <View layout={{ flexDirection: 'row', gap: 10 }}>
         <MetricTile
           label="Measured FPS"
-          value={measuredFps > 0 ? `${measuredFps} fps` : rafUnavailable ? 'Paused' : '…'}
-          detail={rafUnavailable ? 'Display asleep' : undefined}
+          value={measuredFps > 0 ? `${measuredFps} fps` : '…'}
           theme={theme}
-          accentColor={rafUnavailable ? theme.textSecondary : theme.success}
+          accentColor={theme.success}
         />
         <ListMetrics theme={theme} itemCount={itemCount} readScrollOffset={readScrollOffset} />
       </View>

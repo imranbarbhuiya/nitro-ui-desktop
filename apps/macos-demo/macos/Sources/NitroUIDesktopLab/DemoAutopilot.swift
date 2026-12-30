@@ -1,11 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import Metal
 import NitroDesktop
 @_spi(Testing) import NitroUINavigation
 @_spi(Testing) import NitroUIRenderer
-import NitroUIRuntime
 import QuartzCore
 
 /// Env-gated (`NITRO_DEMO_AUTOPILOT=1`) ~45-second in-process tour of Desktop Lab.
@@ -65,7 +63,6 @@ final class DemoAutopilot {
     }
 
     let previousAppearance = NSApp.appearance
-    let previousBadge = NSApp.dockTile.badgeLabel
     let previousClipboardCount = NSPasteboard.general.changeCount
     if let captureDir = ProcessInfo.processInfo.environment["NITRO_DEMO_CAPTURE_DIR"], !captureDir.isEmpty {
       await runCaptures(window: window, contentView: contentView, directory: captureDir)
@@ -86,7 +83,7 @@ final class DemoAutopilot {
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 
-    // SECTION 1: Overview, Sidebar Collapse & Resize (00:00.0 -> 00:08.5)
+    // SECTION 1: Overview, Sidebar Collapse & Resize (00:00.0 -> 00:07.0)
     logSection("Overview: Native SplitView, Sidebar Collapse & Resize, Counter")
 
     if let incBtn = findButton(in: contentView, title: "Increment") {
@@ -118,18 +115,10 @@ final class DemoAutopilot {
     _ = NitroSplitDiagnostics.setSidebarDividerPosition(224, in: contentView)
     await sleepUntil(targetSeconds: 7.0 * scale)
 
-    // SECTION 2: Inbox (100k List) & Toolbar Search (00:08.5 -> 00:17.5)
+    // SECTION 2: Inbox (100k List) & Toolbar Search (00:07.0 -> 00:17.5)
     logSection("Inbox (100,000 Rows): Toolbar Search Filter & Live Scroll")
     sendKeyDown(in: window, characters: "2", keyCode: 19, modifiers: [.command])
-    for _ in 0 ..< 80 {
-      await sleepMs(30)
-      contentView.layoutSubtreeIfNeeded()
-      if let metrics = NitroListDiagnostics.inspect(in: contentView).first,
-         metrics.totalItemCount == 100_000,
-         metrics.activeCellCount > 0 {
-        break
-      }
-    }
+    try? await waitForInboxRows(in: contentView)
     await sleepMs(450)
 
     // Drive real NSSearchToolbarItem to filter the inbox, then clear it.
@@ -203,10 +192,7 @@ final class DemoAutopilot {
     }
     if let popUp = allSubviews(in: contentView).compactMap({ $0 as? NSPopUpButton }).first,
        popUp.numberOfItems > 1 {
-      popUp.selectItem(at: 1)
-      if let action = popUp.action {
-        _ = popUp.sendAction(action, to: popUp.target)
-      }
+      selectItem(at: 1, in: popUp)
       await sleepMs(Int(450 * scale))
     }
     await sleepUntil(targetSeconds: 24.0 * scale)
@@ -300,6 +286,13 @@ final class DemoAutopilot {
       await sleepMs(Int(300 * scale))
     }
 
+    var badgeShown = false
+    if let badgePopUp = allSubviews(in: contentView).compactMap({ $0 as? NSPopUpButton }).first {
+      selectItem(at: 1, in: badgePopUp)
+      await sleepMs(Int(300 * scale))
+      badgeShown = NSApp.dockTile.badgeLabel == "3"
+    }
+
     if let ctxZone = findViewContainingText(in: contentView, exact: "Right-Click for Native Context Menu") {
       let dismissTimer = Timer(timeInterval: 0.6 * scale, repeats: false) { _ in
         MainActor.assumeIsolated {
@@ -312,7 +305,7 @@ final class DemoAutopilot {
         }
       }
       RunLoop.main.add(dismissTimer, forMode: .common)
-      sendRightClick(in: window, view: ctxZone)
+      sendClick(in: window, view: ctxZone, down: .rightMouseDown, up: .rightMouseUp)
       await sleepMs(Int(450 * scale))
     }
     await sleepUntil(targetSeconds: 40.5 * scale)
@@ -330,22 +323,16 @@ final class DemoAutopilot {
     }
     await sleepMs(Int(350 * scale))
 
-    let darkTabs: [(String, UInt16, String)] = [
-      ("1", 18, "overview"),
-      ("2", 19, "inbox"),
-      ("3", 20, "controls"),
-      ("4", 21, "glass"),
-      ("5", 23, "composer"),
-      ("6", 22, "desktop"),
-    ]
-    for (key, code, _) in darkTabs {
-      sendKeyDown(in: window, characters: key, keyCode: code, modifiers: [.command])
+    for screen in Self.captureScreens {
+      sendKeyDown(in: window, characters: screen.key, keyCode: screen.keyCode, modifiers: [.command])
       await sleepMs(Int(450 * scale))
     }
 
-    // Restore original appearance, badge, extra windows, and verify clipboard unchanged.
+    // The walkthrough left the Desktop screen, which clears the badge chosen there.
+    let badgeCleared = NSApp.dockTile.badgeLabel == nil
+
+    // Restore original appearance, extra windows, and verify clipboard unchanged.
     NSApp.appearance = previousAppearance
-    NSApp.dockTile.badgeLabel = previousBadge
     for extraWindow in NSApp.windows where extraWindow !== window {
       extraWindow.close()
     }
@@ -356,12 +343,13 @@ final class DemoAutopilot {
     logSection("Tour Complete: Exiting Cleanly")
     let totalElapsed = CACurrentMediaTime() - startTime
     print(String(
-      format: "DEMO_AUTOPILOT_SUMMARY: elapsed=%.2fs sections=%d clipboardUnchanged=%@ remainingTrays=%d badgeRestored=%@",
+      format: "DEMO_AUTOPILOT_SUMMARY: elapsed=%.2fs sections=%d clipboardUnchanged=%@ remainingTrays=%d badgeShown=%@ badgeCleared=%@",
       totalElapsed,
       sections.count,
       clipboardUnchanged ? "true" : "false",
       remainingTrays,
-      (NSApp.dockTile.badgeLabel == previousBadge) ? "true" : "false"
+      badgeShown ? "true" : "false",
+      badgeCleared ? "true" : "false"
     ))
     fflush(stdout)
 
@@ -406,25 +394,26 @@ final class DemoAutopilot {
     )
   }
 
-  private func sendClick(in window: NSWindow, view: NSView) {
+  private func sendClick(
+    in window: NSWindow,
+    view: NSView,
+    down downType: NSEvent.EventType = .leftMouseDown,
+    up upType: NSEvent.EventType = .leftMouseUp
+  ) {
     let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
     let point = view.convert(center, to: nil)
     let ts = ProcessInfo.processInfo.systemUptime
-    if let down = makeMouseEvent(.leftMouseDown, at: point, timestamp: ts, window: window),
-       let up = makeMouseEvent(.leftMouseUp, at: point, timestamp: ts + 0.02, window: window) {
+    if let down = makeMouseEvent(downType, at: point, timestamp: ts, window: window),
+       let up = makeMouseEvent(upType, at: point, timestamp: ts + 0.02, window: window) {
       window.sendEvent(down)
       window.sendEvent(up)
     }
   }
 
-  private func sendRightClick(in window: NSWindow, view: NSView) {
-    let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-    let point = view.convert(center, to: nil)
-    let ts = ProcessInfo.processInfo.systemUptime
-    if let down = makeMouseEvent(.rightMouseDown, at: point, timestamp: ts, window: window),
-       let up = makeMouseEvent(.rightMouseUp, at: point, timestamp: ts + 0.02, window: window) {
-      window.sendEvent(down)
-      window.sendEvent(up)
+  private func selectItem(at index: Int, in popUp: NSPopUpButton) {
+    popUp.selectItem(at: index)
+    if let action = popUp.action {
+      _ = popUp.sendAction(action, to: popUp.target)
     }
   }
 

@@ -11,7 +11,6 @@ import {
   createSplitNavigator,
   NavigationContainer,
   useSplitView,
-  type SplitNavigationProp,
 } from 'nitro-ui-navigation'
 import {
   Appearance,
@@ -21,6 +20,7 @@ import {
   useSafeAreaInsets,
   View,
   type ColorSchemeOverride,
+  type ViewController,
 } from 'nitro-ui-renderer'
 import { isCaptureRun, showNativeAboutPanel } from './host'
 import { CaptureStageScreen } from './screens/CaptureStageScreen'
@@ -37,7 +37,7 @@ type ScreenId = 'home' | 'list' | 'controls' | 'glass' | 'input' | 'desktop' | '
 
 type LabSplitParams = {
   Sidebar: undefined
-  Detail: { screen: ScreenId }
+  Detail: undefined
 }
 
 const Split = createSplitNavigator<LabSplitParams>()
@@ -62,18 +62,15 @@ const screenOrder: readonly { id: ScreenId; key: string }[] = [
 ]
 
 function SidebarView({
-  navigation,
   activeScreen,
   inboxBadge,
   onSelectScreen,
   onBindSplitActions,
 }: {
-  navigation: SplitNavigationProp<LabSplitParams, 'Sidebar'>
   activeScreen: ScreenId
   inboxBadge: string
   onSelectScreen: (screen: ScreenId) => void
   onBindSplitActions: (actions: {
-    navigateTo: (screen: ScreenId) => void
     toggleSidebar: () => void
     toggleInspector: () => void
   }) => void
@@ -81,17 +78,8 @@ function SidebarView({
   const splitView = useSplitView()
   const safeAreaInsets = useSafeAreaInsets()
 
-  const navigateTo = useCallback(
-    (screen: ScreenId) => {
-      onSelectScreen(screen)
-      navigation.showDetail('Detail', { screen: screen })
-    },
-    [navigation, onSelectScreen],
-  )
-
   useEffect(() => {
     onBindSplitActions({
-      navigateTo: navigateTo,
       toggleSidebar: () => {
         if (splitView.displayMode === 'detailOnly') {
           splitView.showSidebar()
@@ -107,7 +95,7 @@ function SidebarView({
         }
       },
     })
-  }, [navigateTo, onBindSplitActions, splitView])
+  }, [onBindSplitActions, splitView])
 
   const sidebarItems = useMemo<SourceListItem[]>(
     () => [
@@ -123,10 +111,8 @@ function SidebarView({
     [inboxBadge],
   )
 
-  const topInset = Math.max(safeAreaInsets.top, 52)
-
   return (
-    <View layout={{ flex: 1, paddingTop: topInset, paddingBottom: 10 }}>
+    <View layout={{ flex: 1, paddingTop: safeAreaInsets.top, paddingBottom: 10 }}>
       <SourceList
         items={sidebarItems}
         selectedId={activeScreen}
@@ -140,7 +126,7 @@ function SidebarView({
             id === 'input' ||
             id === 'desktop'
           ) {
-            navigateTo(id)
+            onSelectScreen(id)
           }
         }}
         layout={{ flex: 1 }}
@@ -163,11 +149,10 @@ function InspectorPanel({
   matchCount: number
 }) {
   const safeAreaInsets = useSafeAreaInsets()
-  const topInset = Math.max(safeAreaInsets.top, 52)
   return (
     <View
       style={{ background: theme.canvasBg }}
-      layout={{ flex: 1, paddingTop: topInset + 8, paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
+      layout={{ flex: 1, paddingTop: safeAreaInsets.top + 8, paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
     >
       <Text fontSize={14} fontWeight="bold" color={theme.textPrimary}>
         Inspector
@@ -201,6 +186,7 @@ function InspectorPanel({
 function DetailHost({
   screen,
   theme,
+  rootController,
   reducedMotion,
   searchQuery,
   onClearSearch,
@@ -210,6 +196,7 @@ function DetailHost({
 }: {
   screen: ScreenId
   theme: DemoTheme
+  rootController: ViewController
   reducedMotion: boolean
   searchQuery: string
   onClearSearch: () => void
@@ -218,14 +205,14 @@ function DetailHost({
   onRestoreAppMenu: () => void
 }) {
   const safeAreaInsets = useSafeAreaInsets()
-  const topInset = Math.max(safeAreaInsets.top, 52)
 
   return (
-    <View style={{ background: theme.canvasBg }} layout={{ flex: 1, paddingTop: topInset }}>
+    <View style={{ background: theme.canvasBg }} layout={{ flex: 1, paddingTop: safeAreaInsets.top }}>
       {screen === 'home' ? (
         <HomeScreen
           theme={theme}
           reducedMotion={reducedMotion}
+          rootController={rootController}
           onNavigate={(next) => {
             onSelectScreen(next)
           }}
@@ -268,7 +255,6 @@ export function App() {
   const theme = getDemoTheme(systemScheme)
 
   const splitActionsRef = useRef({
-    navigateTo: (_screen: ScreenId) => {},
     toggleSidebar: () => {},
     toggleInspector: () => {},
   })
@@ -276,11 +262,6 @@ export function App() {
   const applyAppearance = useCallback((next: ColorSchemeOverride) => {
     setAppearanceMode(next)
     Appearance.setColorScheme(next)
-  }, [])
-
-  const selectScreen = useCallback((screen: ScreenId) => {
-    setActiveScreen(screen)
-    splitActionsRef.current.navigateTo(screen)
   }, [])
 
   const installAppMenus = useCallback(() => {
@@ -303,55 +284,15 @@ export function App() {
           id: 'view-menu',
           label: 'View',
           submenu: [
-            {
-              id: 'view-home',
-              label: 'Overview',
-              shortcut: 'Cmd+1',
+            ...screenOrder.map(({ id, key }) => ({
+              id: `view-${id}`,
+              label: screenTitles[id],
+              shortcut: `Cmd+${key}`,
               onClick: () => {
-                selectScreen('home')
+                setActiveScreen(id)
               },
-            },
-            {
-              id: 'view-list',
-              label: 'Inbox',
-              shortcut: 'Cmd+2',
-              onClick: () => {
-                selectScreen('list')
-              },
-            },
-            {
-              id: 'view-controls',
-              label: 'Controls',
-              shortcut: 'Cmd+3',
-              onClick: () => {
-                selectScreen('controls')
-              },
-            },
-            {
-              id: 'view-glass',
-              label: 'Liquid Glass',
-              shortcut: 'Cmd+4',
-              onClick: () => {
-                selectScreen('glass')
-              },
-            },
-            {
-              id: 'view-input',
-              label: 'Composer',
-              shortcut: 'Cmd+5',
-              onClick: () => {
-                selectScreen('input')
-              },
-            },
-            {
-              id: 'view-desktop',
-              label: 'Desktop',
-              shortcut: 'Cmd+6',
-              onClick: () => {
-                selectScreen('desktop')
-              },
-            },
-            { id: 'view-sep-1', type: 'separator' },
+            })),
+            { id: 'view-sep-1', type: 'separator' as const },
             {
               id: 'view-toggle-sidebar',
               label: 'Toggle Sidebar',
@@ -409,7 +350,7 @@ export function App() {
       ],
       { mergeDefaultEditMenu: true },
     )
-  }, [applyAppearance, selectScreen])
+  }, [applyAppearance])
 
   useEffect(() => {
     installAppMenus()
@@ -418,14 +359,14 @@ export function App() {
   useEffect(() => {
     const subscriptions = screenOrder.map((entry) =>
       controller.addOnKeyPressedListener(entry.key, ['command'], () => {
-        selectScreen(entry.id)
+        setActiveScreen(entry.id)
       }),
     )
     if (isCaptureRun()) {
       // The capture run (`DemoAutopilot`) sends Cmd+0 to show the control stage.
       subscriptions.push(
         controller.addOnKeyPressedListener('0', ['command'], () => {
-          selectScreen('captures')
+          setActiveScreen('captures')
         }),
       )
     }
@@ -434,7 +375,7 @@ export function App() {
         sub.remove()
       }
     }
-  }, [controller, selectScreen])
+  }, [controller])
 
   const appearanceSegmentIndex =
     appearanceMode === 'light' ? 0 : appearanceMode === 'dark' ? 1 : 2
@@ -516,17 +457,6 @@ export function App() {
         onSearchChange={(itemId, text) => {
           if (itemId === 'search') {
             setSearchQuery(text)
-            if (text.trim() !== '' && activeScreen !== 'list') {
-              selectScreen('list')
-            }
-          }
-        }}
-        onSearchSubmit={(itemId, text) => {
-          if (itemId === 'search') {
-            setSearchQuery(text)
-            if (activeScreen !== 'list') {
-              selectScreen('list')
-            }
           }
         }}
       />
@@ -549,9 +479,8 @@ export function App() {
           }
         >
           <Split.Screen name="Sidebar" options={{ title: 'Desktop Lab' }}>
-            {({ navigation }) => (
+            {() => (
               <SidebarView
-                navigation={navigation}
                 activeScreen={activeScreen}
                 inboxBadge={inboxBadge}
                 onSelectScreen={setActiveScreen}
@@ -563,9 +492,6 @@ export function App() {
           </Split.Screen>
           <Split.Screen
             name="Detail"
-            // `DetailHost` switches screens itself, so every screen shares one route. A second route would remount it.
-            getId={() => 'detail'}
-            initialParams={{ screen: 'home' }}
             options={{
               title: screenTitles[activeScreen],
               inspectorTitle: 'Inspector',
@@ -584,13 +510,14 @@ export function App() {
               <DetailHost
                 screen={activeScreen}
                 theme={theme}
+                rootController={controller}
                 reducedMotion={reducedMotion}
                 searchQuery={searchQuery}
                 onClearSearch={() => {
                   setSearchQuery('')
                 }}
                 onMatchCountChange={setInboxMatchCount}
-                onSelectScreen={selectScreen}
+                onSelectScreen={setActiveScreen}
                 onRestoreAppMenu={installAppMenus}
               />
             )}

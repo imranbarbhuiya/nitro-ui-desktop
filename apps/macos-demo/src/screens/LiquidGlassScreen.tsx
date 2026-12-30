@@ -6,6 +6,7 @@ import {
   LiquidGlassView,
   type LiquidGlassColorScheme,
   type LiquidGlassEffect,
+  type LiquidGlassViewProps,
 } from 'nitro-ui-glass'
 import {
   GestureRecognizerState,
@@ -33,19 +34,12 @@ export const glassScreenTitle = isMacOS() ? 'Liquid Glass' : 'Glass'
 /** Glass shapes that come close merge on macOS only: Windows has no material that does. */
 const canMerge = isMacOS()
 
-interface TintOption {
-  id: string
-  label: string
-  value: string | undefined
+const tintColors: Record<string, string | undefined> = {
+  ocean: '#2563eb44',
+  rose: '#ec489944',
+  emerald: '#10b98144',
+  amber: '#f59e0b44',
 }
-
-const tintOptions: readonly TintOption[] = [
-  { id: 'none', label: 'No Tint', value: undefined },
-  { id: 'ocean', label: 'Ocean', value: '#2563eb44' },
-  { id: 'rose', label: 'Rose', value: '#ec489944' },
-  { id: 'emerald', label: 'Emerald', value: '#10b98144' },
-  { id: 'amber', label: 'Amber', value: '#f59e0b44' },
-]
 
 const tintSelectOptions: SelectOption[] = [
   { id: 'none', label: 'No Tint', symbolName: 'circle.slash' },
@@ -97,6 +91,49 @@ const refractionSpecimens: readonly string[] = [
   'Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll Mm Nn Oo Pp Qq Rr Ss Tt Uu Vv Ww Xx Yy Zz',
 ]
 
+function GlassPill({
+  label,
+  textColor,
+  backing,
+  onTap,
+  ...glass
+}: Pick<LiquidGlassViewProps, 'effect' | 'interactive' | 'tintColor' | 'colorScheme' | 'animated'> & {
+  label: string
+  textColor: string
+  /** The color behind the label where there is no glass. */
+  backing: string | undefined
+  onTap?: () => void
+}) {
+  // The screen renders on every frame, and a new recognizer would drop a press in progress.
+  const onTapRef = useRef(onTap)
+  onTapRef.current = onTap
+  const tapGestures = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      onTapRef.current?.()
+    }
+    return [tap]
+  }, [])
+
+  return (
+    <LiquidGlassView
+      {...glass}
+      style={{ cornerRadius: 16, background: backing }}
+      layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
+      gestureRecognizers={onTap === undefined ? undefined : tapGestures}
+    >
+      <View
+        style={{ background: backing, cornerRadius: 8 }}
+        layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
+      >
+        <Text fontSize={12} fontWeight="semibold" color={textColor}>
+          {label}
+        </Text>
+      </View>
+    </LiquidGlassView>
+  )
+}
+
 export function LiquidGlassScreen({
   theme,
   reducedMotion,
@@ -131,42 +168,19 @@ export function LiquidGlassScreen({
       return
     }
     let rafId = 0
-    let fallbackTimer: ReturnType<typeof setInterval> | undefined
     let active = true
     const start = performance.now()
-    const startFallback = () => {
-      if (fallbackTimer !== undefined) {
-        return
-      }
-      fallbackTimer = setInterval(() => {
-        if (active) {
-          setPhase((performance.now() - start) / 1000)
-        }
-      }, 33)
-    }
-    const scheduleNext = () => {
-      try {
-        rafId = requestAnimationFrame(tick)
-      } catch {
-        startFallback()
-      }
-    }
     const tick = () => {
       if (!active) {
         return
       }
       setPhase((performance.now() - start) / 1000)
-      scheduleNext()
+      rafId = requestAnimationFrame(tick)
     }
-    scheduleNext()
+    rafId = requestAnimationFrame(tick)
     return () => {
       active = false
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId)
-      }
-      if (fallbackTimer !== undefined) {
-        clearInterval(fallbackTimer)
-      }
+      cancelAnimationFrame(rafId)
     }
   }, [motionPaused])
 
@@ -185,37 +199,7 @@ export function LiquidGlassScreen({
     return [pan]
   }, [])
 
-  const pulseTap = useMemo(() => {
-    const tap = new TapGestureRecognizer()
-    tap.onTap = () => {
-      setPulseCount((value) => value + 1)
-    }
-    return [tap]
-  }, [])
-
-  const morphTap = useMemo(() => {
-    const tap = new TapGestureRecognizer()
-    tap.onTap = () => {
-      setShapeIndex((idx) => (idx + 1) % 3)
-    }
-    return [tap]
-  }, [])
-
-  const resetTap = useMemo(() => {
-    const tap = new TapGestureRecognizer()
-    tap.onTap = () => {
-      setLensPos({ x: 74, y: 88 })
-      setShapeIndex(0)
-    }
-    return [tap]
-  }, [])
-
-  let activeTint: string | undefined
-  for (const option of tintOptions) {
-    if (option.id === tintId) {
-      activeTint = option.value
-    }
-  }
+  const activeTint = tintColors[tintId]
 
   // Shape morphing geometry for the draggable lens and target lens.
   let lensWidth = 176
@@ -241,6 +225,16 @@ export function LiquidGlassScreen({
     glassTextPrimary = '#ffffff'
     glassTextSecondary = '#f1f5f9'
     glassTextBacking = '#0f172a70'
+  }
+
+  const pillProps = {
+    effect: effect,
+    interactive: interactive,
+    tintColor: activeTint,
+    colorScheme: colorScheme,
+    animated: !motionPaused,
+    textColor: glassTextPrimary,
+    backing: isLiquidGlassSupported ? undefined : glassTextBacking,
   }
 
   const bandShiftX = Math.round(Math.sin(phase * 0.65) * 38)
@@ -462,97 +456,31 @@ export function LiquidGlassScreen({
             }}
           >
             <View layout={{ flexDirection: 'row', gap: 6 }}>
-              <LiquidGlassView
-                effect={effect}
-                interactive={interactive}
-                tintColor={activeTint}
-                colorScheme={colorScheme}
-                animated={!motionPaused}
-                style={{
-                  cornerRadius: 16,
-                  background: isLiquidGlassSupported ? undefined : glassTextBacking,
+              <GlassPill
+                {...pillProps}
+                label="Pulse"
+                onTap={() => {
+                  setPulseCount((value) => value + 1)
                 }}
-                layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
-                gestureRecognizers={pulseTap}
-              >
-                <View
-                  style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
-                  layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
-                >
-                  <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
-                    Pulse
-                  </Text>
-                </View>
-              </LiquidGlassView>
-
-              <LiquidGlassView
-                effect={effect}
-                interactive={interactive}
-                tintColor={activeTint}
-                colorScheme={colorScheme}
-                animated={!motionPaused}
-                style={{
-                  cornerRadius: 16,
-                  background: isLiquidGlassSupported ? undefined : glassTextBacking,
+              />
+              <GlassPill
+                {...pillProps}
+                label="Morph Shape"
+                onTap={() => {
+                  setShapeIndex((idx) => (idx + 1) % 3)
                 }}
-                layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
-                gestureRecognizers={morphTap}
-              >
-                <View
-                  style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
-                  layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
-                >
-                  <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
-                    Morph Shape
-                  </Text>
-                </View>
-              </LiquidGlassView>
-
-              <LiquidGlassView
-                effect={effect}
-                interactive={interactive}
-                tintColor={activeTint}
-                colorScheme={colorScheme}
-                animated={!motionPaused}
-                style={{
-                  cornerRadius: 16,
-                  background: isLiquidGlassSupported ? undefined : glassTextBacking,
+              />
+              <GlassPill
+                {...pillProps}
+                label="Reset Lenses"
+                onTap={() => {
+                  setLensPos({ x: 74, y: 88 })
+                  setShapeIndex(0)
                 }}
-                layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
-                gestureRecognizers={resetTap}
-              >
-                <View
-                  style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
-                  layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
-                >
-                  <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
-                    Reset Lenses
-                  </Text>
-                </View>
-              </LiquidGlassView>
+              />
             </View>
 
-            <LiquidGlassView
-              effect={effect}
-              interactive={false}
-              tintColor={activeTint}
-              colorScheme={colorScheme}
-              animated={!motionPaused}
-              style={{
-                cornerRadius: 16,
-                background: isLiquidGlassSupported ? undefined : glassTextBacking,
-              }}
-              layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
-            >
-              <View
-                style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
-                layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
-              >
-                <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
-                  {`Pulses: ${pulseCount}`}
-                </Text>
-              </View>
-            </LiquidGlassView>
+            <GlassPill {...pillProps} label={`Pulses: ${pulseCount}`} interactive={false} />
           </View>
         </LiquidGlassContainerView>
       </View>

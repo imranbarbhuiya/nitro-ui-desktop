@@ -1,9 +1,7 @@
 import AppKit
 import Foundation
 import NitroDemoHost
-import NitroDesktop
 import NitroUIApp
-import NitroUINavigation
 @_spi(Testing) import NitroUIRenderer
 
 @MainActor
@@ -43,14 +41,6 @@ private func cShowAboutPanel() {
   }
 }
 
-private func cProvideWindowSize(_ width: UnsafeMutablePointer<Double>?, _ height: UnsafeMutablePointer<Double>?) {
-  let size: CGSize = MainActor.assumeIsolated {
-    activeDemoDelegate?.window?.contentView?.bounds.size ?? CGSize(width: 1200, height: 800)
-  }
-  width?.pointee = Double(size.width)
-  height?.pointee = Double(size.height)
-}
-
 @MainActor
 final class DemoAppDelegate: NitroUIAppDelegate {
   private var autopilot: DemoAutopilot?
@@ -60,7 +50,7 @@ final class DemoAppDelegate: NitroUIAppDelegate {
 
   override func registerAppModules() {
     activeDemoDelegate = self
-    nitroDemoSetHostCallbacks(cProvideListMetrics, cShowAboutPanel, cProvideWindowSize)
+    nitroDemoSetHostCallbacks(cProvideListMetrics, cShowAboutPanel)
     nitroUIRegisterAppModules()
     nitroDemoRegisterHost()
   }
@@ -94,11 +84,6 @@ final class DemoAppDelegate: NitroUIAppDelegate {
     }
   }
 
-  override func applicationWillTerminate(_ notification: Notification) {
-    NSApp.dockTile.badgeLabel = nil
-    super.applicationWillTerminate(notification)
-  }
-
   @objc func showAboutDialog(_ sender: Any? = nil) {
     let credits = NSAttributedString(
       string: "Built on NitroUI",
@@ -117,15 +102,9 @@ final class DemoAppDelegate: NitroUIAppDelegate {
   private func configureWindowChrome() {
     guard let window else { return }
 
-    // Standard macOS full-height sidebar + unified toolbar chrome with native traffic lights.
+    // The sidebar reaches the top of the window, behind the toolbar.
     window.styleMask.insert(.fullSizeContentView)
-    window.titlebarAppearsTransparent = false
-    window.titleVisibility = .visible
-    window.toolbarStyle = .unified
-    window.isMovableByWindowBackground = false
     window.minSize = NSSize(width: 900, height: 600)
-    window.isOpaque = true
-    window.backgroundColor = .windowBackgroundColor
   }
 
   private func installAboutMenuItem() {

@@ -40,14 +40,10 @@ function generateProceduralAvatar(seed: number): HybridImage {
       const offset = (y * size + x) * 4
 
       if (dist > 1.0) {
-        bytes[offset] = 0
-        bytes[offset + 1] = 0
-        bytes[offset + 2] = 0
-        bytes[offset + 3] = 0
         continue
       }
 
-      const grad = Math.min(1, Math.max(0, (x + y) / (size * 2)))
+      const grad = (x + y) / (size * 2)
       let r = lerpChannel(palette.bg1[0], palette.bg2[0], grad)
       let g = lerpChannel(palette.bg1[1], palette.bg2[1], grad)
       let b = lerpChannel(palette.bg1[2], palette.bg2[2], grad)
@@ -74,7 +70,7 @@ function generateProceduralAvatar(seed: number): HybridImage {
       }
 
       // Soft anti-aliased edge on the circular avatar boundary.
-      const edgeAlpha = dist > 0.92 ? Math.max(0, Math.min(1, (1.0 - dist) / 0.08)) : 1.0
+      const edgeAlpha = dist > 0.92 ? (1.0 - dist) / 0.08 : 1.0
       bytes[offset] = r
       bytes[offset + 1] = g
       bytes[offset + 2] = b

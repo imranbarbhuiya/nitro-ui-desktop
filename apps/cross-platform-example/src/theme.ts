@@ -1,7 +1,6 @@
 import { useColorScheme } from 'nitro-ui-renderer'
 
 export interface AppTheme {
-  isDark: boolean
   canvas: string
   card: string
   cardBorder: string
@@ -16,7 +15,6 @@ export interface AppTheme {
 }
 
 const lightTheme: AppTheme = {
-  isDark: false,
   canvas: '#f4f6f9',
   card: '#ffffff',
   cardBorder: '#0f172a18',
@@ -31,7 +29,6 @@ const lightTheme: AppTheme = {
 }
 
 const darkTheme: AppTheme = {
-  isDark: true,
   canvas: '#14171d',
   card: '#1e222b',
   cardBorder: '#ffffff1a',

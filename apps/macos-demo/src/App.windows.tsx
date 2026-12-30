@@ -31,7 +31,7 @@ type LabSplitParams = {
 
 const Split = createSplitNavigator<LabSplitParams>()
 
-/** The screens that don't need an AppKit control. The macOS app has two more: Overview and Controls. */
+/** The screens the Windows app shows. The macOS app has two more: Overview and Controls. */
 const screens: readonly { id: ScreenId; title: string; icon: typeof inboxIcon; badge?: string }[] = [
   { id: 'list', title: 'Inbox', icon: inboxIcon, badge: '100k' },
   { id: 'glass', title: glassScreenTitle, icon: glassIcon },
@@ -192,11 +192,7 @@ export function App() {
               {activeScreen === 'desktop' ? (
                 <DesktopScreen
                   theme={theme}
-                  onSelectScreen={(screen) => {
-                    if (screen !== 'home' && screen !== 'controls') {
-                      setActiveScreen(screen)
-                    }
-                  }}
+                  onSelectScreen={setActiveScreen}
                   onRestoreAppMenu={installAppMenus}
                 />
               ) : null}

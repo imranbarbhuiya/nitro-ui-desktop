@@ -26,7 +26,6 @@ export function ListMetrics({ theme, itemCount }: ListMetricsProps) {
     lastVisibleRow: 0,
   })
 
-  // Poll live native cell counts & scroll offset.
   useEffect(() => {
     const sample = () => {
       setNativeMetrics(getNativeListMetrics())

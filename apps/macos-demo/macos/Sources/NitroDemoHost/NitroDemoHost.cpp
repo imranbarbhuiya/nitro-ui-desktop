@@ -12,7 +12,6 @@ namespace {
 
 NitroDemoListMetricsProvider gListMetricsProvider = nullptr;
 NitroDemoShowAboutHandler gShowAboutHandler = nullptr;
-NitroDemoWindowSizeProvider gWindowSizeProvider = nullptr;
 
 class DemoLabHost final : public margelo::nitro::HybridObject {
 public:
@@ -45,15 +44,6 @@ public:
     };
   }
 
-  static std::vector<double> getWindowSize() {
-    double w = 0;
-    double h = 0;
-    if (gWindowSizeProvider != nullptr) {
-      gWindowSizeProvider(&w, &h);
-    }
-    return { w, h };
-  }
-
   static void showAboutPanel() {
     if (gShowAboutHandler != nullptr) {
       gShowAboutHandler();
@@ -71,7 +61,6 @@ public:
 const std::shared_ptr<const margelo::nitro::HybridClass>& DemoLabHost::Class::get() {
   static const auto hybridClass = margelo::nitro::HybridClass::create<Class>([](margelo::nitro::HybridClass& clazz) {
     clazz.registerStaticHybridMethod("getListMetrics", &DemoLabHost::getListMetrics);
-    clazz.registerStaticHybridMethod("getWindowSize", &DemoLabHost::getWindowSize);
     clazz.registerStaticHybridMethod("showAboutPanel", &DemoLabHost::showAboutPanel);
     clazz.registerStaticHybridMethod("isCaptureRun", &DemoLabHost::isCaptureRun);
   });
@@ -82,12 +71,10 @@ const std::shared_ptr<const margelo::nitro::HybridClass>& DemoLabHost::Class::ge
 
 void nitroDemoSetHostCallbacks(
   NitroDemoListMetricsProvider listMetricsProvider,
-  NitroDemoShowAboutHandler showAboutHandler,
-  NitroDemoWindowSizeProvider windowSizeProvider
+  NitroDemoShowAboutHandler showAboutHandler
 ) {
   gListMetricsProvider = listMetricsProvider;
   gShowAboutHandler = showAboutHandler;
-  gWindowSizeProvider = windowSizeProvider;
 }
 
 void nitroDemoRegisterHost(void) {
