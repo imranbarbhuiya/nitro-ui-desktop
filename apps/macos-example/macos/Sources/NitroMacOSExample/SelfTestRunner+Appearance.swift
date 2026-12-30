@@ -67,9 +67,7 @@ extension SelfTestRunner {
       await sleepMs(250)
       for tab in Self.readabilityTabs {
         guard await clickTab(tab, in: window, contentView: contentView) else { continue }
-        await sleepMs(350)
-        contentView.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
+        await settle(350, window: window, contentView: contentView)
         CATransaction.flush()
 
         let slug = tab.replacingOccurrences(of: "Tab:", with: "").lowercased()
@@ -189,8 +187,6 @@ extension SelfTestRunner {
     return report
   }
 
-  /// NitroUI labels, native labels (outline rows), button titles, and segments that are on screen.
-  /// Liquid Glass is skipped: `cacheDisplay` cannot render it, so text on glass has no real backdrop here.
   /// Views later in drawing order than `view` whose frames overlap it, so a failing capture says what covers a label.
   private static func viewsDrawnAbove(_ view: NSView, in root: NSView) -> [String] {
     let target = view.convert(view.bounds, to: root)
@@ -213,6 +209,8 @@ extension SelfTestRunner {
     return found.isEmpty ? ["nothing"] : Array(found.prefix(12))
   }
 
+  /// NitroUI labels, native labels (outline rows), button titles, and segments that are on screen.
+  /// Liquid Glass is skipped: `cacheDisplay` cannot render it, so text on glass has no real backdrop here.
   private func readabilityTargets(in root: NSView) -> [ReadabilityTarget] {
     var targets: [ReadabilityTarget] = []
     func visit(_ view: NSView) {
@@ -296,9 +294,7 @@ extension SelfTestRunner {
     try? FileManager.default.createDirectory(atPath: captureDir, withIntermediateDirectories: true)
 
     func settle() async {
-      await sleepMs(300)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await self.settle(300, window: window, contentView: contentView)
       CATransaction.flush()
       await sleepMs(100)
     }

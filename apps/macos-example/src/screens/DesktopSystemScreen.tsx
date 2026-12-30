@@ -8,6 +8,7 @@ import {
   type NotificationPermission,
 } from 'nitro-ui-desktop'
 import { TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { TextButton } from '../TextButton'
 
 export function DesktopSystemScreen() {
   const [log, setLog] = useState('Ready')
@@ -189,69 +190,13 @@ export function DesktopSystemScreen() {
           {`Status: ${log}`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          <View
-            style={{ background: '#2563eb', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={openDialogTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Open Dialog
-            </Text>
-          </View>
-          <View
-            style={{ background: '#4f46e5', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={saveDialogTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Save Dialog
-            </Text>
-          </View>
-          <View
-            style={{ background: '#0891b2', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={messageBoxTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Message Box
-            </Text>
-          </View>
-          <View
-            style={{ background: '#059669', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={clipboardRoundTripTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Clipboard Test
-            </Text>
-          </View>
-          <View
-            style={{ background: badge === '' ? '#7c3aed' : '#475569', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleBadgeTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {badge === '' ? 'Set Dock Badge' : 'Clear Dock Badge'}
-            </Text>
-          </View>
-          <View
-            style={{ background: '#db2777', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={notifyTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Send Notification
-            </Text>
-          </View>
-          <View
-            style={{ background: '#475569', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={revealTempTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Reveal Temp
-            </Text>
-          </View>
+          <TextButton label="Open Dialog" color="#2563eb" gestures={openDialogTap} />
+          <TextButton label="Save Dialog" color="#4f46e5" gestures={saveDialogTap} />
+          <TextButton label="Message Box" color="#0891b2" gestures={messageBoxTap} />
+          <TextButton label="Clipboard Test" color="#059669" gestures={clipboardRoundTripTap} />
+          <TextButton label={badge === '' ? 'Set Dock Badge' : 'Clear Dock Badge'} color={badge === '' ? '#7c3aed' : '#475569'} gestures={toggleBadgeTap} />
+          <TextButton label="Send Notification" color="#db2777" gestures={notifyTap} />
+          <TextButton label="Reveal Temp" color="#475569" gestures={revealTempTap} />
         </View>
       </View>
     </View>

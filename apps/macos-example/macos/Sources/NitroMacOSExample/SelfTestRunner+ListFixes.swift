@@ -100,18 +100,14 @@ extension SelfTestRunner {
         detail: "reduceMotion=\(reduceMotion) fadingRows=\(fadingRows) onlyInserted=\(fadesOnlyInserted) "
           + details.joined(separator: " | ")
       )
-      _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
-      _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
-      await sleepMs(120)
-      NitroListDiagnostics.scrollList(at: 0, in: contentView, to: .zero)
-      await sleepMs(60)
+      await resetListFixture(contentView: contentView)
     }
 
     // Removing rows while scrolled to the end clamps the offset during the apply.
     var details: [String] = []
     var balanced = true
-    for (count, animatedRemove) in [(60, true), (60, false)] {
-      _ = evalJS("globalThis.__nitroListBridge.loadBulk(\(count)); 'ok'")
+    for animatedRemove in [true, false] {
+      _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
       await sleepMs(120)
       let maxY = listMetrics(in: contentView)?.maxScrollOffset.y ?? 0
       NitroListDiagnostics.scrollList(at: 0, in: contentView, to: CGPoint(x: 0, y: maxY))

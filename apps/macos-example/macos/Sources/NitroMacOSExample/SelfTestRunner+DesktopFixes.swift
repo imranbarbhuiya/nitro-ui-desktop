@@ -4,29 +4,6 @@ import NitroDesktop
 @preconcurrency import UserNotifications
 
 extension SelfTestRunner {
-  private func saveDesktopCapture(of view: NSView, to path: String) {
-    view.layoutSubtreeIfNeeded()
-    view.window?.displayIfNeeded()
-    let bounds = view.bounds
-    guard bounds.width > 0, bounds.height > 0,
-          let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
-      return
-    }
-    view.cacheDisplay(in: bounds, to: rep)
-    if let data = rep.representation(using: .png, properties: [:]) {
-      try? data.write(to: URL(fileURLWithPath: path))
-    }
-  }
-
-  private func decodeDesktopJSON(_ json: String?) -> [String: Any] {
-    guard let json,
-          let data = json.data(using: .utf8),
-          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return [:]
-    }
-    return obj
-  }
-
   /// How a tray's menu opened since the last call, for a check that simulated `menuClicks` clicks on a tray with a
   /// menu. A check calls it before its first click, to start from zero, and after its last, once the time a second
   /// open can come has passed.
@@ -54,7 +31,7 @@ extension SelfTestRunner {
   /// closes a second open for 250 ms after a click; this is past that, so a late one is counted.
   static let trayLateOpenWaitMs: UInt64 = 300
 
-  private func driveTrayClickAndObserveMenu(
+  func driveTrayClickAndObserveMenu(
     trigger: () -> Bool,
     performItemAt itemIndex: Int? = nil
   ) -> (triggered: Bool, menuObserved: Bool, titles: [String], disabledStates: [Bool]) {
@@ -172,7 +149,7 @@ extension SelfTestRunner {
     }
 
     // Capture toggled-on state of Tab:Menus before restoring.
-    saveDesktopCapture(of: contentView, to: "\(captureDir)/menus-toggled-on.png")
+    captureScreenshot(of: contentView, to: "\(captureDir)/menus-toggled-on.png")
 
     if let restoreBtn = findViewContainingText(in: contentView, exact: "Restore Default App Menu") {
       sendClick(in: window, view: restoreBtn)
@@ -288,7 +265,7 @@ extension SelfTestRunner {
       }
     }
 
-    saveDesktopCapture(of: contentView, to: "\(captureDir)/menus-restored.png")
+    captureScreenshot(of: contentView, to: "\(captureDir)/menus-restored.png")
 
     // Left, right and the button action. Removing the tray ended the time a second open can come.
     let menusScreenOpens = takeTrayMenuOpenReport(menuClicks: 3)
@@ -311,7 +288,7 @@ extension SelfTestRunner {
       performItemAt: 0
     )
     await sleepMs(Self.trayLateOpenWaitMs)
-    let dynState = decodeDesktopJSON(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
+    let dynState = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let dynHits = (dynState["menuItemHits"] as? Int) ?? 0
     let dynClicks = (dynState["clicks"] as? Int) ?? 0
     let dynOk = dynRes.triggered && dynRes.menuObserved
@@ -324,7 +301,7 @@ extension SelfTestRunner {
     let detachedOk = !DesktopDiagnostics.trayHasAttachedMenu(title: "NitroSelfTest")
     let menuLessLeft = DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest")
     let menuLessRight = DesktopDiagnostics.simulateTrayRightClick(title: "NitroSelfTest")
-    let menuLessState = decodeDesktopJSON(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
+    let menuLessState = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let menuLessButtons = (menuLessState["buttons"] as? [String]) ?? []
     let menuLessOk = detachedOk && menuLessLeft && menuLessRight
       && menuLessButtons == ["left", "right"] && DesktopDiagnostics.activeTrayCount == 0
@@ -376,7 +353,7 @@ extension SelfTestRunner {
       setNativeBadgeOk = NSApp.dockTile.badgeLabel == "3"
       setJsBadgeOk = evalJS("globalThis.__nitroDesktopBridge.getDockBadge()") == "3"
       setStatusOk = await rendersText("Status: Set Dock badge to '3'")
-      saveDesktopCapture(of: contentView, to: "\(captureDir)/system-badge-set.png")
+      captureScreenshot(of: contentView, to: "\(captureDir)/system-badge-set.png")
 
       // Immediate second click clears without leaving the tab, then third click sets again.
       if let clearImmediateBtn = findViewContainingText(in: contentView, exact: "Clear Dock Badge") {
@@ -407,7 +384,7 @@ extension SelfTestRunner {
     }
     let statusAfter = findText(in: contentView, prefix: "Status:") ?? "<missing>"
     let nativeAfter = NSApp.dockTile.badgeLabel ?? "<nil>"
-    saveDesktopCapture(of: contentView, to: "\(captureDir)/system-badge-cleared.png")
+    captureScreenshot(of: contentView, to: "\(captureDir)/system-badge-cleared.png")
     NSApp.dockTile.badgeLabel = previousBadge
 
     record(
@@ -423,11 +400,7 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroDesktopBridge.setupNotificationClickProbe()")
     let info = DesktopDiagnostics.inspectNotificationDelegate()
     let expectedOptions = UNNotificationPresentationOptions([.banner, .list])
-    let observedOptions = UNNotificationPresentationOptions(rawValue: info.willPresentOptionsRaw)
-    let optionsMatch = observedOptions.contains(.banner)
-      && observedOptions.contains(.list)
-      && !observedOptions.contains(.sound)
-      && info.willPresentOptionsRaw == expectedOptions.rawValue
+    let optionsMatch = info.willPresentOptionsRaw == expectedOptions.rawValue
 
     DesktopDiagnostics.dispatchNotificationClick(id: "selftest-notif-1", actionId: "default")
     let clickDelivered = await waitUntil {

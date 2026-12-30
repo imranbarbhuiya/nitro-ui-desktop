@@ -13,9 +13,7 @@ extension SelfTestRunner {
       record("viewFixes.mount", passed: false, detail: "Could not mount the view fix fixtures")
       return
     }
-    await sleepMs(400)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(400, window: window, contentView: contentView)
 
     await runTapInsidePanChecks(window: window, contentView: contentView)
     await runMaskTextChecks(window: window, contentView: contentView)
@@ -54,10 +52,6 @@ extension SelfTestRunner {
       contentView.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
 
-      let shadowLayers = collectLayers(contentView.layer).filter { $0.zPosition == -1 }
-      let gpuLayers = shadowLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
-      let rasterLayers = shadowLayers.filter { $0.contents != nil }.count
-
       let steps = 30
       let start = CACurrentMediaTime()
       for i in 0 ..< steps {
@@ -66,6 +60,10 @@ extension SelfTestRunner {
         window.displayIfNeeded()
       }
       let avgMs = (CACurrentMediaTime() - start) * 1000 / Double(steps)
+
+      let shadowLayers = collectLayers(contentView.layer).filter { $0.zPosition == -1 }
+      let gpuLayers = shadowLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
+      let rasterLayers = shadowLayers.filter { $0.contents != nil }.count
       record(
         "viewFixes.shadowResize.\(variant)",
         passed: gpuLayers >= 100 && rasterLayers == 0,
@@ -87,7 +85,7 @@ extension SelfTestRunner {
       return
     }
     let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
-    sendDrag(in: window, from: center, through: [])
+    sendMouseSequence(in: window, down: center, drags: [], up: center)
     await sleepMs(120)
     let clickText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
     let panAskedOnClick = findText(in: contentView, prefix: "VF PanSB:") ?? "<missing>"
@@ -98,7 +96,8 @@ extension SelfTestRunner {
       detail: panAskedOnClick
     )
 
-    sendDrag(in: window, from: center, through: [NSPoint(x: center.x + 2, y: center.y), NSPoint(x: center.x + 4, y: center.y + 1)])
+    let wobbleEnd = NSPoint(x: center.x + 4, y: center.y + 1)
+    sendMouseSequence(in: window, down: center, drags: [NSPoint(x: center.x + 2, y: center.y), wobbleEnd], up: wobbleEnd)
     await sleepMs(120)
     let tapText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
     let panText = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
@@ -111,7 +110,7 @@ extension SelfTestRunner {
     // A tap that declines in `gestureRecognizerShouldBegin` leaves the click to its ancestor.
     if let declineLabel = findTextView(in: contentView, prefix: "VF Decline:") {
       let point = declineLabel.convert(NSPoint(x: declineLabel.bounds.midX, y: declineLabel.bounds.midY), to: nil)
-      sendDrag(in: window, from: point, through: [])
+      sendMouseSequence(in: window, down: point, drags: [], up: point)
       await sleepMs(120)
     }
     let declined = findText(in: contentView, prefix: "VF Decline:") ?? "<missing>"
@@ -125,7 +124,7 @@ extension SelfTestRunner {
     guard let panLabel = findTextView(in: contentView, prefix: "VF Pan:") else { return }
     let start = panLabel.convert(NSPoint(x: panLabel.bounds.midX, y: panLabel.bounds.midY), to: nil)
     let path = (1 ... 6).map { NSPoint(x: start.x + CGFloat($0 * 6), y: start.y) }
-    sendDrag(in: window, from: start, through: path)
+    sendMouseSequence(in: window, down: start, drags: path, up: path[path.count - 1])
     await sleepMs(120)
     let dragged = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
     record("viewFixes.panBeginsPastThreshold", passed: dragged == "VF Pan: ended", detail: dragged)
@@ -142,42 +141,15 @@ extension SelfTestRunner {
   /// Gesture count and length setters reject NaN with an error instead of trapping, and keep the
   /// last value.
   private func runGestureCountChecks() async {
-    var reported: [String] = []
-    let previousObserver = UIErrorHandler.observer
-    UIErrorHandler.observer = { error in
-      reported.append(String(describing: error))
-      previousObserver?(error)
-    }
+    let stopCollectingErrors = collectReportedErrors()
     let result = evalJS("globalThis.__nitroViewFixes.setNaNCounts()") ?? "<nil>"
-    UIErrorHandler.observer = previousObserver
+    let reported = stopCollectingErrors()
     let nanErrors = reported.filter { $0.contains("NaN") }.count
     record(
       "viewFixes.gestureCountsRejectNaN",
       passed: result == "taps=2 press=0.5 move=10" && nanErrors == 6,
       detail: "result=\(result) nanErrors=\(nanErrors)"
     )
-  }
-
-  private func sendDrag(in window: NSWindow, from start: NSPoint, through points: [NSPoint]) {
-    let base = ProcessInfo.processInfo.systemUptime
-    func event(_ type: NSEvent.EventType, _ point: NSPoint, _ step: Int) -> NSEvent? {
-      NSEvent.mouseEvent(
-        with: type,
-        location: point,
-        modifierFlags: [],
-        timestamp: base + 0.015 * Double(step),
-        windowNumber: window.windowNumber,
-        context: nil,
-        eventNumber: 0,
-        clickCount: 1,
-        pressure: type == .leftMouseUp ? 0 : 1
-      )
-    }
-    if let down = event(.leftMouseDown, start, 0) { window.sendEvent(down) }
-    for (index, point) in points.enumerated() {
-      if let drag = event(.leftMouseDragged, point, index + 1) { window.sendEvent(drag) }
-    }
-    if let up = event(.leftMouseUp, points.last ?? start, points.count + 1) { window.sendEvent(up) }
   }
 
   // MARK: - MaskedView
@@ -762,11 +734,7 @@ extension SelfTestRunner {
       record("viewFixes.animationFrameOverrun", passed: false, detail: "requestAnimationFrame is missing")
       return
     }
-    var waits = 0
-    while evalJS("String(globalThis.__vfRaf.done)") != "true", waits < 60 {
-      waits += 1
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 120) { self.evalJS("String(globalThis.__vfRaf.done)") == "true" }
     let summary = evalJS("""
     (function() {
       const s = globalThis.__vfRaf;
@@ -790,11 +758,7 @@ extension SelfTestRunner {
   /// Animation frames stop while the app is hidden and resume when it is shown again.
   private func runAnimationFramesPauseWhileHiddenCheck(window: NSWindow) async {
     NSApp.hide(nil)
-    var waits = 0
-    while !NSApp.isHidden, waits < 40 {
-      waits += 1
-      await sleepMs(50)
-    }
+    _ = await waitUntil { NSApp.isHidden }
     _ = evalJS("""
     (function() {
       globalThis.__vfFrames = 0;
@@ -811,11 +775,7 @@ extension SelfTestRunner {
     await sleepMs(300)
     let whileHidden = evalJS("String(globalThis.__vfFrames)") ?? "<nil>"
     NSApp.unhide(nil)
-    waits = 0
-    while NSApp.isHidden, waits < 40 {
-      waits += 1
-      await sleepMs(50)
-    }
+    _ = await waitUntil { !NSApp.isHidden }
     window.makeKeyAndOrderFront(nil)
     await sleepMs(300)
     let afterShown = Int(evalJS("String(globalThis.__vfFrames)") ?? "") ?? 0

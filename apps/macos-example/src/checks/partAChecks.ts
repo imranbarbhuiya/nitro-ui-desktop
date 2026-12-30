@@ -6,7 +6,7 @@ import {
   type ViewSpec,
   type Window as HybridWindow,
 } from 'nitro-ui-renderer'
-import { Application, Fonts, ImageFactory, ImageLoader, Label, ScrollView } from 'nitro-ui-renderer/hybrids'
+import { Application, Fonts, ImageFactory, ImageLoader, Label, ScrollView, type Image } from 'nitro-ui-renderer/hybrids'
 
 export interface CheckOutcome {
   name: string
@@ -16,6 +16,20 @@ export interface CheckOutcome {
 
 function approxEqual(actual: number, expected: number, epsilon: number = 0.5): boolean {
   return Math.abs(actual - expected) <= epsilon
+}
+
+/** The pixels of `image`, row by row: R is opaque red, B is opaque blue and - is anything else. */
+function redAndBlue(image: Image): string {
+  const raw = image.toRawPixelData()
+  const bytes = new Uint8Array(raw.buffer)
+  const [red, blue] = raw.pixelFormat === 'BGRA' ? [2, 0] : [0, 2]
+  const letters = Array.from({ length: raw.width * raw.height }, (_, pixel) => {
+    const [r = 0, g = 0, b = 0, a = 0] = [red, 1, blue, 3].map((channel) => bytes[pixel * 4 + channel])
+    if (a < 250 || g > 60) return '-'
+    if (r > 200 && b < 60) return 'R'
+    return b > 200 && r < 60 ? 'B' : '-'
+  }).join('')
+  return Array.from({ length: raw.height }, (_, row) => letters.slice(row * raw.width, (row + 1) * raw.width)).join('/')
 }
 
 export async function runProgrammaticChecks(
@@ -121,7 +135,7 @@ export async function runProgrammaticChecks(
     })
   }
 
-  // Part A #3: HybridScreen.brightness is NaN (not invented 1.0)
+  // Part A #3: HybridScreen.brightness is NaN: macOS has no brightness API here
   {
     const brightness = windowRef.screen.brightness
     outcomes.push({
@@ -197,6 +211,22 @@ export async function runProgrammaticChecks(
     })
   }
 
+  // The `partA.9` label checks lay labels out with these.
+  const nl = nitroLayout
+  const layOut = (label: Label, width: number) => {
+    const node = getViewLayoutNode(label)
+    nl.NLSolve(node, width, Number.NaN)
+    nl.NLApplyLayout(node)
+  }
+  const makeLabel = (text: string, lines: number, renderer?: 'label' | 'core-text') => {
+    const label = renderer === undefined ? new Label() : new Label(renderer)
+    label.text = text
+    label.fontSize = 15
+    label.numberOfLines = lines
+    label.afterUpdate()
+    return label
+  }
+
   // Part A #9: LabelView multiline wrapping, lineHeight, and fractional width stability
   {
     const single = new Label()
@@ -219,40 +249,21 @@ export async function runProgrammaticChecks(
     tallLineHeight.lineHeight = 32
     tallLineHeight.afterUpdate()
 
-    const nl = nitroLayout
-    const n1 = getViewLayoutNode(single)
-    const n2 = getViewLayoutNode(doubleLine)
-    const n3 = getViewLayoutNode(tallLineHeight)
-    nl.NLSolve(n1, 100.4, Number.NaN)
-    nl.NLApplyLayout(n1)
-    nl.NLSolve(n2, 100.4, Number.NaN)
-    nl.NLApplyLayout(n2)
-    nl.NLSolve(n3, 200, Number.NaN)
-    nl.NLApplyLayout(n3)
+    layOut(single, 100.4)
+    layOut(doubleLine, 100.4)
+    layOut(tallLineHeight, 200)
     const f1 = single.getFrame()
     const f2 = doubleLine.getFrame()
     const f3 = tallLineHeight.getFrame()
 
     // Measure an unconstrained label and solve an identical label at that exact width -> must not wrap/grow.
     const selfFitText = 'Exact width measurement stability check'
-    const selfFit = new Label()
-    selfFit.text = selfFitText
-    selfFit.fontSize = 15
-    selfFit.numberOfLines = 0
-    selfFit.afterUpdate()
-    const nFit = getViewLayoutNode(selfFit)
-    nl.NLSolve(nFit, Number.NaN, Number.NaN)
-    nl.NLApplyLayout(nFit)
+    const selfFit = makeLabel(selfFitText, 0)
+    layOut(selfFit, Number.NaN)
     const natural = selfFit.getFrame()
 
-    const selfFitConstrained = new Label()
-    selfFitConstrained.text = selfFitText
-    selfFitConstrained.fontSize = 15
-    selfFitConstrained.numberOfLines = 0
-    selfFitConstrained.afterUpdate()
-    const nFitConstrained = getViewLayoutNode(selfFitConstrained)
-    nl.NLSolve(nFitConstrained, natural.width, Number.NaN)
-    nl.NLApplyLayout(nFitConstrained)
+    const selfFitConstrained = makeLabel(selfFitText, 0)
+    layOut(selfFitConstrained, natural.width)
     const atOwnWidth = selfFitConstrained.getFrame()
     const fitsWithoutWrapping = approxEqual(atOwnWidth.height, natural.height, 0.5)
 
@@ -263,22 +274,14 @@ export async function runProgrammaticChecks(
     })
 
     // Single-line NLMarkDirty skip must not leave stale cached widths in Starlight across multi-constraint solves.
-    const multiConstraint = new Label()
-    multiConstraint.text = 'Short'
-    multiConstraint.fontSize = 15
-    multiConstraint.numberOfLines = 1
-    multiConstraint.afterUpdate()
-    const nMulti = getViewLayoutNode(multiConstraint)
-    nl.NLSolve(nMulti, Number.NaN, Number.NaN)
-    nl.NLApplyLayout(nMulti)
+    const multiConstraint = makeLabel('Short', 1)
+    layOut(multiConstraint, Number.NaN)
     const shortNaturalW = multiConstraint.getFrame().width
-    nl.NLSolve(nMulti, 30, Number.NaN)
-    nl.NLApplyLayout(nMulti)
+    layOut(multiConstraint, 30)
     const clampedW = multiConstraint.getFrame().width
     multiConstraint.text = 'Much longer single-line string that must invalidate cached unconstrained width'
     multiConstraint.afterUpdate()
-    nl.NLSolve(nMulti, Number.NaN, Number.NaN)
-    nl.NLApplyLayout(nMulti)
+    layOut(multiConstraint, Number.NaN)
     const expandedNaturalW = multiConstraint.getFrame().width
     outcomes.push({
       name: 'partA.9.labelSingleLineMultiConstraintDirty',
@@ -289,20 +292,6 @@ export async function runProgrammaticChecks(
 
   // Part A #9: Label.lineCount follows the label's width and line limit; iosRenderer keeps its constructor value
   {
-    const nl = nitroLayout
-    const layOut = (label: Label, width: number) => {
-      const node = getViewLayoutNode(label)
-      nl.NLSolve(node, width, Number.NaN)
-      nl.NLApplyLayout(node)
-    }
-    const makeLabel = (text: string, lines: number, renderer?: 'label' | 'core-text') => {
-      const label = renderer === undefined ? new Label() : new Label(renderer)
-      label.text = text
-      label.fontSize = 15
-      label.numberOfLines = lines
-      label.afterUpdate()
-      return label
-    }
     const longText = 'A sentence long enough to wrap onto several lines when the label is narrow enough'
 
     const short = makeLabel('Short', 0)
@@ -435,7 +424,34 @@ export async function runProgrammaticChecks(
     const savedPath = await blank.saveToTemporaryFileAsync('png', 100)
     const fromFile = await ImageFactory.loadFromFileAsync(savedPath)
 
+    // One red corner in a blue image shows which way each of them moves the pixels.
+    const redPixel = [255, 0, 0, 255]
+    const bluePixel = [0, 0, 255, 255]
+    const corner = ImageFactory.loadFromRawPixelData({
+      buffer: new Uint8Array([redPixel, bluePixel, bluePixel, bluePixel].flat()).buffer,
+      width: 2,
+      height: 2,
+      pixelFormat: 'RGBA',
+    })
+    const blue = ImageFactory.createBlankImage(3, 3, true, { r: 0, g: 0, b: 1, a: 1 })
+    const pixels = {
+      raw: redAndBlue(corner),
+      png: redAndBlue(ImageFactory.loadFromEncodedImageData(corner.toEncodedImageData('png', 100).buffer)),
+      mirrored: redAndBlue(corner.mirrorHorizontally()),
+      rotated: redAndBlue(corner.rotate(90)),
+      cropped: redAndBlue(corner.crop(0, 0, 1, 2)),
+      rendered: redAndBlue(blue.renderInto(corner.crop(0, 0, 1, 1), 2, 0, 1, 1)),
+    }
+    const pixelsOk =
+      pixels.raw === 'RB/BB' &&
+      pixels.png === 'RB/BB' &&
+      pixels.mirrored === 'BR/BB' &&
+      pixels.rotated === 'BR/BB' &&
+      pixels.cropped === 'R/B' &&
+      pixels.rendered === 'BBR/BBB/BBB'
+
     const imageOk =
+      pixelsOk &&
       raw.width === 16 &&
       raw.height === 12 &&
       roundTrip.width === 16 &&
@@ -457,7 +473,7 @@ export async function runProgrammaticChecks(
     outcomes.push({
       name: 'partB.imageAPI',
       passed: imageOk,
-      detail: `raw=${raw.width}x${raw.height}/${raw.pixelFormat}, rot=${rotated.width}x${rotated.height}, crop=${cropped.width}x${cropped.height}, sym=${symbol.width.toFixed(0)}x${symbol.height.toFixed(0)}, bundled=${bundled.width.toFixed(0)}x${bundled.height.toFixed(0)}, file=${fromFile.width}x${fromFile.height}`,
+      detail: `raw=${raw.width}x${raw.height}/${raw.pixelFormat}, rot=${rotated.width}x${rotated.height}, crop=${cropped.width}x${cropped.height}, sym=${symbol.width.toFixed(0)}x${symbol.height.toFixed(0)}, bundled=${bundled.width.toFixed(0)}x${bundled.height.toFixed(0)}, file=${fromFile.width}x${fromFile.height}, pixels=${JSON.stringify(pixels)}`,
     })
   }
 
@@ -521,7 +537,7 @@ export async function runProgrammaticChecks(
       a4.stopAnimation(false)
       stage.removeChild(box)
 
-      const reverseFromPres = midX > 45 && midX < 195 && afterReverseX <= midX + 8 && afterReverseX < 180
+      const reverseFromPres = midX > 45 && midX < 195 && afterReverseX > 30 && afterReverseX <= midX + 8 && afterReverseX < 180
       const sameTargetRetargeted = sameTargetMidX < 150 && approxEqual(sameTargetFinalX, 220, 4)
       outcomes.push({
         name: 'partA2.retargetFromPresentation',
@@ -820,7 +836,7 @@ export async function runProgrammaticChecks(
     }
   }
 
-  // Section B: requestAnimationFrame fires consecutive frames, honors cancelAnimationFrame, and restarts after idle
+  // requestAnimationFrame fires consecutive frames, honors cancelAnimationFrame, and restarts after idle
   {
     const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
     const timestamps: number[] = []

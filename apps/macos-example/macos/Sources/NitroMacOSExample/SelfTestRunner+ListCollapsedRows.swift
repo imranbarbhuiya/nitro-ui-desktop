@@ -108,10 +108,10 @@ extension SelfTestRunner {
   }
 
   /// Waits until the list has stopped binding rows and shows no blank row.
-  private func waitForListToSettle(in contentView: NSView, attempts: Int = 400) async -> Bool {
+  private func waitForListToSettle(in contentView: NSView) async -> Bool {
     var lastBound = -1
     var quietPolls = 0
-    return await waitUntil(attempts: attempts) {
+    return await waitUntil(attempts: 400) {
       guard let metrics = self.listMetrics(in: contentView) else { return false }
       quietPolls = metrics.rowsBoundCount == lastBound && metrics.blankVisibleRowCount == 0 ? quietPolls + 1 : 0
       lastBound = metrics.rowsBoundCount

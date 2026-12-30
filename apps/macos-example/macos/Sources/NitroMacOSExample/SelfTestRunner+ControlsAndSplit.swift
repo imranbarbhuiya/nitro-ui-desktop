@@ -5,11 +5,6 @@ import NitroDesktop
 import NitroUIRenderer
 
 extension SelfTestRunner {
-  private final class WeakRef<T: AnyObject> {
-    weak var value: T?
-    init(_ value: T?) { self.value = value }
-  }
-
   private func evalJSON(_ expression: String) -> [String: Any]? {
     guard let raw = evalJS("JSON.stringify(\(expression))"),
           let data = raw.data(using: .utf8),
@@ -29,9 +24,7 @@ extension SelfTestRunner {
 
   func runNativeControlsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Controls", in: window, contentView: contentView) else { return }
-    await sleepMs(200)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(200, window: window, contentView: contentView)
 
     let weakRefs = await exerciseNativeControlsAndCaptureWeakRefs(window: window, contentView: contentView)
 
@@ -43,7 +36,6 @@ extension SelfTestRunner {
       window.displayIfNeeded()
       CATransaction.flush()
       await sleepMs(60)
-      autoreleasepool {}
     }
     let toolbarDetached = window.toolbar == nil
     let stillAlive = weakRefs.compactMap { name, box -> String? in
@@ -74,7 +66,7 @@ extension SelfTestRunner {
   private func exerciseNativeControlsAndCaptureWeakRefs(
     window: NSWindow,
     contentView: NSView
-  ) async -> [(String, WeakRef<AnyObject>)] {
+  ) async -> [(String, WeakBox<AnyObject>)] {
 
     let views = allSubviews(in: contentView)
     let buttons = views.compactMap { $0 as? NSButton }
@@ -245,20 +237,9 @@ extension SelfTestRunner {
     if let outlineView {
       let rowRect = outlineView.rect(ofRow: 2)
       let rowWinPt = outlineView.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
-      let ts = ProcessInfo.processInfo.systemUptime
-      if let rightEv = NSEvent.mouseEvent(
-        with: .rightMouseDown,
-        location: rowWinPt,
-        modifierFlags: [],
-        timestamp: ts,
-        windowNumber: window.windowNumber,
-        context: nil,
-        eventNumber: 901,
-        clickCount: 1,
-        pressure: 1
-      ),
-      let menu = outlineView.menu(for: rightEv),
-      !menu.items.isEmpty {
+      if let rightEv = makeMouseEvent(.rightMouseDown, at: rowWinPt, window: window),
+         let menu = outlineView.menu(for: rightEv),
+         !menu.items.isEmpty {
         menu.performActionForItem(at: 0)
         await sleepMs(80)
         let afterCtx = evalJSON("globalThis.__nitroControlsBridge.getSnapshot()")
@@ -354,41 +335,35 @@ extension SelfTestRunner {
 
     await sleepMs(100)
     let afterReject = evalJSON("globalThis.__nitroControlsBridge.getSnapshot()")
-    let proposedCountsIncremented =
-      ((afterReject?["toggleProposedCount"] as? Int) ?? 0) > ((beforeReject?["toggleProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["segmentProposedCount"] as? Int) ?? 0) > ((beforeReject?["segmentProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["switchProposedCount"] as? Int) ?? 0) > ((beforeReject?["switchProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["checkboxProposedCount"] as? Int) ?? 0) > ((beforeReject?["checkboxProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["radioProposedCount"] as? Int) ?? 0) > ((beforeReject?["radioProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["sliderProposedCount"] as? Int) ?? 0) > ((beforeReject?["sliderProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["stepperProposedCount"] as? Int) ?? 0) > ((beforeReject?["stepperProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["popupProposedCount"] as? Int) ?? 0) > ((beforeReject?["popupProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["comboProposedCount"] as? Int) ?? 0) > ((beforeReject?["comboProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["searchProposedCount"] as? Int) ?? 0) > ((beforeReject?["searchProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["dateProposedCount"] as? Int) ?? 0) > ((beforeReject?["dateProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["colorProposedCount"] as? Int) ?? 0) > ((beforeReject?["colorProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["sourceProposedCount"] as? Int) ?? 0) > ((beforeReject?["sourceProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["toolbarSegmentProposedCount"] as? Int) ?? 0) > ((beforeReject?["toolbarSegmentProposedCount"] as? Int) ?? 0)
-      && ((afterReject?["toolbarSearchProposedCount"] as? Int) ?? 0) > ((beforeReject?["toolbarSearchProposedCount"] as? Int) ?? 0)
+    let proposingControls = [
+      "toggle", "segment", "switch", "checkbox", "radio", "slider", "stepper", "popup", "combo", "search", "date",
+      "color", "source", "toolbarSegment", "toolbarSearch",
+    ]
+    func proposedCount(_ control: String, in snapshot: [String: Any]?) -> Int {
+      snapshot?["\(control)ProposedCount"] as? Int ?? 0
+    }
+    let notProposed = proposingControls.filter {
+      proposedCount($0, in: afterReject) <= proposedCount($0, in: beforeReject)
+    }
 
     let allSnapped = toggleSnapped && segSnapped && switchSnapped && checkSnapped && radioSnapped
       && sliderSnapped && stepperSnapped && popUpSnapped && comboSnapped && searchSnapped
       && dateSnapped && colorSnapped && sourceSnapped && tbSegSnapped && tbSearchSnapped
     record(
       "controls.controlledRejectionSnapBack",
-      passed: allSnapped && proposedCountsIncremented,
-      detail: "toggle=\(toggleSnapped) seg=\(segSnapped) sw=\(switchSnapped) chk=\(checkSnapped) rad=\(radioSnapped) sld=\(sliderSnapped) stp=\(stepperSnapped) pop=\(popUpSnapped) cmb=\(comboSnapped) srch=\(searchSnapped) dt=\(dateSnapped) clr=\(colorSnapped) sl=\(sourceSnapped) tbSeg=\(tbSegSnapped) tbSrch=\(tbSearchSnapped) proposedInc=\(proposedCountsIncremented)"
+      passed: allSnapped && notProposed.isEmpty,
+      detail: "toggle=\(toggleSnapped) seg=\(segSnapped) sw=\(switchSnapped) chk=\(checkSnapped) rad=\(radioSnapped) sld=\(sliderSnapped) stp=\(stepperSnapped) pop=\(popUpSnapped) cmb=\(comboSnapped) srch=\(searchSnapped) dt=\(dateSnapped) clr=\(colorSnapped) sl=\(sourceSnapped) tbSeg=\(tbSegSnapped) tbSrch=\(tbSearchSnapped) notProposed=\(notProposed)"
     )
 
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-controls.png")
 
     return [
-      ("pushBtn", WeakRef(pushBtn)),
-      ("segmented", WeakRef(segmented)),
-      ("switch", WeakRef(switchCtrl)),
-      ("slider", WeakRef(slider)),
-      ("sourceListHost", WeakRef(outlineView?.enclosingScrollView?.superview)),
-      ("toolbar", WeakRef(toolbar)),
+      ("pushBtn", WeakBox(pushBtn)),
+      ("segmented", WeakBox(segmented)),
+      ("switch", WeakBox(switchCtrl)),
+      ("slider", WeakBox(slider)),
+      ("sourceListHost", WeakBox(outlineView?.enclosingScrollView?.superview)),
+      ("toolbar", WeakBox(toolbar)),
     ]
   }
 
@@ -412,7 +387,7 @@ extension SelfTestRunner {
     window.displayIfNeeded()
 
     let initial = NitroSplitDiagnostics.inspect(in: contentView).first
-    let initialWidthOK = (initial?.sidebarWidth ?? 0) >= 160 && (initial?.sidebarWidth ?? 0) <= 300
+    let initialWidthOK = abs((initial?.sidebarWidth ?? 0) - 210) < 12
     record(
       "split.mountAndSidebarItem",
       passed: (initial?.isSidebarItem == true)
@@ -430,11 +405,16 @@ extension SelfTestRunner {
     _ = NitroSplitDiagnostics.setSidebarDividerPosition(420, in: contentView)
     await sleepMs(100)
     let afterClampMax = NitroSplitDiagnostics.inspect(in: contentView).first
+    _ = NitroSplitDiagnostics.setSidebarDividerPosition(120, in: contentView)
+    await sleepMs(100)
+    let afterClampMin = NitroSplitDiagnostics.inspect(in: contentView).first
     record(
       "split.resizeAndWidthBounds",
       passed: abs((afterResize?.sidebarWidth ?? 0) - 265) < 12
-        && (afterClampMax?.sidebarWidth ?? 999) <= 306,
-      detail: "afterResize=\(afterResize?.sidebarWidth ?? -1) afterClampMax=\(afterClampMax?.sidebarWidth ?? -1)"
+        && abs((afterClampMax?.sidebarWidth ?? 0) - 300) < 7
+        && abs((afterClampMin?.sidebarWidth ?? 0) - 160) < 7
+        && afterClampMin?.sidebarCollapsed == false,
+      detail: "afterResize=\(afterResize?.sidebarWidth ?? -1) afterClampMax=\(afterClampMax?.sidebarWidth ?? -1) afterClampMin=\(afterClampMin?.sidebarWidth ?? -1) collapsed=\(afterClampMin?.sidebarCollapsed ?? true)"
     )
 
     // Hide / show sidebar & displayMode events.
@@ -469,7 +449,7 @@ extension SelfTestRunner {
     record(
       "split.inspectorColumn",
       passed: (inspShown?.inspectorVisible == true)
-        && (inspShown?.inspectorWidth ?? 0) >= 180
+        && abs((inspShown?.inspectorWidth ?? 0) - 220) < 2
         && sawInspectorText
         && (inspHidden?.inspectorVisible == false),
       detail: "shownW=\(inspShown?.inspectorWidth ?? -1) text=\(sawInspectorText) hiddenVis=\(inspHidden?.inspectorVisible ?? true)"
@@ -515,12 +495,11 @@ extension SelfTestRunner {
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-split.png")
 
     // Unmount split and verify NSSplitViewController deallocates cleanly.
-    let splitViewWeak = WeakRef(allSubviews(in: contentView).first { $0 is NSSplitView })
+    let splitViewWeak = WeakBox(allSubviews(in: contentView).first { $0 is NSSplitView })
     _ = evalJS("globalThis.__nitroSplitBridge.setMounted(false); 'ok'")
     for _ in 0 ..< 8 {
       await sleepMs(60)
       _ = evalJS("if (typeof gc === 'function') gc(); 'ok'")
-      autoreleasepool {}
     }
     window.setContentSize(NSSize(width: 760, height: 560))
     record(

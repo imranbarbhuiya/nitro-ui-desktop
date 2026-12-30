@@ -10,9 +10,9 @@ extension SelfTestRunner {
       return
     }
     _ = controlFixBridge("openControlFixesWindow()")
-    if let window = await controlFixWait({ NSApp.windows.first { $0.title == "Control Fixes" && $0.isVisible } }),
+    if let window = await waitFor({ NSApp.windows.first { $0.title == "Control Fixes" && $0.isVisible } }),
        let contentView = window.contentView,
-       await controlFixWait({ self.allSubviews(in: contentView).contains { $0 is NSOutlineView } ? true : nil }) != nil {
+       await waitUntil({ self.allSubviews(in: contentView).contains { $0 is NSOutlineView } }) {
       window.makeKeyAndOrderFront(nil)
       await sleepMs(80)
       // First, before anything re-renders the fixture and updates the toolbar items.
@@ -36,31 +36,7 @@ extension SelfTestRunner {
   }
 
   private func controlFixReports() -> [String: Any] {
-    guard let raw = controlFixBridge("getControlFixReports()"), let data = raw.data(using: .utf8) else { return [:] }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-  }
-
-  private func controlFixWait<T>(_ probe: () -> T?) async -> T? {
-    for _ in 0 ..< 80 {
-      if let value = probe() {
-        return value
-      }
-      await sleepMs(25)
-    }
-    return nil
-  }
-
-  private func controlFixMouseEvent(
-    _ type: NSEvent.EventType,
-    at point: NSPoint,
-    in window: NSWindow,
-    modifiers: NSEvent.ModifierFlags = []
-  ) -> NSEvent? {
-    return NSEvent.mouseEvent(
-      with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-      pressure: type == .leftMouseUp ? 0 : 1
-    )
+    return decodeJSONDict(controlFixBridge("getControlFixReports()"))
   }
 
   /// A Control-click on a view with `onSecondaryClick` is a secondary click, and doesn't also focus the view;
@@ -79,21 +55,12 @@ extension SelfTestRunner {
     // `hitTest` takes a point in the receiver's superview, so ask the frame view that holds the content view.
     let hitsOverlay = contentView.superview.map { $0.hitTest($0.convert(point, from: nil)) === overlay } ?? false
 
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      // Posted to the queue, as real clicks are, so `NSApp.currentEvent` is the click while it is handled.
-      if let event = controlFixMouseEvent(type, at: point, in: window, modifiers: .control) {
-        NSApp.postEvent(event, atStart: false)
-      }
-    }
+    postClick(at: point, in: window, modifiers: .control)
     await sleepMs(80)
     let afterControlClick = controlFixReports()
     let focusedByControlClick = window.firstResponder === overlay
 
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      if let event = controlFixMouseEvent(type, at: point, in: window) {
-        NSApp.postEvent(event, atStart: false)
-      }
-    }
+    postClick(at: point, in: window)
     await sleepMs(80)
     let afterClick = controlFixReports()
     let focusedByClick = window.firstResponder === overlay
@@ -109,16 +76,6 @@ extension SelfTestRunner {
     )
   }
 
-  /// Posts a click at `point`, as real clicks arrive, and waits for it to be handled.
-  private func postControlFixClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      if let event = controlFixMouseEvent(type, at: point, in: window, modifiers: modifiers) {
-        NSApp.postEvent(event, atStart: false)
-      }
-    }
-    await sleepMs(100)
-  }
-
   /// A Control-click on a view with `onSecondaryClick` fires no tap gesture, the view's own or a pressable child's,
   /// and a focus the secondary-click handler asks for still happens.
   private func runTapCardControlClickCheck(window: NSWindow, contentView: NSView) async {
@@ -130,11 +87,14 @@ extension SelfTestRunner {
     _ = window.makeFirstResponder(nil)
     let cardPoint = card.convert(NSPoint(x: card.bounds.maxX - 4, y: card.bounds.midY), to: nil)
     let childPoint = child.convert(NSPoint(x: child.bounds.midX, y: child.bounds.midY), to: nil)
-    await postControlFixClick(at: cardPoint, in: window, modifiers: .control)
+    postClick(at: cardPoint, in: window, modifiers: .control)
+    await sleepMs(100)
     let afterCard = controlFixReports()
-    await postControlFixClick(at: childPoint, in: window, modifiers: .control)
+    postClick(at: childPoint, in: window, modifiers: .control)
+    await sleepMs(100)
     let afterChild = controlFixReports()
-    await postControlFixClick(at: childPoint, in: window)
+    postClick(at: childPoint, in: window)
+    await sleepMs(100)
     let afterClick = controlFixReports()
     _ = window.makeFirstResponder(nil)
 
@@ -187,8 +147,8 @@ extension SelfTestRunner {
     for segment in [1, 0, 2, 0] {
       let x = inset + widths[..<segment].reduce(0, +) + widths[segment] / 2
       let point = control.convert(NSPoint(x: x, y: control.bounds.midY), to: nil)
-      if let up = controlFixMouseEvent(.leftMouseUp, at: point, in: window),
-         let down = controlFixMouseEvent(.leftMouseDown, at: point, in: window) {
+      if let up = makeMouseEvent(.leftMouseUp, at: point, window: window),
+         let down = makeMouseEvent(.leftMouseDown, at: point, window: window) {
         // The control tracks the click until mouse up, which it reads from the queue.
         NSApp.postEvent(up, atStart: false)
         window.sendEvent(down)
@@ -215,7 +175,7 @@ extension SelfTestRunner {
     }
     let rowRect = outline.rect(ofRow: 1)
     let point = outline.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
-    guard let event = controlFixMouseEvent(.rightMouseDown, at: point, in: window) else {
+    guard let event = makeMouseEvent(.rightMouseDown, at: point, window: window) else {
       record(name, passed: false, detail: "couldn't make the right-click event")
       return
     }
@@ -250,21 +210,21 @@ extension SelfTestRunner {
     let isFixtureWindow = { (window: NSWindow) in
       window.isVisible && (window.title == "Navigator Toolbar" || window.title == "Navigator Home")
     }
-    guard let window = await controlFixWait({ NSApp.windows.first(where: isFixtureWindow) }),
-          let navigatorToolbar = await controlFixWait({ window.toolbar }) else {
+    guard let window = await waitFor({ NSApp.windows.first(where: isFixtureWindow) }),
+          let navigatorToolbar = await waitFor({ window.toolbar }) else {
       record(name, passed: false, detail: "navigator window or its toolbar missing")
       _ = controlFixBridge("closeNavigatorToolbarWindow()")
       return
     }
     let hasCompose = { window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "NitroToolbarItem.compose" } == true }
-    _ = await controlFixWait({ self.controlFixBridge("setNavigatorWindowToolbarMounted(true)") == "true" ? true : nil })
-    let replaced = await controlFixWait({ hasCompose() ? true : nil }) == true
+    _ = await waitUntil { self.controlFixBridge("setNavigatorWindowToolbarMounted(true)") == "true" }
+    let replaced = await waitUntil { hasCompose() }
     _ = controlFixBridge("setNavigatorWindowToolbarMounted(false)")
-    let restored = await controlFixWait({ window.toolbar === navigatorToolbar ? true : nil }) == true
+    let restored = await waitUntil { window.toolbar === navigatorToolbar }
     let titleWhileRestored = window.title
     // Once the navigator goes, the window gets back the title it had before any toolbar.
     _ = controlFixBridge("setNavigatorMounted(false)")
-    let released = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    let released = await waitUntil { window.toolbar == nil }
     await sleepMs(60)
     record(
       name,
@@ -292,15 +252,15 @@ extension SelfTestRunner {
   private func runNavigatorToolbarWhileHiddenCheck(window: NSWindow) async {
     let name = "desktopApi.toolbar.navigatorToolbarReturnsWhileWindowHidden"
     _ = controlFixBridge("setNavigatorMounted(true)")
-    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let navigatorShown = await waitUntil { self.hasNavigatorToolbar(window) }
     _ = controlFixBridge("setOuterToolbarMounted(true)")
-    let replaced = await controlFixWait({ self.hasToolbarItem(window, "share") ? true : nil }) == true
+    let replaced = await waitUntil { self.hasToolbarItem(window, "share") }
     window.orderOut(nil)
     let hidden = !window.isVisible
     _ = controlFixBridge("setOuterToolbarMounted(false)")
     await sleepMs(200)
     window.orderFront(nil)
-    let restored = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let restored = await waitUntil { self.hasNavigatorToolbar(window) }
     record(
       name,
       passed: navigatorShown && replaced && hidden && restored,
@@ -312,13 +272,13 @@ extension SelfTestRunner {
   /// toolbar leaves too.
   private func runNavigatorLeavesUnderWindowToolbarCheck(window: NSWindow) async {
     let name = "desktopApi.toolbar.titleRestoredWhenNavigatorLeftUnderWindowToolbar"
-    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let navigatorShown = await waitUntil { self.hasNavigatorToolbar(window) }
     _ = controlFixBridge("setOuterToolbarMounted(true)")
-    let replaced = await controlFixWait({ self.hasToolbarItem(window, "share") ? true : nil }) == true
+    let replaced = await waitUntil { self.hasToolbarItem(window, "share") }
     _ = controlFixBridge("setNavigatorMounted(false)")
     await sleepMs(150)
     _ = controlFixBridge("setOuterToolbarMounted(false)")
-    let removed = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    let removed = await waitUntil { window.toolbar == nil }
     await sleepMs(60)
     record(
       name,
@@ -331,10 +291,10 @@ extension SelfTestRunner {
   private func runTitleSetUnderNavigatorCheck(window: NSWindow) async {
     let name = "desktopApi.toolbar.titleSetUnderNavigatorStays"
     _ = controlFixBridge("setNavigatorMounted(true)")
-    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    let navigatorShown = await waitUntil { self.hasNavigatorToolbar(window) }
     window.title = "Renamed Window"
     _ = controlFixBridge("setNavigatorMounted(false)")
-    let removed = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    let removed = await waitUntil { window.toolbar == nil }
     await sleepMs(60)
     record(
       name,
@@ -347,9 +307,9 @@ extension SelfTestRunner {
   private func runAccessibilityFixtureChecks() async {
     let name = "accessibility.buttonsDisabledNestedAndBounded"
     _ = controlFixBridge("openAccessibilityWindow()")
-    guard let window = await controlFixWait({ NSApp.windows.first { $0.title == "Accessibility Fixtures" && $0.isVisible } }),
+    guard let window = await waitFor({ NSApp.windows.first { $0.title == "Accessibility Fixtures" && $0.isVisible } }),
           let contentView = window.contentView,
-          await controlFixWait({ self.accessibilityText("Tap Text", in: contentView) }) != nil else {
+          await waitFor({ self.accessibilityText("Tap Text", in: contentView) }) != nil else {
       record(name, passed: false, detail: "accessibility fixture window missing")
       _ = controlFixBridge("closeAccessibilityWindow()")
       return

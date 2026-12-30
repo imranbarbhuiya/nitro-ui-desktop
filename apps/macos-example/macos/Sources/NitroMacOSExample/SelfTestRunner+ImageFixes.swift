@@ -53,10 +53,9 @@ extension SelfTestRunner {
       """
     _ = evalJS(script)
     var result: [String: String] = [:]
-    for _ in 0 ..< 50 {
-      await sleepMs(10)
-      result = evalJSONStrings("JSON.stringify(globalThis.__nitroLinkingResults ?? {})") ?? [:]
-      if result.count == 4 { break }
+    _ = await waitUntil(attempts: 20) {
+      result = self.evalJSONStrings("JSON.stringify(globalThis.__nitroLinkingResults ?? {})") ?? [:]
+      return result.count == 4
     }
     _ = evalJS("globalThis.__nitroLinkingResults = undefined; 'ok'")
     let file = result["file"] ?? ""
@@ -160,16 +159,14 @@ extension SelfTestRunner {
       })()
       """
     )
-    var outcome = "none"
-    for _ in 0 ..< 100 where started == "ok" {
-      if let value = evalJSONStrings("JSON.stringify(globalThis.__nitroMissingResource)")?["outcome"] {
-        outcome = value
-        break
+    var outcome: String?
+    if started == "ok" {
+      outcome = await waitFor(attempts: 40) {
+        self.evalJSONStrings("JSON.stringify(globalThis.__nitroMissingResource)")?["outcome"]
       }
-      await sleepMs(10)
     }
     _ = evalJS("globalThis.__nitroMissingResource = undefined; 'ok'")
-    record("imageFixes.missingResourceRejects", passed: outcome == "rejected", detail: "outcome=\(outcome)")
+    record("imageFixes.missingResourceRejects", passed: outcome == "rejected", detail: "outcome=\(outcome ?? "none")")
   }
 
   // MARK: - EXIF orientation
@@ -203,10 +200,9 @@ extension SelfTestRunner {
       """
     )
     var result: [String: String] = [:]
-    for _ in 0 ..< 100 {
-      result = evalJSONStrings("JSON.stringify(globalThis.__nitroExifResult)") ?? [:]
-      if result["loader"] != nil { break }
-      await sleepMs(20)
+    _ = await waitUntil {
+      result = self.evalJSONStrings("JSON.stringify(globalThis.__nitroExifResult)") ?? [:]
+      return result["loader"] != nil
     }
     _ = evalJS("globalThis.__nitroExifResult = undefined; 'ok'")
     try? FileManager.default.removeItem(atPath: path)
@@ -288,9 +284,7 @@ extension SelfTestRunner {
     var luminance: [String: Double] = [:]
     for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
       NSApp.appearance = NSAppearance(named: appearance)
-      await sleepMs(250)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(250, window: window, contentView: contentView)
       luminance[name] = displayedLuminance(of: symbolView) ?? -1
     }
     NSApp.appearance = previousAppearance
@@ -561,7 +555,7 @@ extension SelfTestRunner {
     }
     func setEffect(_ effect: String) async {
       _ = evalJS("\(bridge).setEffect('\(effect)'); 'ok'")
-      expect("rendered:\(effect)", await waitForText("Effect: \(effect)", in: contentView))
+      expect("rendered:\(effect)", await waitUntil(attempts: 20) { self.findText(in: contentView, prefix: "Effect: \(effect)") != nil })
     }
 
     let initialCount = glassViews().count
@@ -662,17 +656,9 @@ extension SelfTestRunner {
     )
   }
 
-  private func waitForText(_ text: String, in contentView: NSView) async -> Bool {
-    for _ in 0 ..< 100 {
-      if findText(in: contentView, prefix: text) != nil { return true }
-      await sleepMs(5)
-    }
-    return false
-  }
-
   // MARK: - Helpers
 
-  private func evalJSONStrings(_ script: String) -> [String: String]? {
+  func evalJSONStrings(_ script: String) -> [String: String]? {
     guard let raw = evalJS(script), let data = raw.data(using: .utf8) else { return nil }
     return try? JSONSerialization.jsonObject(with: data) as? [String: String]
   }
@@ -688,24 +674,7 @@ extension SelfTestRunner {
       guard let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return nil }
       return (contents as! CGImage)
     }
-    guard let image = contents.first else { return nil }
-    let width = image.width
-    let height = image.height
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(
-        data: buffer.baseAddress,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-      return true
-    }
-    guard drawn else { return nil }
+    guard let image = contents.first, let pixels = rgbaPixels(of: image) else { return nil }
     var total = 0.0
     var count = 0
     for offset in stride(from: 0, to: pixels.count, by: 4) where pixels[offset + 3] > 200 {

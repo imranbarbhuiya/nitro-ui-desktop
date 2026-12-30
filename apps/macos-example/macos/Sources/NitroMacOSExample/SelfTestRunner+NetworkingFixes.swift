@@ -96,13 +96,9 @@ extension SelfTestRunner {
       """
     )
     var result: [String: String] = [:]
-    for _ in 0 ..< 500 {
-      await sleepMs(10)
-      guard let raw = evalJS("JSON.stringify(globalThis.__nitroFetchResults ?? {})"),
-            let data = raw.data(using: .utf8),
-            let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { continue }
-      result = parsed
-      if result.count >= expectedKeys || result["error"] != nil { break }
+    _ = await waitUntil(attempts: 200) {
+      result = self.evalJSONStrings("JSON.stringify(globalThis.__nitroFetchResults ?? {})") ?? result
+      return result.count >= expectedKeys || result["error"] != nil
     }
     _ = evalJS("globalThis.__nitroFetchResults = undefined; 'ok'")
     return result

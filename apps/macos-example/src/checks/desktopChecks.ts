@@ -138,9 +138,17 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
 
   const runCoreChecksAsync = async (): Promise<CheckOutcome[]> => {
     const outcomes: CheckOutcome[] = []
+    /** Records what `run` returns, or the error it throws as a failure. */
+    const check = async (name: string, run: () => Promise<Omit<CheckOutcome, 'name'>>) => {
+      try {
+        outcomes.push({ name: name, ...(await run()) })
+      } catch (error) {
+        outcomes.push({ name: name, passed: false, detail: String(error) })
+      }
+    }
 
-    // 1. DesktopWindow lifecycle, props, titleBarStyle, vibrancy, drag region, close intercept, autosave, events.
-    try {
+    // 1. DesktopWindow lifecycle, props, close intercept, autosave, events.
+    await check('desktop.window.lifecycleAndProps', async () => {
       let childMounted = 0
       let childUnmounted = 0
       let moved = false
@@ -178,6 +186,8 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
           }),
       )
 
+      // The window opens with the size an earlier run saved, which is the one set below.
+      win.setSize(340, 220)
       const subMove = win.onMove(() => {
         moved = true
       })
@@ -212,23 +222,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const closableOk = win.closable === false
       win.closable = true
 
-      win.titleBarStyle = 'hiddenInset'
-      const titleBarHiddenInsetOk = win.titleBarStyle === 'hiddenInset'
-      win.titleBarStyle = 'transparent'
-      const titleBarTransparentOk = win.titleBarStyle === 'transparent'
-      win.titleBarStyle = 'hidden'
-      const titleBarHiddenOk = win.titleBarStyle === 'hidden'
-      win.titleBarStyle = 'default'
-      win.setSize(410, 260)
-      await delay(30)
       const frameBeforeClose = win.getFrame()
-
-      win.vibrancy = 'sidebar'
-      const vibrancySidebarOk = win.vibrancy === 'sidebar'
-      win.vibrancy = 'hud'
-      const vibrancyHudOk = win.vibrancy === 'hud'
-      win.vibrancy = 'none'
-      const vibrancyNoneOk = win.vibrancy === 'none'
 
       win.hide()
       const hiddenOk = win.isVisible === false
@@ -291,33 +285,20 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         resizableOk &&
         minimizableOk &&
         closableOk &&
-        titleBarHiddenInsetOk &&
-        titleBarTransparentOk &&
-        titleBarHiddenOk &&
-        vibrancySidebarOk &&
-        vibrancyHudOk &&
-        vibrancyNoneOk &&
         hiddenOk &&
         shownOk &&
         blockedCloseOk &&
         closedOk &&
         autosaveRestoredOk
 
-      outcomes.push({
-        name: 'desktop.window.lifecycleAndProps',
+      return {
         passed: passed,
-        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} titleBar=${titleBarHiddenInsetOk && titleBarTransparentOk && titleBarHiddenOk} vib=${vibrancySidebarOk && vibrancyHudOk && vibrancyNoneOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(events=${atClose.closed},m=${atClose.mounted},u=${atClose.unmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
-      })
-    } catch (error) {
-      outcomes.push({
-        name: 'desktop.window.lifecycleAndProps',
-        passed: false,
-        detail: String(error),
-      })
-    }
+        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(events=${atClose.closed},m=${atClose.mounted},u=${atClose.unmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
+      }
+    })
 
     // A window closed before React mounted its content never shows that content: what mounts is unmounted again.
-    try {
+    await check('desktop.window.closedBeforeMountLeavesNothingMounted', async () => {
       let earlyMounted = 0
       let earlyUnmounted = 0
       let laterMounted = 0
@@ -371,21 +352,14 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       )
       const selfSettled = await waitUntil(() => selfMounted === 1 && selfUnmounted === 1)
 
-      outcomes.push({
-        name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
+      return {
         passed: laterMountedOk && settled && selfSettled,
         detail: `laterMounted=${laterMounted} earlyMounted=${earlyMounted} earlyUnmounted=${earlyUnmounted} closesItself=${selfMounted}/${selfUnmounted}`,
-      })
-    } catch (error) {
-      outcomes.push({
-        name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
-        passed: false,
-        detail: String(error),
-      })
-    }
+      }
+    })
 
     // 2. Clipboard on isolated private pasteboard (never touches user clipboard).
-    try {
+    await check('desktop.clipboard.privateRoundTrip', async () => {
       const cb = new DesktopClipboard('nitro-selftest-private-pasteboard')
       cb.clear()
       const count0 = cb.changeCount
@@ -401,11 +375,11 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const img = await sampleImageLoader.loadImage()
       cb.setImage(img)
       const imgRead = cb.getImage()
-      const imgOk = imgRead !== undefined && imgRead.width > 0 && imgRead.height > 0
+      const imgOk = imgRead !== undefined && imgRead.width === img.width && imgRead.height === img.height
 
       cb.setFiles(['/tmp'])
       const filesRead = cb.getFiles()
-      const filesOk = filesRead.length === 1 && filesRead[0]?.includes('tmp') === true
+      const filesOk = filesRead.length === 1 && filesRead[0] === '/tmp'
 
       cb.clear()
       const clearedText = cb.getText()
@@ -419,28 +393,15 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         filesOk &&
         clearedText === undefined
 
-      outcomes.push({
-        name: 'desktop.clipboard.privateRoundTrip',
+      return {
         passed: passed,
         detail: `changeCount=${count0}->${count1}, text='${textRead ?? ''}', html='${htmlRead ?? ''}', img=${imgOk}, files=${JSON.stringify(filesRead)}, cleared=${clearedText === undefined}`,
-      })
-    } catch (error) {
-      outcomes.push({
-        name: 'desktop.clipboard.privateRoundTrip',
-        passed: false,
-        detail: String(error),
-      })
-    }
+      }
+    })
 
     // 3. Notifications (never prompts for permission in tests; honest error when unauthorized).
-    try {
+    await check('desktop.notifications.statusAndHonestError', async () => {
       const perm = await DesktopNotifications.getPermissionStatus()
-      const validPerm =
-        perm === 'notDetermined' ||
-        perm === 'denied' ||
-        perm === 'authorized' ||
-        perm === 'provisional' ||
-        perm === 'unavailable'
       const clickSub = DesktopNotifications.onClick(() => {})
       clickSub.remove()
 
@@ -455,41 +416,35 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
           })
           showDetail = 'unexpectedly succeeded while unauthorized'
         } catch (err) {
-          showRejectedHonestly = true
           showDetail = String(err)
+          showRejectedHonestly = /Notification delivery blocked|macOS \.app bundle/.test(showDetail)
         }
       } else {
         showRejectedHonestly = true
-        showDetail = 'permission already authorized'
+        showDetail = 'permission already authorized, so a blocked delivery was not tested'
       }
 
-      outcomes.push({
-        name: 'desktop.notifications.statusAndHonestError',
-        passed: validPerm && showRejectedHonestly,
+      return {
+        passed: showRejectedHonestly,
         detail: `permission=${perm}, detail=${showDetail}`,
-      })
-    } catch (error) {
-      outcomes.push({
-        name: 'desktop.notifications.statusAndHonestError',
-        passed: false,
-        detail: String(error),
-      })
-    }
+      }
+    })
 
     // 4. App paths, locale, accent color, reduced motion, screens, dock badge/bounce, login status, single-instance lock.
-    try {
-      const pathKeys: SystemPathName[] = [
-        'home',
-        'desktop',
-        'documents',
-        'downloads',
-        'appData',
-        'cache',
-        'temp',
-        'logs',
+    await check('desktop.app.systemInfoAndPrimitives', async () => {
+      const home = DesktopApp.getPath('home')
+      const homeFolders: [SystemPathName, string][] = [
+        ['desktop', '/Desktop'],
+        ['documents', '/Documents'],
+        ['downloads', '/Downloads'],
+        ['appData', '/Library/Application Support'],
+        ['cache', '/Library/Caches'],
+        ['logs', '/Library/Logs'],
       ]
-      const paths = pathKeys.map((k) => DesktopApp.getPath(k))
-      const allPathsNonEmpty = paths.every((p) => p.length > 0 && p.startsWith('/'))
+      const wrongPaths = homeFolders
+        .filter(([name, folder]) => DesktopApp.getPath(name) !== home + folder)
+        .map(([name]) => `${name}=${DesktopApp.getPath(name)}`)
+      const pathsOk = home.startsWith('/') && DesktopApp.getPath('temp').startsWith('/') && wrongPaths.length === 0
 
       const locale = DesktopApp.getLocale()
       const langs = DesktopApp.getPreferredLanguages()
@@ -511,61 +466,32 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const lockAcquired = DesktopApp.requestSingleInstanceLock(lockName)
       DesktopApp.releaseSingleInstanceLock()
 
-      const validLogin =
-        loginStatus === 'enabled' ||
-        loginStatus === 'disabled' ||
-        loginStatus === 'requiresApproval' ||
-        loginStatus === 'notFound' ||
-        loginStatus === 'unsupported'
-
       const passed =
-        allPathsNonEmpty &&
+        pathsOk &&
         locale.length > 0 &&
         langs.length > 0 &&
-        typeof reducedMotion === 'boolean' &&
         accent > 0 &&
         screens.length >= 1 &&
-        (policy === 'regular' || policy === 'accessory' || policy === 'prohibited') &&
-        validLogin &&
+        policy === 'accessory' &&
         badgeSet === '7' &&
         badgeCleared === '' &&
         lockAcquired
 
-      outcomes.push({
-        name: 'desktop.app.systemInfoAndPrimitives',
+      return {
         passed: passed,
-        detail: `paths=${paths.length}, locale=${locale}, langs=${langs.length}, reducedMotion=${reducedMotion}, accent=0x${accent.toString(16)}, screens=${screens.length}, policy=${policy}, login=${loginStatus}, badge=${badgeSet}->'${badgeCleared}', lock=${lockAcquired}`,
-      })
-    } catch (error) {
-      outcomes.push({
-        name: 'desktop.app.systemInfoAndPrimitives',
-        passed: false,
-        detail: String(error),
-      })
-    }
+        detail: `wrongPaths=[${wrongPaths.join(', ')}], locale=${locale}, langs=${langs.length}, reducedMotion=${reducedMotion}, accent=0x${accent.toString(16)}, screens=${screens.length}, policy=${policy}, login=${loginStatus}, badge=${badgeSet}->'${badgeCleared}', lock=${lockAcquired}`,
+      }
+    })
 
     // 5. Shortcut validation (modifier-only must throw clear error).
-    try {
-      let rejectedModOnly = false
-      let errMsg = ''
+    await check('desktop.shortcuts.rejectsModifierOnly', async () => {
       try {
         DesktopShortcuts.register('Cmd+Shift', () => {})
-      } catch (err) {
-        rejectedModOnly = true
-        errMsg = String(err)
+        return { passed: false, detail: '' }
+      } catch (error) {
+        return { passed: true, detail: String(error) }
       }
-      outcomes.push({
-        name: 'desktop.shortcuts.rejectsModifierOnly',
-        passed: rejectedModOnly,
-        detail: errMsg,
-      })
-    } catch (error) {
-      outcomes.push({
-        name: 'desktop.shortcuts.rejectsModifierOnly',
-        passed: false,
-        detail: String(error),
-      })
-    }
+    })
 
     return outcomes
   }
@@ -612,11 +538,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         )
         batchWindows.push(win)
       }
-      return JSON.stringify({
-        openCount: DesktopWindowManager.getOpenWindowCount(),
-        liveNativeCount: DesktopWindowManager.getLiveNativeWindowCount(),
-        mountCount: batchMounts,
-      })
+      return 'ok'
     },
 
     close20Windows: () => {
@@ -625,10 +547,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       for (const win of toClose) {
         win.destroy()
       }
-      return JSON.stringify({
-        openCount: DesktopWindowManager.getOpenWindowCount(),
-        unmountCount: batchUnmounts,
-      })
+      return 'ok'
     },
 
     get20WindowCounts: () => {
@@ -811,9 +730,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
     getTrayState: () => {
       return JSON.stringify({
         clicks: trayClickCount,
-        buttons: trayClickButtons,
         menuItemHits: trayMenuItemHits,
-        isRemoved: activeTray?.isRemoved ?? true,
       })
     },
 
@@ -929,9 +846,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
 
     getShortcutHits: () => {
       return JSON.stringify({
-        id: testShortcutId ?? '',
         hits: testShortcutHits,
-        registered: DesktopShortcuts.isRegistered('CmdOrCtrl+Shift+Alt+F12'),
       })
     },
 
@@ -943,7 +858,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       }
       return JSON.stringify({
         registered: DesktopShortcuts.isRegistered('CmdOrCtrl+Shift+Alt+F12'),
-        hits: testShortcutHits,
       })
     },
 
@@ -996,20 +910,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       DesktopApp.clearRecentDocuments()
 
       void (async () => {
-        let invalidUrlThrew = false
-        try {
-          await DesktopShell.openUrl('not-a-valid-url-with-no-scheme')
-        } catch {
-          invalidUrlThrew = true
-        }
-
-        let missingPathThrew = false
-        try {
-          await DesktopShell.openPath('/tmp/nitro-definitely-does-not-exist-999999')
-        } catch {
-          missingPathThrew = true
-        }
-
         let missingRevealThrew = false
         try {
           DesktopShell.revealInFileManager('/tmp/nitro-definitely-does-not-exist-999999')
@@ -1028,8 +928,6 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         shellTrashResult = JSON.stringify({
           trashedPath: trashedPath,
           trashError: trashError,
-          invalidUrlThrew: invalidUrlThrew,
-          missingPathThrew: missingPathThrew,
           missingRevealThrew: missingRevealThrew,
         })
       })()

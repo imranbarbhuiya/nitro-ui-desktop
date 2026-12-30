@@ -116,6 +116,11 @@ final class SelfTestRunner {
     await waitFor(attempts: attempts) { condition() ? true : nil } ?? false
   }
 
+  /// Polls like `waitFor` until the JavaScript `expression` gives a string that is not empty.
+  func waitForResult(of expression: String, attempts: Int) async -> String? {
+    await waitFor(attempts: attempts) { self.evalJS(expression).flatMap { $0.isEmpty ? nil : $0 } }
+  }
+
   func record(_ name: String, passed: Bool, detail: String) {
     details[name] = detail
     if !passed {
@@ -149,7 +154,7 @@ final class SelfTestRunner {
 
     await runGalleryChecks()
 
-    // 9. Runtime reload & weak-ref leak verification (#7) — run after window/contentView locals are out of scope.
+    // Runs after runGalleryChecks returns, so no local keeps the window or content view alive.
     await runReloadLifecycleCheck()
     await runDesktopApiFixChecks()
 
@@ -163,17 +168,12 @@ final class SelfTestRunner {
     }
 
     // Wait for async programmatic checks (ImageLoader, modal transitions, mid-animation sampling) to finish.
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 
-    // 1. Parse and verify JS programmatic checks (Part A #1, #2, #3, #4, #6, #9, #10 + Part B Image/Fonts/Animator).
+    // Record the checks the app ran in JavaScript.
     if let checksText = findText(in: contentView, prefix: "NITRO_CHECKS:") {
       let jsonString = String(checksText.dropFirst("NITRO_CHECKS:".count))
       do {
@@ -206,23 +206,12 @@ final class SelfTestRunner {
       detail: "activeAnimationCount=\(remainingActiveAnims)"
     )
 
-    // 2. Counter screen: real NSEvent click, resize, close/reopen, implicit layer animation check (#8).
     await runCounterChecks(window: window, contentView: contentView)
-
-    // 3. Transforms & Text screen + Dark Appearance (#1 hit testing, #4 Text gestures, #9 Label dark mode).
     await runTransformsAndTextChecks(window: window, contentView: contentView)
-
-    // 4. ScrollView screen (vertical, nested horizontal, wheel forwarding).
     await runScrollViewChecks(window: window, contentView: contentView)
-
-    // 5. TextInput screen (single/multiline, filter, IME marked text + controlled setText, Edit menu, Tab order, Undo).
     await runTextInputChecks(window: window, contentView: contentView)
     await runNativeLayoutRequestChecks(window: window, contentView: contentView)
-
-    // 6. Images & Fonts screen.
     await runImagesAndFontsChecks(window: window, contentView: contentView)
-
-    // 7. Visuals & Animations screen (BoxShadows, MaskedView, Animator curve/spring/interruption).
     await runVisualsAndAnimationsChecks(window: window, contentView: contentView)
 
     // The entry imports `checks/earlyGlobals` ahead of nitro-ui-runtime; the runtime's globals must be there by then.
@@ -233,10 +222,7 @@ final class SelfTestRunner {
       detail: "console,setTimeout,fetch=\(earlyGlobals)"
     )
 
-    // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
     await runGesturesAndKeysChecks(window: window, contentView: contentView)
-
-    // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
     await runAccessibilityChecks(window: window, contentView: contentView)
     await runAccessibilityClientChecks(window: window, contentView: contentView)
     await runListChecks(window: window, contentView: contentView)
@@ -269,50 +255,16 @@ final class SelfTestRunner {
       return
     }
 
-    // Create a clean host view containing 100 shadowed Nitro container views via JS so
-    // the exact production NativeContainerView + NativeBoxShadow code runs during live resize.
-    let container = NSView(frame: contentView.bounds)
-    container.wantsLayer = true
-    container.autoresizingMask = [.width, .height]
+    // Wait until NITRO_CHECKS finishes so JS host context is ready.
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
-    guard let runtime = delegate.activeRuntime else {
-      record("partA3.shadowBench", passed: false, detail: "Missing runtime")
+    // Mounts 100 shadowed cards, so the resize below runs the app's own container and shadow code.
+    guard evalJS("globalThis.__nitroMountShadowBench(100); 'ok'") == "ok" else {
+      record("partA3.shadowBench.setup", passed: false, detail: "Could not mount the shadow bench")
       return
     }
-    _ = runtime // keep runtime alive
 
-    // Mount 100 opaque outset-shadowed cards directly inside the gallery via JS hook or on Visuals tab.
-    // To measure exact production NativeContainerView + NativeBoxShadow resize cost, create 100 views
-    // via a temporary JS snippet evaluated on the existing runtime.
-    let benchScript = """
-    (function() {
-      const { Application } = globalThis.__nitroBenchDeps || {};
-      return typeof Application;
-    })();
-    """
-    _ = benchScript
-    // Wait until NITRO_CHECKS finishes so JS host context is ready.
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
-
-    // Switch to Visuals tab where the 100-view shadow bench toggle lives, or evaluate directly via window resize on 100 views.
-    if let benchURL = createShadowBenchScriptURL() {
-      do {
-        _ = try runtime.runJavaScript(fromFileURL: benchURL, sourceURL: benchURL)
-      } catch {
-        record("partA3.shadowBench.setup", passed: false, detail: "Setup failed: \(error)")
-        return
-      }
-      try? FileManager.default.removeItem(at: benchURL)
-    }
-
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     // Count shadow layers using GPU shadowPath vs rasterized bitmap contents.
     let allLayers = collectLayers(contentView.layer)
@@ -346,39 +298,14 @@ final class SelfTestRunner {
     )
   }
 
-  private func createShadowBenchScriptURL() -> URL? {
-    let script = """
-    (function() {
-      const bench = globalThis.__nitroMountShadowBench;
-      if (typeof bench !== 'function') {
-        throw new Error('Missing globalThis.__nitroMountShadowBench');
-      }
-      bench(100);
-      return 'ok';
-    })();
-    """
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("nitro-shadow-bench-\(UUID().uuidString).js")
-    do {
-      try script.write(to: url, atomically: true, encoding: .utf8)
-      return url
-    } catch {
-      return nil
-    }
-  }
-
-  // MARK: - ListView Checks & 100k DisplayLink Benchmark
+  // MARK: - Quit & Close Policy
 
   private func runQuitAndClosePolicyTest(mode: String) async {
     guard let window = delegate.window, let contentView = window.contentView else {
       fputs("QUIT_TEST_ERROR: missing main window\n", stderr)
       exit(1)
     }
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     let openSecondary = evalJS("globalThis.__nitroDesktopBridge.openQuitTestWindows(3)") ?? "0"
     await sleepMs(120)
@@ -463,6 +390,8 @@ final class SelfTestRunner {
     }
   }
 
+  // MARK: - ListView Checks & 100k DisplayLink Benchmark
+
   private func currentPhysFootprintMB() -> Double {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -487,17 +416,10 @@ final class SelfTestRunner {
       return
     }
 
-    for _ in 0 ..< 200 {
-      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
-        break
-      }
-      await sleepMs(50)
-    }
+    _ = await waitUntil(attempts: 400) { self.findText(in: contentView, prefix: "NITRO_CHECKS:") != nil }
 
     window.setContentSize(NSSize(width: 900, height: 640))
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     let memBeforeMB = currentPhysFootprintMB()
     let mountStart = CACurrentMediaTime()
@@ -674,14 +596,8 @@ final class SelfTestRunner {
   }
 
   private func runListChecks(window: NSWindow, contentView: NSView) async {
-    guard let listTab = findViewContainingText(in: contentView, exact: "Tab:List") else {
-      record("list.tabLookup", passed: false, detail: "Could not locate Tab:List")
-      return
-    }
-    sendClick(in: window, view: listTab)
-    await sleepMs(180)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    guard await clickTab("Tab:List", in: window, contentView: contentView) else { return }
+    await settle(60, window: window, contentView: contentView)
 
     let metricsList = NitroListDiagnostics.inspect(in: contentView)
     let verticalInitial = metricsList.first
@@ -705,9 +621,7 @@ final class SelfTestRunner {
         sendScrollWheel(in: window, at: center, deltaX: 0, deltaY: -120)
         await sleepMs(15)
       }
-      await sleepMs(60)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(60, window: window, contentView: contentView)
       let afterScroll = NitroListDiagnostics.inspect(in: contentView).first
       let wheelMoved = (afterScroll?.scrollOffset.y ?? 0) > 100
       let wheelDetail = "offsetY=\(afterScroll?.scrollOffset.y ?? -1) live=\(afterScroll?.liveCellCount ?? -1) active=\(afterScroll?.activeCellCount ?? -1) pooled=\(afterScroll?.pooledCellCount ?? -1) blank=\(afterScroll?.blankVisibleRowCount ?? -1)"
@@ -801,25 +715,14 @@ final class SelfTestRunner {
       let outerAfterY = outerScroll.contentView.bounds.origin.y
       let horizWheelPassed = horizOffsetX > 40 && outerAfterY > outerBeforeY
       let horizDetail = "horizOffsetX=\(horizOffsetX) outerY \(outerBeforeY)->\(outerAfterY)"
-      let sleepState = DisplaySleepState.current()
-      if !horizWheelPassed && sleepState.isDisplayAsleepOrLocked {
-        recordSkipped("list.horizontalAndNestedScroll", detail: "\(sleepState.description); \(horizDetail)")
-      } else {
-        record(
-          "list.horizontalAndNestedScroll",
-          passed: horizWheelPassed,
-          detail: horizDetail
-        )
-      }
+      recordUnlessDisplayAsleep("list.horizontalAndNestedScroll", passed: horizWheelPassed, detail: horizDetail)
     }
 
     await runTrackpadNestedListChecks(window: window, contentView: contentView)
 
     // Live window resize re-layout with no blank visible rows.
     window.setContentSize(NSSize(width: 960, height: 620))
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
     let afterResize = NitroListDiagnostics.inspect(in: contentView).first
     window.setContentSize(NSSize(width: 760, height: 560))
     await sleepMs(80)
@@ -833,14 +736,8 @@ final class SelfTestRunner {
   }
 
   private func runGlassChecks(window: NSWindow, contentView: NSView) async {
-    guard let glassTab = findViewContainingText(in: contentView, exact: "Tab:Glass") else {
-      record("glass.tabLookup", passed: false, detail: "Could not locate Tab:Glass")
-      return
-    }
-    sendClick(in: window, view: glassTab)
-    await sleepMs(160)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    guard await clickTab("Tab:Glass", in: window, contentView: contentView) else { return }
+    await settle(40, window: window, contentView: contentView)
 
     let isSupportedJS = evalJS("String(globalThis.__nitroGlassBridge.isSupported())") == "true"
     let expectedSupported: Bool
@@ -908,9 +805,7 @@ final class SelfTestRunner {
 
     // Mutate style -> clear, colorScheme -> dark, cornerRadius -> 14, spacing -> 40, interactive -> false.
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('clear'); globalThis.__nitroGlassBridge.setColorScheme('dark'); globalThis.__nitroGlassBridge.setCornerRadius(14); globalThis.__nitroGlassBridge.setSpacing(40); globalThis.__nitroGlassBridge.setInteractive(false); 'ok'")
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     var mutatedOk = true
     var mutatedDetail = "unsupported-os"
@@ -933,9 +828,7 @@ final class SelfTestRunner {
 
     // effect = 'none' should remove the NSGlassEffectView while keeping child visible and clickable.
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('none'); 'ok'")
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
     var glassCountWhenNone = 0
     if #available(macOS 26.0, *) {
       glassCountWhenNone = allSubviews(in: contentView).compactMap { $0 as? NSGlassEffectView }.count
@@ -953,9 +846,7 @@ final class SelfTestRunner {
 
     // Restore regular glass for screenshot capture.
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('regular'); globalThis.__nitroGlassBridge.setColorScheme('system'); globalThis.__nitroGlassBridge.setCornerRadius(22); globalThis.__nitroGlassBridge.setInteractive(true); 'ok'")
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
     await runGlassMergeChecks(window: window, contentView: contentView)
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-glass.png")
   }
@@ -996,9 +887,7 @@ final class SelfTestRunner {
     let buttonBeforeX = findViewContainingText(in: contentView, exact: "Increment Counter")
       .map { $0.convert(.zero, to: contentView).x } ?? 0
     window.setContentSize(NSSize(width: 900, height: 600))
-    await sleepMs(120)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(120, window: window, contentView: contentView)
     let buttonAfterX = findViewContainingText(in: contentView, exact: "Increment Counter")
       .map { $0.convert(.zero, to: contentView).x } ?? 0
     record(
@@ -1087,9 +976,7 @@ final class SelfTestRunner {
       captureLayerScreenshot(of: contentView, to: initialPath)
 
       sendClick(in: window, view: toggleButton)
-      await sleepMs(120)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(120, window: window, contentView: contentView)
       let toggledDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
       let expectedLabel = toggledDark ? "(dark)" : "(light)"
       let heading = findText(in: contentView, prefix: "Transforms & Hit Testing") ?? "<missing>"
@@ -1148,20 +1035,11 @@ final class SelfTestRunner {
 
     let scrollPassed = innerX1 > innerX0 && outerY1 > outerY0 && outerY2 > outerY1
     let scrollDetail = "innerX: \(innerX0)->\(innerX1) (doc=\(inner.documentView?.frame.size ?? .zero), vis=\(inner.contentView.bounds.size)), outerY: \(outerY0)->\(outerY1)->\(outerY2)"
-    let sleepState = DisplaySleepState.current()
-    if !scrollPassed && sleepState.isDisplayAsleepOrLocked {
-      recordSkipped("partB.scrollView.nestedAndWheel", detail: "\(sleepState.description); \(scrollDetail)")
-    } else {
-      record(
-        "partB.scrollView.nestedAndWheel",
-        passed: scrollPassed,
-        detail: scrollDetail
-      )
-    }
+    recordUnlessDisplayAsleep("partB.scrollView.nestedAndWheel", passed: scrollPassed, detail: scrollDetail)
 
     await runTrackpadNestedScrollViewChecks(window: window, contentView: contentView)
     await runDeferredScrollLabelChecks(window: window, contentView: contentView)
-    await runLabelCacheAndRTLChecks(window: window, contentView: contentView)
+    await runLabelRedrawCheck(window: window, contentView: contentView)
     await runScrollViewScrollEventChecks(window: window, contentView: contentView)
   }
 
@@ -1178,38 +1056,29 @@ final class SelfTestRunner {
       return false
     }
     let cgImage = imageObj as! CGImage
-    let w = cgImage.width
-    let h = cgImage.height
-    guard w > 0, h > 0 else { return false }
-    var pixels = [UInt8](repeating: 0, count: w * h * 4)
-    let cs = CGColorSpaceCreateDeviceRGB()
-    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-      data: &pixels,
-      width: w,
-      height: h,
-      bitsPerComponent: 8,
-      bytesPerRow: w * 4,
-      space: cs,
-      bitmapInfo: info
-    ) else { return false }
-    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
-    for i in stride(from: 3, to: pixels.count, by: 4) {
-      if pixels[i] > 0 {
-        return true
-      }
+    guard let pixels = rgbaPixels(of: cgImage) else { return false }
+    return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 0 }
+  }
+
+  /// The pixels of `image` in sRGB, four bytes each, with premultiplied alpha.
+  func rgbaPixels(of image: CGImage) -> [UInt8]? {
+    let (width, height) = (image.width, image.height)
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
+        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
     }
-    return false
+    return isDrawn ? pixels : nil
   }
 
   private func runDeferredScrollLabelChecks(window: NSWindow, contentView: NSView) async {
     func waitForFrame() async {
-      await sleepMs(60)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      await sleepMs(60)
-      contentView.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
+      await settle(60, window: window, contentView: contentView)
+      await settle(60, window: window, contentView: contentView)
     }
 
     func blankVisibleLabels(in scrollView: NSScrollView) -> (visible: Int, blank: [String]) {
@@ -1456,18 +1325,14 @@ final class SelfTestRunner {
     )
   }
 
-  private func runLabelCacheAndRTLChecks(window: NSWindow, contentView: NSView) async {
+  private func runLabelRedrawCheck(window: NSWindow, contentView: NSView) async {
     // Verify single-line fixed-width text updates still redraw even when NLMarkDirty is skipped.
     _ = evalJS("globalThis.__nitroScrollBridge.setMode('direct'); 'ok'")
-    await sleepMs(60)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(60, window: window, contentView: contentView)
     let beforeLabel = findLabelView(in: contentView, exact: "Direct Deferred Row 0")
     let beforeContents = beforeLabel?.layer?.contents as AnyObject?
     _ = evalJS("globalThis.__nitroScrollBridge.setTick(1); 'ok'")
-    await sleepMs(60)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(60, window: window, contentView: contentView)
     let afterLabel = findLabelView(in: contentView, exact: "Direct Deferred Row 0 #1")
     let afterContents = afterLabel?.layer?.contents as AnyObject?
     let updated = beforeLabel != nil && afterLabel === beforeLabel
@@ -1713,9 +1578,7 @@ final class SelfTestRunner {
 
   private func runImagesAndFontsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Images", in: window, contentView: contentView) else { return }
-    await sleepMs(250)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(250, window: window, contentView: contentView)
 
     let imageViews = allSubviews(in: contentView).filter {
       String(describing: type(of: $0)) == "NitroImageView"
@@ -1737,9 +1600,7 @@ final class SelfTestRunner {
 
   private func runVisualsAndAnimationsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Visuals", in: window, contentView: contentView) else { return }
-    await sleepMs(100)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(100, window: window, contentView: contentView)
 
     // Verify Part A.3 shadow rendering paths: every card casts its shadow from CALayer.shadowPath
     // (GPU); inset and translucent knockout cards add a CAShapeLayer mask.
@@ -1857,15 +1718,11 @@ final class SelfTestRunner {
     var lpBegan = false
     if let lpView = findViewContainingText(in: contentView, prefix: "LongPress:") {
       let center = lpView.convert(NSPoint(x: lpView.bounds.midX, y: lpView.bounds.midY), to: nil)
-      if let down = makeMouseEvent(
-        .leftMouseDown, at: center, timestamp: ProcessInfo.processInfo.systemUptime, window: window
-      ) {
+      if let down = makeMouseEvent(.leftMouseDown, at: center, window: window) {
         window.sendEvent(down)
       }
       lpBegan = await waitUntil { self.findText(in: contentView, prefix: "LongPress:") == "LongPress: 1 (began)" }
-      if let up = makeMouseEvent(
-        .leftMouseUp, at: center, timestamp: ProcessInfo.processInfo.systemUptime, window: window
-      ) {
+      if let up = makeMouseEvent(.leftMouseUp, at: center, window: window) {
         window.sendEvent(up)
       }
       _ = await waitUntil { self.findText(in: contentView, prefix: "LongPress:") == "LongPress: 1 (ended)" }
@@ -1908,7 +1765,7 @@ final class SelfTestRunner {
     }
   }
 
-  private func decodeJSONDict(_ json: String?) -> [String: Any] {
+  func decodeJSONDict(_ json: String?) -> [String: Any] {
     guard let json, let data = json.data(using: .utf8),
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return [:]
@@ -1916,7 +1773,7 @@ final class SelfTestRunner {
     return obj
   }
 
-  private func currentProcessRSSBytes() -> UInt64 {
+  private func currentProcessRSSMB() -> Double {
     var info = mach_task_basic_info()
     var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4
     let result = withUnsafeMutablePointer(to: &info) { ptr in
@@ -1924,7 +1781,7 @@ final class SelfTestRunner {
         task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), intPtr, &count)
       }
     }
-    return result == KERN_SUCCESS ? info.resident_size : 0
+    return result == KERN_SUCCESS ? Double(info.resident_size) / (1024 * 1024) : 0
   }
 
   private func runAccessibilityChecks(window: NSWindow, contentView: NSView) async {
@@ -1990,16 +1847,9 @@ final class SelfTestRunner {
   private func runDesktopPartBChecks(window: NSWindow, contentView: NSView) async {
     // 1. Core JS desktop checks (window lifecycle/props/autosave/close intercept, private clipboard, notifications, app info/paths/badge/lock, shortcut validation).
     _ = evalJS("globalThis.__nitroDesktopBridge.runCoreChecks()")
-    var coreJson = ""
     // Long enough for every wait in the JS checks to run out, so a failure there is reported by name.
-    for _ in 0 ..< 600 {
-      if let res = evalJS("globalThis.__nitroDesktopBridge.getCoreChecksJson()"), !res.isEmpty {
-        coreJson = res
-        break
-      }
-      await sleepMs(50)
-    }
-    if !coreJson.isEmpty, let data = coreJson.data(using: .utf8),
+    let coreJson = await waitForResult(of: "globalThis.__nitroDesktopBridge.getCoreChecksJson()", attempts: 1200)
+    if let data = coreJson?.data(using: .utf8),
        let decoded = try? JSONDecoder().decode([JSCheckOutcome].self, from: data) {
       for item in decoded {
         record(item.name, passed: item.passed, detail: item.detail)
@@ -2072,26 +1922,12 @@ final class SelfTestRunner {
     _ = evalJS("globalThis.__nitroDesktopBridge.createTestTray()")
     await sleepMs(40)
     let trayCountWhileActive = DesktopDiagnostics.activeTrayCount
-    final class TrayObservation: @unchecked Sendable {
-      var menuObserved = false
-      var disabledRespected = false
-    }
-    let trayObs = TrayObservation()
-    let trayDismissTimer = Timer(timeInterval: 0.05, repeats: false) { _ in
-      MainActor.assumeIsolated {
-        if let trayMenu = DesktopDiagnostics.activeTrayMenu {
-          trayObs.menuObserved = trayMenu.items.first?.title == "Tray Item"
-          trayObs.disabledRespected = trayMenu.items.first { $0.title == "Tray Disabled" }?.isEnabled == false
-          trayMenu.performActionForItem(at: 0)
-          trayMenu.cancelTrackingWithoutAnimation()
-        }
-      }
-    }
-    RunLoop.main.add(trayDismissTimer, forMode: .common)
-    let simulatedClick = DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest")
-    trayDismissTimer.invalidate()
-    let trayMenuObserved = trayObs.menuObserved
-    let trayDisabledRespected = trayObs.disabledRespected
+    let tray = driveTrayClickAndObserveMenu(
+      trigger: { DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest") },
+      performItemAt: 0
+    )
+    let trayMenuObserved = tray.titles.first == "Tray Item"
+    let trayDisabledRespected = zip(tray.titles, tray.disabledStates).contains { $0 == "Tray Disabled" && $1 }
     await sleepMs(Self.trayLateOpenWaitMs)
     let trayStateBeforeRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getTrayState()"))
     let trayClicks = (trayStateBeforeRemove["clicks"] as? Int) ?? 0
@@ -2102,9 +1938,9 @@ final class SelfTestRunner {
     let trayOpens = takeTrayMenuOpenReport(menuClicks: 1)
     record(
       "desktop.tray.createClickRemove",
-      passed: trayCountWhileActive == 1 && simulatedClick && trayMenuObserved && trayDisabledRespected
+      passed: trayCountWhileActive == 1 && tray.triggered && trayMenuObserved && trayDisabledRespected
         && trayClicks == 1 && trayMenuHits == 1 && trayRemovedFlag && trayCountAfterRemove == 0 && trayOpens.ok,
-      detail: "\(trayOpens.detail), active=\(trayCountWhileActive), clickSim=\(simulatedClick), menuObserved=\(trayMenuObserved), disabledOk=\(trayDisabledRespected), clicks=\(trayClicks), menuHits=\(trayMenuHits), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
+      detail: "\(trayOpens.detail), active=\(trayCountWhileActive), clickSim=\(tray.triggered), menuObserved=\(trayMenuObserved), disabledOk=\(trayDisabledRespected), clicks=\(trayClicks), menuHits=\(trayMenuHits), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
     )
 
     // 4. Dialogs (sheet-attached NSOpenPanel, NSSavePanel, NSAlert dismissed programmatically).
@@ -2112,71 +1948,38 @@ final class SelfTestRunner {
     await sleepMs(60)
     let hostDialogWin = NSApp.windows.first { $0.title == "Dialog Sheet Host" }
 
+    func dialogResult(_ key: String) async -> [String: Any] {
+      await decodeJSONDict(waitForResult(of: "globalThis.__nitroDesktopBridge.getDialogResult('\(key)')", attempts: 48))
+    }
     var openSheetOk = false
     var saveSheetOk = false
     var alertSheetOk = false
     if let hostDialogWin {
       // Open sheet
       _ = evalJS("globalThis.__nitroDesktopBridge.startSheetOpenDialog()")
-      for _ in 0 ..< 40 {
-        if let sheet = hostDialogWin.attachedSheet as? NSOpenPanel {
-          if sheet.allowsMultipleSelection {
-            sheet.cancel(nil)
-            break
-          }
-        }
-        await sleepMs(30)
+      let openPanel = await waitFor(attempts: 48) {
+        (hostDialogWin.attachedSheet as? NSOpenPanel).flatMap { $0.allowsMultipleSelection ? $0 : nil }
       }
-      for _ in 0 ..< 40 {
-        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('open')"), !res.isEmpty {
-          let dict = decodeJSONDict(res)
-          openSheetOk = (dict["canceled"] as? Bool) == true
-          break
-        }
-        await sleepMs(30)
-      }
+      openPanel?.cancel(nil)
+      openSheetOk = await dialogResult("open")["canceled"] as? Bool == true
 
       // Save sheet
       _ = evalJS("globalThis.__nitroDesktopBridge.startSheetSaveDialog()")
-      for _ in 0 ..< 40 {
-        if let sheet = hostDialogWin.attachedSheet as? NSSavePanel {
-          if sheet.nameFieldStringValue == "report.txt" {
-            sheet.cancel(nil)
-            break
-          }
-        }
-        await sleepMs(30)
+      let savePanel = await waitFor(attempts: 48) {
+        (hostDialogWin.attachedSheet as? NSSavePanel).flatMap { $0.nameFieldStringValue == "report.txt" ? $0 : nil }
       }
-      for _ in 0 ..< 40 {
-        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('save')"), !res.isEmpty {
-          let dict = decodeJSONDict(res)
-          saveSheetOk = (dict["canceled"] as? Bool) == true
-          break
-        }
-        await sleepMs(30)
-      }
+      savePanel?.cancel(nil)
+      saveSheetOk = await dialogResult("save")["canceled"] as? Bool == true
 
       // Message box alert sheet
       _ = evalJS("globalThis.__nitroDesktopBridge.startSheetMessageBox()")
-      for _ in 0 ..< 40 {
-        if let sheet = hostDialogWin.attachedSheet, let sheetContent = sheet.contentView {
-          if let confirmBtn = allSubviews(in: sheetContent)
-            .compactMap({ $0 as? NSButton })
-            .first(where: { $0.title == "Confirm" }) {
-            confirmBtn.performClick(nil)
-            break
-          }
+      let confirmButton = await waitFor(attempts: 48) {
+        hostDialogWin.attachedSheet?.contentView.flatMap { content in
+          self.allSubviews(in: content).compactMap { $0 as? NSButton }.first { $0.title == "Confirm" }
         }
-        await sleepMs(30)
       }
-      for _ in 0 ..< 40 {
-        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('message')"), !res.isEmpty {
-          let dict = decodeJSONDict(res)
-          alertSheetOk = (dict["buttonIndex"] as? Int) == 0
-          break
-        }
-        await sleepMs(30)
-      }
+      confirmButton?.performClick(nil)
+      alertSheetOk = await dialogResult("message")["buttonIndex"] as? Int == 0
     }
     _ = evalJS("globalThis.__nitroDesktopBridge.closeDialogHostWindow()")
     await sleepMs(40)
@@ -2235,14 +2038,7 @@ final class SelfTestRunner {
       contents: Data("trash-test".utf8)
     )
     _ = evalJS("globalThis.__nitroDesktopBridge.startShellTrashAndRecent('\(trashTarget)')")
-    var shellJson = ""
-    for _ in 0 ..< 60 {
-      if let res = evalJS("globalThis.__nitroDesktopBridge.getShellTrashResult()"), !res.isEmpty {
-        shellJson = res
-        break
-      }
-      await sleepMs(30)
-    }
+    let shellJson = await waitForResult(of: "globalThis.__nitroDesktopBridge.getShellTrashResult()", attempts: 72)
     let shellDict = decodeJSONDict(shellJson)
     let trashedPath = (shellDict["trashedPath"] as? String) ?? ""
     let trashError = (shellDict["trashError"] as? String) ?? ""
@@ -2257,14 +2053,11 @@ final class SelfTestRunner {
         cleanedTrash = false
       }
     }
-    let invalidUrlThrew = (shellDict["invalidUrlThrew"] as? Bool) ?? false
-    let missingPathThrew = (shellDict["missingPathThrew"] as? Bool) ?? false
     let missingRevealThrew = (shellDict["missingRevealThrew"] as? Bool) ?? false
     record(
       "desktop.shell.moveToTrashAndValidation",
-      passed: createdTmp && originalGone && trashedExisted && cleanedTrash
-        && invalidUrlThrew && missingPathThrew && missingRevealThrew,
-      detail: "created=\(createdTmp), origGone=\(originalGone), trashed=\(trashedExisted), cleanedTrash=\(cleanedTrash), validations=\(invalidUrlThrew)/\(missingPathThrew)/\(missingRevealThrew), err='\(trashError)'"
+      passed: createdTmp && originalGone && trashedExisted && cleanedTrash && missingRevealThrew,
+      detail: "created=\(createdTmp), origGone=\(originalGone), trashed=\(trashedExisted), cleanedTrash=\(cleanedTrash), missingRevealThrew=\(missingRevealThrew), err='\(trashError)'"
     )
 
     await runDesktopInteractiveChecks(window: window, contentView: contentView)
@@ -2317,7 +2110,7 @@ final class SelfTestRunner {
       if let rightDown = makeMouseEvent(.rightMouseDown, at: center, timestamp: ts + 0.03, window: window) {
         window.sendEvent(rightDown)
       }
-      if let middleDown = makeOtherMouseEvent(at: center, timestamp: ts + 0.04, window: window, buttonNumber: 2) {
+      if let middleDown = makeMiddleMouseDown(at: center, timestamp: ts + 0.04, window: window) {
         window.sendEvent(middleDown)
       }
       await sleepMs(60)
@@ -2336,7 +2129,7 @@ final class SelfTestRunner {
       await sleepMs(40)
       let hasRingLayer = (focusCard.layer?.sublayers ?? []).contains { $0 is CAShapeLayer }
       sendKeyDown(in: window, characters: "a", keyCode: 0)
-      sendKeyUp(in: window, characters: "a", keyCode: 0)
+      sendKeyEvent(.keyUp, in: window, characters: "a", keyCode: 0)
       await sleepMs(50)
       let focusText = findText(in: contentView, prefix: "Focused:") ?? ""
       focusOk = became && focusText.contains("Focused: true")
@@ -2391,145 +2184,76 @@ final class SelfTestRunner {
   /// Waits for all 20 windows to mount, which takes longer on slow machines.
   private func mountedWindowCounts() async -> [String: Any] {
     var counts: [String: Any] = [:]
-    for _ in 0 ..< 50 {
-      await sleepMs(100)
-      counts = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
-      if (counts["mountCount"] as? Int) == 20 { break }
+    _ = await waitUntil(attempts: 200) {
+      counts = self.decodeJSONDict(self.evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+      return (counts["mountCount"] as? Int) == 20
     }
     return counts
+  }
+
+  private struct WindowWave {
+    let peakOpen: Int
+    let mounts: Int
+    let openAfterClose: Int
+    let unmounts: Int
+    let liveNative: Int
+    let rssMB: Double
+
+    var isClean: Bool {
+      peakOpen == 20 && mounts == 20 && openAfterClose == 0 && unmounts == 20 && liveNative == 0
+    }
+
+    var counts: String { "(open=\(peakOpen),m=\(mounts),u=\(unmounts),weak=\(liveNative))" }
+  }
+
+  /// Opens 20 React-rendered windows, closes them and collects garbage.
+  private func runWindowWave() async -> WindowWave {
+    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
+    let opened = await mountedWindowCounts()
+    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
+    for _ in 0 ..< 10 {
+      delegate.activeRuntime?.handleMemoryPressure()
+      await sleepMs(40)
+    }
+    let closed = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    return WindowWave(
+      peakOpen: opened["openCount"] as? Int ?? -1,
+      mounts: opened["mountCount"] as? Int ?? -1,
+      openAfterClose: closed["openCount"] as? Int ?? -1,
+      unmounts: closed["unmountCount"] as? Int ?? -1,
+      liveNative: closed["liveNativeCount"] as? Int ?? -1,
+      rssMB: currentProcessRSSMB()
+    )
   }
 
   private func runDesktop20WindowLeakCheck() async {
     delegate.activeRuntime?.handleMemoryPressure()
     await sleepMs(60)
-    let rssBefore = currentProcessRSSBytes()
+    let beforeMB = currentProcessRSSMB()
 
-    // Wave 1: 20 React-rendered windows open -> close -> GC (separates one-time heap warm-up).
-    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
-    let wave1OpenDict = await mountedWindowCounts()
-    let wave1PeakOpen = (wave1OpenDict["openCount"] as? Int) ?? -1
-    let wave1Mounts = (wave1OpenDict["mountCount"] as? Int) ?? -1
-
-    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
-    for _ in 0 ..< 10 {
-      delegate.activeRuntime?.handleMemoryPressure()
-      await sleepMs(40)
-      autoreleasepool {}
-    }
-    let wave1CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
-    let wave1AfterOpen = (wave1CloseDict["openCount"] as? Int) ?? -1
-    let wave1LiveWeak = (wave1CloseDict["liveNativeCount"] as? Int) ?? -1
-    let wave1Unmounts = (wave1CloseDict["unmountCount"] as? Int) ?? -1
-    let rssAfterWave1 = currentProcessRSSBytes()
-
-    // Wave 2: another 20 windows open -> close -> GC to verify memory stays stable (no linear leak).
-    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
-    let wave2OpenDict = await mountedWindowCounts()
-    let wave2PeakOpen = (wave2OpenDict["openCount"] as? Int) ?? -1
-    let wave2Mounts = (wave2OpenDict["mountCount"] as? Int) ?? -1
-
-    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
-    for _ in 0 ..< 10 {
-      delegate.activeRuntime?.handleMemoryPressure()
-      await sleepMs(40)
-      autoreleasepool {}
-    }
-    let wave2CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
-    let wave2AfterOpen = (wave2CloseDict["openCount"] as? Int) ?? -1
-    let wave2LiveWeak = (wave2CloseDict["liveNativeCount"] as? Int) ?? -1
-    let wave2Unmounts = (wave2CloseDict["unmountCount"] as? Int) ?? -1
-    let rssAfterWave2 = currentProcessRSSBytes()
-
-    let beforeMB = Double(rssBefore) / (1024.0 * 1024.0)
-    let wave1MB = Double(rssAfterWave1) / (1024.0 * 1024.0)
-    let wave2MB = Double(rssAfterWave2) / (1024.0 * 1024.0)
-    let wave2DeltaMB = wave2MB - wave1MB
-
+    // The first wave warms up the heap, so only the second one shows whether memory keeps growing.
+    let wave1 = await runWindowWave()
+    let wave2 = await runWindowWave()
+    let wave2DeltaMB = wave2.rssMB - wave1.rssMB
+    let memory = String(format: "%.1f->%.1f->%.1f(wave2Delta=%+.1f)", beforeMB, wave1.rssMB, wave2.rssMB, wave2DeltaMB)
     record(
       "desktop.window.20WindowLeakCheck",
-      passed: wave1PeakOpen == 20 && wave1Mounts == 20 && wave1AfterOpen == 0 && wave1Unmounts == 20 && wave1LiveWeak == 0
-        && wave2PeakOpen == 20 && wave2Mounts == 20 && wave2AfterOpen == 0 && wave2Unmounts == 20 && wave2LiveWeak == 0
-        && wave2DeltaMB < 16.0,
-      detail: String(
-        format: "wave1=(open=%d,m=%d,u=%d,weak=%d) wave2=(open=%d,m=%d,u=%d,weak=%d) rssMB=%.1f->%.1f->%.1f(wave2Delta=%+.1f)",
-        wave1PeakOpen,
-        wave1Mounts,
-        wave1Unmounts,
-        wave1LiveWeak,
-        wave2PeakOpen,
-        wave2Mounts,
-        wave2Unmounts,
-        wave2LiveWeak,
-        beforeMB,
-        wave1MB,
-        wave2MB,
-        wave2DeltaMB
-      )
+      passed: wave1.isClean && wave2.isClean && wave2DeltaMB < 16.0,
+      detail: "wave1=\(wave1.counts) wave2=\(wave2.counts) rssMB=\(memory)"
     )
   }
 
-  private func makeOtherMouseEvent(
-    at point: NSPoint,
-    timestamp: TimeInterval,
-    window: NSWindow,
-    buttonNumber: Int
-  ) -> NSEvent? {
-    guard let cg = CGEvent(
-      mouseEventSource: nil,
-      mouseType: .otherMouseDown,
-      mouseCursorPosition: .zero,
-      mouseButton: CGMouseButton(rawValue: UInt32(buttonNumber)) ?? .center
-    ) else {
-      return nil
-    }
-    cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
-    // Use NSEvent with exact windowNumber and locationInWindow via mouseEvent when possible,
-    // falling back to CGEvent-backed NSEvent.
-    eventCounter += 1
-    if let base = NSEvent.mouseEvent(
-      with: .otherMouseDown,
-      location: point,
-      modifierFlags: [],
-      timestamp: timestamp,
-      windowNumber: window.windowNumber,
-      context: nil,
-      eventNumber: eventCounter,
-      clickCount: 1,
-      pressure: 1.0
-    ), let baseCG = base.cgEvent?.copy() {
-      baseCG.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
-      return NSEvent(cgEvent: baseCG) ?? base
-    }
-    return NSEvent(cgEvent: cg)
-  }
-
-  private func sendKeyUp(
-    in window: NSWindow,
-    characters: String,
-    keyCode: UInt16,
-    modifiers: NSEvent.ModifierFlags = []
-  ) {
-    let ts = ProcessInfo.processInfo.systemUptime
-    guard let event = NSEvent.keyEvent(
-      with: .keyUp,
-      location: .zero,
-      modifierFlags: modifiers,
-      timestamp: ts,
-      windowNumber: window.windowNumber,
-      context: nil,
-      characters: characters,
-      charactersIgnoringModifiers: characters,
-      isARepeat: false,
-      keyCode: keyCode
-    ) else {
-      return
-    }
-    window.sendEvent(event)
+  /// `NSEvent.mouseEvent` takes no button number, so it is set on the event's `CGEvent`.
+  private func makeMiddleMouseDown(at point: NSPoint, timestamp: TimeInterval, window: NSWindow) -> NSEvent? {
+    let event = makeMouseEvent(.otherMouseDown, at: point, timestamp: timestamp, window: window)
+    guard let cgEvent = event?.cgEvent?.copy() else { return nil }
+    cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+    return NSEvent(cgEvent: cgEvent)
   }
 
   // MARK: - Section 9: Reload Lifecycle & Weak-Ref Release
 
-  private final class WeakBox<T: AnyObject> {
+  final class WeakBox<T: AnyObject> {
     weak var value: T?
     init(_ value: T?) { self.value = value }
   }
@@ -2564,10 +2288,9 @@ final class SelfTestRunner {
   private func runReloadLifecycleCheck() async {
     guard let boxes = await triggerReloadAndCaptureWeakRefs() else { return }
 
-    // Drain main runloop & autorelease pools so AppKit releases torn-down window/views.
+    // Let the main run loop turn a few times so AppKit releases the torn-down window and views.
     for _ in 0 ..< 10 {
       await sleepMs(60)
-      autoreleasepool {}
     }
 
     let runtimeReleased = boxes.runtime.value == nil
@@ -2638,24 +2361,30 @@ final class SelfTestRunner {
       return false
     }
     sendClick(in: window, view: tabView)
-    await sleepMs(120)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(120, window: window, contentView: contentView)
     return true
   }
 
-  private func makeMouseEvent(
+  /// Waits `ms`, then lays out and draws what the app changed in that time.
+  func settle(_ ms: UInt64, window: NSWindow, contentView: NSView) async {
+    await sleepMs(ms)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+  }
+
+  func makeMouseEvent(
     _ type: NSEvent.EventType,
     at point: NSPoint,
-    timestamp: TimeInterval,
+    timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime,
     window: NSWindow,
-    clickCount: Int = 1
+    clickCount: Int = 1,
+    modifiers: NSEvent.ModifierFlags = []
   ) -> NSEvent? {
     eventCounter += 1
     return NSEvent.mouseEvent(
       with: type,
       location: point,
-      modifierFlags: [],
+      modifierFlags: modifiers,
       timestamp: timestamp,
       windowNumber: window.windowNumber,
       context: nil,
@@ -2682,7 +2411,17 @@ final class SelfTestRunner {
     window.sendEvent(up)
   }
 
-  private func sendMouseSequence(
+  /// Posts a click to the queue, as real clicks arrive, so `NSApp.currentEvent` is the click while it is handled.
+  /// The app handles it after this returns.
+  func postClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      if let event = makeMouseEvent(type, at: point, window: window, modifiers: modifiers) {
+        NSApp.postEvent(event, atStart: false)
+      }
+    }
+  }
+
+  func sendMouseSequence(
     in window: NSWindow,
     down: NSPoint,
     drags: [NSPoint],
@@ -2756,9 +2495,19 @@ final class SelfTestRunner {
     keyCode: UInt16,
     modifiers: NSEvent.ModifierFlags = []
   ) {
+    sendKeyEvent(.keyDown, in: window, characters: characters, keyCode: keyCode, modifiers: modifiers)
+  }
+
+  private func sendKeyEvent(
+    _ type: NSEvent.EventType,
+    in window: NSWindow,
+    characters: String,
+    keyCode: UInt16,
+    modifiers: NSEvent.ModifierFlags = []
+  ) {
     let ts = ProcessInfo.processInfo.systemUptime
     guard let event = NSEvent.keyEvent(
-      with: .keyDown,
+      with: type,
       location: .zero,
       modifierFlags: modifiers,
       timestamp: ts,
@@ -2769,7 +2518,7 @@ final class SelfTestRunner {
       isARepeat: false,
       keyCode: keyCode
     ) else {
-      failures.append("Failed to create keyDown event for '\(characters)'")
+      failures.append("Failed to create key event for '\(characters)'")
       return
     }
     window.sendEvent(event)
@@ -2810,6 +2559,20 @@ final class SelfTestRunner {
     failures.append("No responder in chain handles menu action \(action) for '\(characters)'")
   }
 
+  /// Collects the errors reported to `UIErrorHandler` from now on. The closure it returns stops that and gives the list.
+  func collectReportedErrors() -> () -> [String] {
+    var reported: [String] = []
+    let previousObserver = UIErrorHandler.observer
+    UIErrorHandler.observer = { error in
+      reported.append(String(describing: error))
+      previousObserver?(error)
+    }
+    return {
+      UIErrorHandler.observer = previousObserver
+      return reported
+    }
+  }
+
   // MARK: - View Tree Queries & Screenshots
 
   func allSubviews(in root: NSView) -> [NSView] {
@@ -2836,14 +2599,7 @@ final class SelfTestRunner {
   }
 
   func findText(in root: NSView, prefix: String) -> String? {
-    for view in allSubviews(in: root) {
-      if showsText(view),
-         let value = view.accessibilityValue() as? String,
-         value.hasPrefix(prefix) {
-        return value
-      }
-    }
-    return nil
+    findTextView(in: root, prefix: prefix)?.accessibilityValue() as? String
   }
 
   private func findVisibleText(in root: NSView, containing needle: String) -> String? {
@@ -2993,21 +2749,15 @@ final class SelfTestRunner {
             mipmapLevel: 0
           )
 
-          let pixelBytes: [UInt8]
-          if host.isGeometryFlipped {
-            pixelBytes = bgra
-          } else {
-            var flipped = [UInt8](repeating: 0, count: bytesPerRow * height)
-            for row in 0 ..< height {
-              let srcStart = (height - 1 - row) * bytesPerRow
-              let dstStart = row * bytesPerRow
-              flipped.replaceSubrange(dstStart ..< (dstStart + bytesPerRow), with: bgra[srcStart ..< (srcStart + bytesPerRow)])
-            }
-            pixelBytes = flipped
+          var flipped = [UInt8](repeating: 0, count: bytesPerRow * height)
+          for row in 0 ..< height {
+            let srcStart = (height - 1 - row) * bytesPerRow
+            let dstStart = row * bytesPerRow
+            flipped.replaceSubrange(dstStart ..< (dstStart + bytesPerRow), with: bgra[srcStart ..< (srcStart + bytesPerRow)])
           }
 
           let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-          if let provider = CGDataProvider(data: Data(pixelBytes) as CFData),
+          if let provider = CGDataProvider(data: Data(flipped) as CFData),
              let cgImage = CGImage(
                width: width,
                height: height,

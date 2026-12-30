@@ -41,28 +41,8 @@ extension SelfTestRunner {
   /// Queues the mouse-up before sending the mouse-down, like hardware input, so a view that tracks
   /// the mouse inside `mouseDown` (such as `NSTextView`) gets its mouse-up and returns.
   private func sendTrackedClick(in window: NSWindow, at windowPoint: NSPoint) {
-    let timestamp = ProcessInfo.processInfo.systemUptime
-    guard let down = NSEvent.mouseEvent(
-      with: .leftMouseDown,
-      location: windowPoint,
-      modifierFlags: [],
-      timestamp: timestamp,
-      windowNumber: window.windowNumber,
-      context: nil,
-      eventNumber: 0,
-      clickCount: 1,
-      pressure: 1
-    ), let up = NSEvent.mouseEvent(
-      with: .leftMouseUp,
-      location: windowPoint,
-      modifierFlags: [],
-      timestamp: timestamp + 0.05,
-      windowNumber: window.windowNumber,
-      context: nil,
-      eventNumber: 0,
-      clickCount: 1,
-      pressure: 0
-    ) else {
+    guard let down = makeMouseEvent(.leftMouseDown, at: windowPoint, window: window),
+          let up = makeMouseEvent(.leftMouseUp, at: windowPoint, timestamp: down.timestamp + 0.05, window: window) else {
       record("textInput.clickFocus.makeEvent", passed: false, detail: "Failed to create mouse events")
       return
     }
@@ -211,7 +191,7 @@ extension SelfTestRunner {
     return clip.constrainBoundsRect(NSRect(origin: point, size: clip.bounds.size)).origin
   }
 
-  private func scrollClip(of scrollView: NSScrollView, to point: NSPoint) {
+  func scrollClip(of scrollView: NSScrollView, to point: NSPoint) {
     scrollView.contentView.scroll(to: restingOrigin(of: scrollView, near: point))
     scrollView.reflectScrolledClipView(scrollView.contentView)
   }

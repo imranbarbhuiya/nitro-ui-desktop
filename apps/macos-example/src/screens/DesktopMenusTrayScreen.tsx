@@ -5,6 +5,7 @@ import {
   DesktopTray,
 } from 'nitro-ui-desktop'
 import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { TextButton } from '../TextButton'
 
 let persistedAppMenuInstalled = false
 let persistedDockMenuInstalled = false
@@ -24,9 +25,6 @@ export function DesktopMenusTrayScreen() {
   const [trayClicks, setTrayClicks] = useState(0)
   const [shortcutId, setShortcutId] = useState<string | undefined>(undefined)
   const [shortcutHits, setShortcutHits] = useState(0)
-  const appMenuInstalledRef = useRef(persistedAppMenuInstalled)
-  const dockMenuInstalledRef = useRef(persistedDockMenuInstalled)
-  const checkedItemRef = useRef(persistedCheckedItem)
   const trayRef = useRef<DesktopTray | null>(null)
   const shortcutIdRef = useRef<string | undefined>(undefined)
   const contextAnchorRef = useRef<ViewRef | null>(null)
@@ -45,9 +43,8 @@ export function DesktopMenusTrayScreen() {
   const toggleAppMenuTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      if (appMenuInstalledRef.current) {
+      if (persistedAppMenuInstalled) {
         DesktopMenu.resetApplicationMenu()
-        appMenuInstalledRef.current = false
         persistedAppMenuInstalled = false
         setAppMenuInstalled(false)
         setMenuEvents('Restored default App Menu')
@@ -79,10 +76,9 @@ export function DesktopMenusTrayScreen() {
                 {
                   id: 'actions.toggle',
                   label: 'Toggle Checkmark',
-                  checked: checkedItemRef.current,
+                  checked: persistedCheckedItem,
                   onClick: () => {
-                    const next = !checkedItemRef.current
-                    checkedItemRef.current = next
+                    const next = !persistedCheckedItem
                     persistedCheckedItem = next
                     DesktopMenu.updateMenuItem('actions.toggle', { checked: next })
                     setMenuEvents(`Toggled check -> ${String(next)}`)
@@ -103,7 +99,6 @@ export function DesktopMenusTrayScreen() {
           ],
           { mergeDefaultEditMenu: true },
         )
-        appMenuInstalledRef.current = true
         persistedAppMenuInstalled = true
         setAppMenuInstalled(true)
         setMenuEvents('Installed App Menu (Edit menu merged)')
@@ -115,9 +110,8 @@ export function DesktopMenusTrayScreen() {
   const toggleDockMenuTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      if (dockMenuInstalledRef.current) {
+      if (persistedDockMenuInstalled) {
         DesktopMenu.clearDockMenu()
-        dockMenuInstalledRef.current = false
         persistedDockMenuInstalled = false
         setDockMenuInstalled(false)
         setMenuEvents('Cleared Dock menu')
@@ -131,7 +125,6 @@ export function DesktopMenusTrayScreen() {
             },
           },
         ])
-        dockMenuInstalledRef.current = true
         persistedDockMenuInstalled = true
         setDockMenuInstalled(true)
         setMenuEvents('Dock menu installed')
@@ -241,15 +234,7 @@ export function DesktopMenusTrayScreen() {
           {`App Menu: ${appMenuInstalled ? 'Custom' : 'Default'} | Dock Menu: ${dockMenuInstalled ? 'Set' : 'Cleared'} | Tray Active: ${String(trayActive)} (clicks: ${trayClicks}) | Shortcut Registered: ${String(shortcutId !== undefined)} (hits: ${shortcutHits})`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-          <View
-            style={{ background: appMenuInstalled ? '#475569' : '#2563eb', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleAppMenuTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {appMenuInstalled ? 'Restore Default App Menu' : 'Install App Menu'}
-            </Text>
-          </View>
+          <TextButton label={appMenuInstalled ? 'Restore Default App Menu' : 'Install App Menu'} color={appMenuInstalled ? '#475569' : '#2563eb'} gestures={toggleAppMenuTap} />
           <View
             ref={contextAnchorRef}
             style={{ background: '#4f46e5', cornerRadius: 8 }}
@@ -260,33 +245,9 @@ export function DesktopMenusTrayScreen() {
               Show Context Menu
             </Text>
           </View>
-          <View
-            style={{ background: dockMenuInstalled ? '#475569' : '#0284c7', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleDockMenuTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {dockMenuInstalled ? 'Clear Dock Menu' : 'Set Dock Menu'}
-            </Text>
-          </View>
-          <View
-            style={{ background: trayActive ? '#dc2626' : '#059669', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleTrayTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {trayActive ? 'Remove Tray Item' : 'Create Tray Item'}
-            </Text>
-          </View>
-          <View
-            style={{ background: shortcutId !== undefined ? '#b45309' : '#7c3aed', cornerRadius: 8 }}
-            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={toggleShortcutTap}
-          >
-            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              {shortcutId !== undefined ? 'Unregister Global Shortcut' : 'Register Global Shortcut'}
-            </Text>
-          </View>
+          <TextButton label={dockMenuInstalled ? 'Clear Dock Menu' : 'Set Dock Menu'} color={dockMenuInstalled ? '#475569' : '#0284c7'} gestures={toggleDockMenuTap} />
+          <TextButton label={trayActive ? 'Remove Tray Item' : 'Create Tray Item'} color={trayActive ? '#dc2626' : '#059669'} gestures={toggleTrayTap} />
+          <TextButton label={shortcutId !== undefined ? 'Unregister Global Shortcut' : 'Register Global Shortcut'} color={shortcutId !== undefined ? '#b45309' : '#7c3aed'} gestures={toggleShortcutTap} />
         </View>
       </View>
     </View>

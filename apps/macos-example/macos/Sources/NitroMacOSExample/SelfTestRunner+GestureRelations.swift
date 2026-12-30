@@ -17,9 +17,7 @@ extension SelfTestRunner {
       record("gestureRelations.mount", passed: false, detail: "Could not mount the gesture relation fixtures")
       return
     }
-    await sleepMs(400)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(400, window: window, contentView: contentView)
 
     await runSameViewTapChecks(window: window, contentView: contentView)
     await runDoubleClickAroundCheck(window: window, contentView: contentView)
@@ -54,11 +52,7 @@ extension SelfTestRunner {
   }
 
   private func send(_ type: NSEvent.EventType, at point: NSPoint, clickCount: Int = 1, in window: NSWindow) {
-    guard let event = NSEvent.mouseEvent(
-      with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clickCount,
-      pressure: type == .leftMouseUp ? 0 : 1
-    ) else { return }
+    guard let event = makeMouseEvent(type, at: point, window: window, clickCount: clickCount) else { return }
     window.sendEvent(event)
   }
 

@@ -183,21 +183,9 @@ function PivotTarget() {
     pivotTarget = ref.current
     // Long enough to be still running after the check took its pictures, which can take two seconds.
     let animator: Animator | undefined
-    actions.timingTurnOfPivotTarget = () => {
-      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
-        pivotTarget?.setRotation(180)
-      })
-      animator?.startAnimation()
-    }
     actions.springTurnOfPivotTarget = () => {
       animator = pivotTarget?.animateSpring(6, 0.8, () => {
         pivotTarget?.setRotation(120)
-      })
-      animator?.startAnimation()
-    }
-    actions.scaleOfPivotTarget = () => {
-      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
-        pivotTarget?.setScale(0.4, 0.4, 1)
       })
       animator?.startAnimation()
     }
@@ -225,6 +213,12 @@ function PivotTarget() {
         animator?.startAnimation()
       }
     }
+    addChanges('timingTurn', () => {
+      pivotTarget?.setRotation(180)
+    })
+    addChanges('scale', () => {
+      pivotTarget?.setScale(0.4, 0.4, 1)
+    })
     addChanges('turnThenScale', () => {
       pivotTarget?.setRotation(90)
       pivotTarget?.setScale(1.4, 0.6, 1)
@@ -415,7 +409,6 @@ function SecondHome({ navigation }: { navigation: StackNavigationProp<SecondPara
   useEffect(() => {
     stacks.second = navigation
     actions.secondPush = () => navigation.push('SecondDetail')
-    actions.secondPopToTop = () => navigation.popToTop()
   }, [navigation])
   return (
     <View layout={{ flex: 1 }}>

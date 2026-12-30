@@ -7,12 +7,8 @@ extension SelfTestRunner {
   /// Desktop API regression checks. Runs after the first runtime reload, on the reloaded runtime.
   func runDesktopApiFixChecks() async {
     // The reloaded app installs the bridge from an effect after its first render.
-    var bridgeReady = false
-    for _ in 0 ..< 100 where !bridgeReady {
-      bridgeReady = evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
-      if !bridgeReady {
-        await sleepMs(50)
-      }
+    let bridgeReady = await waitUntil(attempts: 200) {
+      self.evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
     }
     guard bridgeReady else {
       record("desktopApi.bridge", passed: false, detail: "desktop API fixture bridge not installed after reload")
@@ -22,6 +18,7 @@ extension SelfTestRunner {
     await runControlledTextEditingCheck()
     await runSourceListChecks()
     await runToolbarChromeCheck()
+    await runWindowStylesCheck()
     runWindowGeometryCheck()
     runCloseListenerOrderCheck()
     runOpenWindowCountCheck()
@@ -91,8 +88,8 @@ extension SelfTestRunner {
     _ = apiFixBridge("openControlledTextWindow()")
     guard let window = await waitForWindow(titled: "Controlled Text"),
           let contentView = window.contentView,
-          let field = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSSearchField }.first }),
-          let combo = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSComboBox }.first }),
+          let field = await waitFor({ self.allSubviews(in: contentView).compactMap { $0 as? NSSearchField }.first }),
+          let combo = await waitFor({ self.allSubviews(in: contentView).compactMap { $0 as? NSComboBox }.first }),
           let toolbarField = await waitFor({ window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first }) else {
       record("desktopApi.controls.controlledTextKeepsCaret", passed: false, detail: "fixture window missing")
       _ = apiFixBridge("closeControlledTextWindow()")
@@ -220,7 +217,7 @@ extension SelfTestRunner {
       editor.insertText("!", replacementRange: NSRange(location: toolbarField.stringValue.utf16.count, length: 0))
       let subtitleBefore = window.subtitle
       _ = apiFixBridge("rerenderControlledText()")
-      _ = await waitFor { window.subtitle != subtitleBefore ? true : nil }
+      _ = await waitUntil { window.subtitle != subtitleBefore }
       toolbarAfterRerender = toolbarField.stringValue
     }
     text.endEditing()
@@ -240,7 +237,7 @@ extension SelfTestRunner {
       await sleepMs(80)
       let uncontrolled = toolbarField.stringValue
       _ = apiFixBridge("setControlledToolbar('x', true)")
-      _ = await waitFor { toolbarField.stringValue == "x" ? true : nil }
+      _ = await waitUntil { toolbarField.stringValue == "x" }
       modeSwitch = (uncontrolled, toolbarField.stringValue)
     }
     text.endEditing()
@@ -312,7 +309,7 @@ extension SelfTestRunner {
       if name == "toolbar" {
         return window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first
       }
-      let fields = window.contentView.map { allSubviews(of: $0) } ?? []
+      let fields = window.contentView.map { allSubviews(in: $0) } ?? []
       return name == "combo" ? fields.compactMap { $0 as? NSComboBox }.first : fields.compactMap { $0 as? NSSearchField }.first
     }
     /// Types `typed` after the text `start`, which JS has accepted, and calls `then` in the same turn of the main
@@ -427,7 +424,7 @@ extension SelfTestRunner {
     guard let window = await waitForWindow(titled: "Source List"),
           let contentView = window.contentView,
           let outline = await waitFor({
-            self.allSubviews(of: contentView).compactMap { $0 as? NSOutlineView }.first { $0.numberOfRows >= 2 }
+            self.allSubviews(in: contentView).compactMap { $0 as? NSOutlineView }.first { $0.numberOfRows >= 2 }
           }),
           let group = outline.item(atRow: 1) else {
       record("desktopApi.sourceList.keepsUserExpansion", passed: false, detail: "fixture window missing")
@@ -438,14 +435,14 @@ extension SelfTestRunner {
     outline.expandItem(group)
     // The fixture installs its setter from an effect, which can run after the outline first shows its rows: the call
     // is repeated until the setter was there to take it. React then adds the row some time after the call.
-    let added = await waitFor { self.apiFixBridge("addSourceListItem()") == "true" ? true : nil } ?? false
-    _ = await waitFor { outline.numberOfRows == 5 ? true : nil }
+    let added = await waitUntil { self.apiFixBridge("addSourceListItem()") == "true" }
+    _ = await waitUntil { outline.numberOfRows == 5 }
     let newGroup = outline.numberOfRows > 1 ? outline.item(atRow: 1) : nil
     let expandedAfterUpdate = newGroup.map { outline.isItemExpanded($0) } ?? false
     let rowsAfterUpdate = outline.numberOfRows
     // A re-render passes an equal `expandedIds` array, which must not collapse the group.
-    let rerendered = await waitFor { self.apiFixBridge("rerenderSourceList()") == "true" ? true : nil } ?? false
-    _ = await waitFor { outline.toolTip == "renders 1" ? true : nil }
+    let rerendered = await waitUntil { self.apiFixBridge("rerenderSourceList()") == "true" }
+    _ = await waitUntil { outline.toolTip == "renders 1" }
     let expandedAfterRerender = outline.numberOfRows > 1 && outline.item(atRow: 1).map { outline.isItemExpanded($0) } == true
     record(
       "desktopApi.sourceList.keepsUserExpansion",
@@ -457,11 +454,7 @@ extension SelfTestRunner {
 
     let rowRect = outline.rect(ofRow: 1)
     let location = outline.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
-    let event = NSEvent.mouseEvent(
-      with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-    )
-    let menu = event.flatMap { outline.menu(for: $0) }
+    let menu = makeMouseEvent(.rightMouseDown, at: location, window: window).flatMap { outline.menu(for: $0) }
     menu?.update()
     let states = menu?.items.map { "\($0.title)=\($0.isEnabled)" } ?? []
     record(
@@ -585,6 +578,46 @@ extension SelfTestRunner {
     await sleepMs(60)
   }
 
+  /// `titleBarStyle` and `vibrancy` change the native window, and read back what was set.
+  private func runWindowStylesCheck() async {
+    _ = apiFixBridge("openWindowStylesWindow()")
+    guard let window = await waitForWindow(titled: "Window Styles"), let contentView = window.contentView else {
+      record("desktopApi.window.titleBarStyles", passed: false, detail: "fixture window missing")
+      _ = apiFixBridge("closeWindowStylesWindow()")
+      return
+    }
+    func titleBar(_ style: String) -> String {
+      let current = apiFixBridge("setTitleBarStyle('\(style)')") ?? "nil"
+      let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+        .filter { window.standardWindowButton($0)?.isHidden == false }.count
+      return "\(current) transparent=\(window.titlebarAppearsTransparent) title=\(window.titleVisibility == .visible) "
+        + "fullSize=\(window.styleMask.contains(.fullSizeContentView)) buttons=\(buttons)"
+    }
+    let titleBars = ["transparent", "hiddenInset", "hidden", "default"].map(titleBar)
+    record(
+      "desktopApi.window.titleBarStyles",
+      passed: titleBars == [
+        "transparent transparent=true title=true fullSize=true buttons=3",
+        "hiddenInset transparent=true title=false fullSize=true buttons=3",
+        "hidden transparent=true title=false fullSize=true buttons=0",
+        "default transparent=false title=true fullSize=false buttons=3",
+      ],
+      detail: "\(titleBars)"
+    )
+    func vibrancy(_ vibrancy: String) -> (current: String?, materials: [NSVisualEffectView.Material]) {
+      let current = apiFixBridge("setVibrancy('\(vibrancy)')")
+      return (current, contentView.subviews.compactMap { ($0 as? NSVisualEffectView)?.material })
+    }
+    let (sidebar, hud, none) = (vibrancy("sidebar"), vibrancy("hud"), vibrancy("none"))
+    record(
+      "desktopApi.window.vibrancy",
+      passed: sidebar == ("sidebar", [.sidebar]) && hud == ("hud", [.hudWindow]) && none == ("none", []),
+      detail: "sidebar=\(sidebar) hud=\(hud) none=\(none)"
+    )
+    _ = apiFixBridge("closeWindowStylesWindow()")
+    await sleepMs(60)
+  }
+
   /// Window sizes are content sizes everywhere, `x` alone keeps the centered `y`, and Infinity clears the max size.
   private func runWindowGeometryCheck() {
     let result = apiFixJSON("checkWindowGeometry()") as? [String: Any] ?? [:]
@@ -596,7 +629,7 @@ extension SelfTestRunner {
     let insetCreated = frame("insetCreated")
     let passed = insetCreated["width"] == 420 && insetCreated["height"] == 300
       && created["width"] == 320 && created["height"] == 300 && created["x"] == 40
-      && (created["y"] ?? 0) > 0
+      && created["y"] == result["centeredY"] as? Double
       && afterSetSize["width"] == 400 && afterSetSize["height"] == 250
       && afterSetFrame == ["x": 60, "y": 120, "width": 380, "height": 240]
       && resized == ["width": 380, "height": 240]
@@ -609,7 +642,7 @@ extension SelfTestRunner {
     _ = apiFixBridge("openSheetsToClose()")
     let panelHost = await waitForWindow(titled: "Sheet Host Panel")
     let alertHost = await waitForWindow(titled: "Sheet Host Alert")
-    let sheetsShown = await waitFor { panelHost?.attachedSheet != nil && alertHost?.attachedSheet != nil ? true : nil } ?? false
+    let sheetsShown = await waitUntil { panelHost?.attachedSheet != nil && alertHost?.attachedSheet != nil }
     _ = apiFixBridge("closeSheetWindows()")
     let results = await waitFor { () -> [String: String]? in
       let current = self.apiFixJSON("getSheetResults()") as? [String: String] ?? [:]
@@ -660,7 +693,7 @@ extension SelfTestRunner {
       return
     }
     let popUps = await waitFor { () -> [NSPopUpButton]? in
-      let found = self.allSubviews(of: contentView).compactMap { $0 as? NSPopUpButton }
+      let found = self.allSubviews(in: contentView).compactMap { $0 as? NSPopUpButton }
       return found.count == 2 ? found : nil
     } ?? []
     let popUp = popUps.first { !$0.pullsDown }
@@ -672,11 +705,11 @@ extension SelfTestRunner {
     }
     // React applies a selection some time after the call, so each step waits for what it expects to show.
     func shows(_ expected: String) async -> Bool {
-      await waitFor { shown() == expected ? true : nil } ?? false
+      await waitUntil { shown() == expected }
     }
     // The fixture installs its setter from an effect, which can run after the controls are on screen.
     func select(_ id: String) async -> Bool {
-      await waitFor { self.apiFixBridge("setPopUpSelection(\(id))") == "true" ? true : nil } ?? false
+      await waitUntil { self.apiFixBridge("setPopUpSelection(\(id))") == "true" }
     }
     var steps: [String] = []
     var passed = true
@@ -831,17 +864,16 @@ extension SelfTestRunner {
   private func runNonFiniteNumbersCheck() async {
     let result = apiFixJSON("openNonFiniteNumbersWindow()") as? [String: Bool] ?? [:]
     let window = await waitForWindow(titled: "Non-finite Numbers")
-    _ = await waitFor { () -> Bool? in
-      guard let contentView = window?.contentView else { return nil }
-      let ready = window?.toolbar?.items.isEmpty == false
-        && self.allSubviews(of: contentView).contains { $0 is NSSlider }
-      return ready ? true : nil
+    _ = await waitUntil {
+      guard let contentView = window?.contentView else { return false }
+      return window?.toolbar?.items.isEmpty == false
+        && self.allSubviews(in: contentView).contains { $0 is NSSlider }
     }
-    let segmentedControls = window?.contentView.map { allSubviews(of: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
+    let segmentedControls = window?.contentView.map { allSubviews(in: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
     let toolbarSegmented = window?.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
     let single = segmentedControls.first { $0.trackingMode == .selectOne }
     let multi = segmentedControls.first { $0.trackingMode == .selectAny }
-    let slider = window?.contentView.flatMap { allSubviews(of: $0).compactMap { $0 as? NSSlider }.first }
+    let slider = window?.contentView.flatMap { allSubviews(in: $0).compactMap { $0 as? NSSlider }.first }
     let passed = window != nil && result["cancelBounceThrew"] == true
       && single?.selectedSegment == -1 && toolbarSegmented?.selectedSegment == -1
       && multi?.isSelected(forSegment: 0) == false && multi?.isSelected(forSegment: 1) == true
@@ -859,10 +891,9 @@ extension SelfTestRunner {
   private func runShellRejectionCheck() async {
     _ = apiFixBridge("startShellRejectionChecks()")
     var results: [String: String] = [:]
-    for _ in 0 ..< 40 {
-      await sleepMs(25)
-      results = apiFixJSON("getShellRejectionResults()") as? [String: String] ?? [:]
-      if results.count == 4 { break }
+    _ = await waitUntil(attempts: 40) {
+      results = self.apiFixJSON("getShellRejectionResults()") as? [String: String] ?? [:]
+      return results.count == 4
     }
     let fileUrl = results["fileUrl"] ?? ""
     let noScheme = results["noScheme"] ?? ""
@@ -872,10 +903,6 @@ extension SelfTestRunner {
       passed: allRejected && fileUrl.contains("openPath") && noScheme.contains("scheme"),
       detail: "results=\(results)"
     )
-  }
-
-  private func allSubviews(of view: NSView) -> [NSView] {
-    return view.subviews + view.subviews.flatMap { allSubviews(of: $0) }
   }
 
   /// Shortcuts and the last-window policy are reset on every reload, not only the first one.
@@ -889,14 +916,9 @@ extension SelfTestRunner {
     DesktopDiagnostics.dispatchNotificationClick(id: "stale-click")
     let oldWindow = delegate.window
     delegate.reloadRuntime()
-    var reloaded = false
-    for _ in 0 ..< 80 {
-      await sleepMs(50)
-      if delegate.window != nil, delegate.window !== oldWindow,
-         evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true" {
-        reloaded = true
-        break
-      }
+    let reloaded = await waitUntil(attempts: 160) {
+      self.delegate.window != nil && self.delegate.window !== oldWindow
+        && self.evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
     }
     let state = reloaded ? apiFixJSON("getReloadCleanupState()") as? [String: Any] ?? [:] : [:]
     _ = apiFixBridge("listenForOpenEvents()")
@@ -935,12 +957,7 @@ private struct ControlledTextHarness {
   }
 
   func state() -> [String: Any] {
-    guard let raw = runner.evalJS("globalThis.__nitroDesktopApiFixBridge.getControlledText()"),
-          let data = raw.data(using: .utf8),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return [:]
-    }
-    return json
+    runner.decodeJSONDict(runner.evalJS("globalThis.__nitroDesktopApiFixBridge.getControlledText()"))
   }
 
   func fieldEvents() -> [String] {

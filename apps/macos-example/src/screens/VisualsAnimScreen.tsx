@@ -1,14 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   AnimationCurve,
   MaskedView,
-  TapGestureRecognizer,
   Text,
   View,
   type Animator,
   type ViewRef,
 } from 'nitro-ui-renderer'
 import { useExampleTheme } from '../theme'
+import { useTap } from '../useTap'
 
 export function VisualsAnimScreen() {
   const theme = useExampleTheme()
@@ -16,49 +16,37 @@ export function VisualsAnimScreen() {
   const activeAnimatorRef = useRef<Animator | null>(null)
   const [animState, setAnimState] = useState('idle')
 
-  const startCurveTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      const box = animBoxRef.current
-      if (box === null) return
-      activeAnimatorRef.current?.stopAnimation(false)
-      const animator = box.animate(0.6, AnimationCurve.EaseInOut, () => {
-        box.setTranslation(160, 0, 0)
-        box.opacity = 0.5
-      })
-      activeAnimatorRef.current = animator
-      animator.startAnimation()
-      setAnimState('running-curve')
-    }
-    return [gesture]
-  }, [])
+  const startCurveTap = useTap(() => {
+    const box = animBoxRef.current
+    if (box === null) return
+    activeAnimatorRef.current?.stopAnimation(false)
+    const animator = box.animate(0.6, AnimationCurve.EaseInOut, () => {
+      box.setTranslation(160, 0, 0)
+      box.opacity = 0.5
+    })
+    activeAnimatorRef.current = animator
+    animator.startAnimation()
+    setAnimState('running-curve')
+  })
 
-  const startSpringTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      const box = animBoxRef.current
-      if (box === null) return
-      activeAnimatorRef.current?.stopAnimation(true)
-      const animator = box.animateSpring(0.5, 0.55, () => {
-        box.setTranslation(0, 0, 0)
-        box.opacity = 1
-      })
-      activeAnimatorRef.current = animator
-      animator.startAnimation()
-      setAnimState('running-spring')
-    }
-    return [gesture]
-  }, [])
+  const startSpringTap = useTap(() => {
+    const box = animBoxRef.current
+    if (box === null) return
+    activeAnimatorRef.current?.stopAnimation(true)
+    const animator = box.animateSpring(0.5, 0.55, () => {
+      box.setTranslation(0, 0, 0)
+      box.opacity = 1
+    })
+    activeAnimatorRef.current = animator
+    animator.startAnimation()
+    setAnimState('running-spring')
+  })
 
-  const interruptTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer()
-    gesture.onTap = () => {
-      activeAnimatorRef.current?.stopAnimation(true)
-      activeAnimatorRef.current = null
-      setAnimState('interrupted')
-    }
-    return [gesture]
-  }, [])
+  const interruptTap = useTap(() => {
+    activeAnimatorRef.current?.stopAnimation(true)
+    activeAnimatorRef.current = null
+    setAnimState('interrupted')
+  })
 
   return (
     <View layout={{ flex: 1, padding: 20, gap: 14 }}>

@@ -15,7 +15,7 @@ import { useExampleTheme } from '../theme'
 
 type SampleRowTypes = {
   header: { title: string }
-  card: { title: string; subtitle: string; badge: string; lines: number }
+  card: { title: string; subtitle: string; badge: string }
 }
 
 type ListRowTypes = SampleRowTypes & {
@@ -53,7 +53,6 @@ function makeSampleItems(count: number): ListItem<SampleRowTypes>[] {
           title: `Row ${index}`,
           subtitle: subtitle,
           badge: `#${index}`,
-          lines: lines,
         },
       })
     }
@@ -83,7 +82,7 @@ function makeUnmeasuredItems(count: number): ListItem<ListRowTypes>[] {
     items.push({
       key: `u-${unmeasuredBatch}-${index}`,
       type: 'card',
-      data: { title: `Unmeasured ${index}`, subtitle: `Row #${index}`, badge: `#${index}`, lines: 1 },
+      data: { title: `Unmeasured ${index}`, subtitle: `Row #${index}`, badge: `#${index}` },
     })
   }
   return items
@@ -192,6 +191,47 @@ function ActionChip({ label, onPress }: { label: string; onPress: () => void }) 
   )
 }
 
+const sampleRenderers: ListRenderers<SampleRowTypes> = {
+  header: ({ item }) => (
+    <View
+      style={{ background: '#e2e8f0' }}
+      layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
+    >
+      <Text fontSize={12} fontWeight="bold" color="#334155">
+        {item.data.title}
+      </Text>
+    </View>
+  ),
+  card: ({ item, index }) => (
+    <View
+      style={{
+        background: index % 2 === 0 ? '#ffffff' : '#f8fafc',
+      }}
+    >
+      <View
+        layout={{
+          paddingVertical: 10,
+          paddingHorizontal: 14,
+          gap: 4,
+        }}
+      >
+        <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text fontSize={14} fontWeight="semibold" color="#0f172a">
+            {item.data.title}
+          </Text>
+          <Text fontSize={11} fontWeight="medium" color="#2563eb">
+            {item.data.badge}
+          </Text>
+        </View>
+        <Text fontSize={12} color="#475569">
+          {item.data.subtitle}
+        </Text>
+      </View>
+      <View style={{ background: '#e2e8f0' }} layout={{ height: 1 }} />
+    </View>
+  ),
+}
+
 export function ListScreen() {
   const theme = useExampleTheme()
   const dataSource = useMemo(() => {
@@ -227,7 +267,6 @@ export function ListScreen() {
         title: `Inserted ${seq}`,
         subtitle: `Animated insert at top (#${seq})`,
         badge: 'NEW',
-        lines: 1,
       },
     })
     setStatus(`Items: ${dataSource.itemCount} (inserted ins-${seq})`)
@@ -246,7 +285,6 @@ export function ListScreen() {
           title: `${existing.data.title} [Updated]`,
           subtitle: 'Updated in place with extra height for self-sizing verification.',
           badge: 'UPD',
-          lines: 2,
         },
       })
     } else if (existing.type === 'header') {
@@ -312,9 +350,7 @@ export function ListScreen() {
           setAnchorItem({ type: type, key: key, alignment: alignment })
         }
       },
-      setRefreshing: (next) => {
-        setRefreshing(next)
-      },
+      setRefreshing: setRefreshing,
       loadBulk: loadBulk,
       loadFixedRows: loadFixedRows,
       loadShrinkingRows: loadShrinkingRows,
@@ -347,44 +383,7 @@ export function ListScreen() {
 
   const renderers: ListRenderers<ListRowTypes> = useMemo(
     () => ({
-      header: ({ item }) => (
-        <View
-          style={{ background: '#e2e8f0' }}
-          layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
-        >
-          <Text fontSize={12} fontWeight="bold" color="#334155">
-            {item.data.title}
-          </Text>
-        </View>
-      ),
-      card: ({ item, index }) => (
-        <View
-          style={{
-            background: index % 2 === 0 ? '#ffffff' : '#f8fafc',
-          }}
-        >
-          <View
-            layout={{
-              paddingVertical: 10,
-              paddingHorizontal: 14,
-              gap: 4,
-            }}
-          >
-            <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text fontSize={14} fontWeight="semibold" color="#0f172a">
-                {item.data.title}
-              </Text>
-              <Text fontSize={11} fontWeight="medium" color="#2563eb">
-                {item.data.badge}
-              </Text>
-            </View>
-            <Text fontSize={12} color="#475569">
-              {item.data.subtitle}
-            </Text>
-          </View>
-          <View style={{ background: '#e2e8f0' }} layout={{ height: 1 }} />
-        </View>
-      ),
+      ...sampleRenderers,
       fixed: ({ item, index }) => (
         <View
           style={{ background: index % 2 === 0 ? '#ecfeff' : '#cffafe' }}
@@ -522,55 +521,11 @@ export function ListBenchScreen({ count }: { count: number }) {
     return ds
   }, [count])
 
-  const renderers: ListRenderers<SampleRowTypes> = useMemo(
-    () => ({
-      header: ({ item }) => (
-        <View
-          style={{ background: '#e2e8f0' }}
-          layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
-        >
-          <Text fontSize={12} fontWeight="bold" color="#334155">
-            {item.data.title}
-          </Text>
-        </View>
-      ),
-      card: ({ item, index }) => (
-        <View
-          style={{
-            background: index % 2 === 0 ? '#ffffff' : '#f8fafc',
-          }}
-        >
-          <View
-            layout={{
-              paddingVertical: 10,
-              paddingHorizontal: 14,
-              gap: 4,
-            }}
-          >
-            <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text fontSize={14} fontWeight="semibold" color="#0f172a">
-                {item.data.title}
-              </Text>
-              <Text fontSize={11} fontWeight="medium" color="#2563eb">
-                {item.data.badge}
-              </Text>
-            </View>
-            <Text fontSize={12} color="#475569">
-              {item.data.subtitle}
-            </Text>
-          </View>
-          <View style={{ background: '#e2e8f0' }} layout={{ height: 1 }} />
-        </View>
-      ),
-    }),
-    [],
-  )
-
   return (
     <View layout={{ flex: 1 }}>
       <List
         dataSource={dataSource}
-        renderers={renderers}
+        renderers={sampleRenderers}
         estimatedItemSize={56}
         contentPadding={{ top: 6, bottom: 6, left: 6, right: 6 }}
         showsVerticalScrollIndicator={true}

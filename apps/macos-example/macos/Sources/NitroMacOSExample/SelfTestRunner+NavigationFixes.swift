@@ -143,25 +143,13 @@ extension SelfTestRunner {
 
   // MARK: - Stacks in tabs, sheets, keys
 
-  private func navFixSnapshot() -> (routes: [String: [String]], presses: [String: Int]) {
-    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
-          let data = json.data(using: .utf8),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return ([:], [:])
-    }
+  private func navFixSnapshot() -> (routes: [String: [String]], presses: [String: Int], imageRequests: Int) {
+    let object = decodeJSONDict(evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"))
     return (
       (object["routes"] as? [String: [String]]) ?? [:],
-      (object["keyPresses"] as? [String: Int]) ?? [:]
+      (object["keyPresses"] as? [String: Int]) ?? [:],
+      (object["imageRequests"] as? Int) ?? -1
     )
-  }
-
-  private func navFixImageRequests() -> Int {
-    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
-          let data = json.data(using: .utf8),
-          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return -1
-    }
-    return (object["imageRequests"] as? Int) ?? -1
   }
 
   /// An image on a tab that is hidden keeps its bitmap and does not load again when the tab returns, and one that
@@ -181,12 +169,12 @@ extension SelfTestRunner {
       record("navFix.hiddenScreenImage.found", passed: false, detail: "No image with a bitmap on the second tab")
       return
     }
-    let requestsWhenShown = navFixImageRequests()
+    let requestsWhenShown = navFixSnapshot().imageRequests
 
     await navFixRun("showThirdTab")
     let keptWhileHidden = imageView.window == nil && hasBitmap(imageView)
     await navFixRun("showSecondTab")
-    let requestsAfterReturn = navFixImageRequests()
+    let requestsAfterReturn = navFixSnapshot().imageRequests
     record(
       "navFix.hiddenScreenImageKeepsBitmap",
       passed: keptWhileHidden && requestsWhenShown == 1 && requestsAfterReturn == 1 && hasBitmap(imageView),
@@ -324,21 +312,14 @@ extension SelfTestRunner {
     let options: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
     guard let image = createImage(
       .null, CGWindowListOption.optionIncludingWindow.rawValue, UInt32(window.windowNumber), options.rawValue
-    )?.takeRetainedValue(), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+    )?.takeRetainedValue() else {
       throw CaptureUnavailable(reason: "CGWindowListCreateImage returned no image")
     }
     let width = image.width
     let height = image.height
-    var pixels = [UInt8](repeating: 0, count: width * height * 4)
-    let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(
-        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-      return true
+    guard let pixels = rgbaPixels(of: image) else {
+      throw CaptureUnavailable(reason: "no bitmap for a \(width) by \(height) image")
     }
-    guard isDrawn else { throw CaptureUnavailable(reason: "no bitmap for a \(width) by \(height) image") }
     var count = 0.0
     var sumX = 0.0
     var sumY = 0.0

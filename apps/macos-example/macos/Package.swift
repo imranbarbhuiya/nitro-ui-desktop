@@ -13,15 +13,6 @@ let package = Package(
   ],
   targets: [
     .executableTarget(
-      name: "NitroStep0",
-      dependencies: [
-        .product(name: "NitroUIApp", package: "NitroUIApp"),
-      ],
-      swiftSettings: [
-        .interoperabilityMode(.Cxx),
-      ]
-    ),
-    .executableTarget(
       name: "NitroMacOSExample",
       dependencies: [
         .product(name: "NitroUIApp", package: "NitroUIApp"),

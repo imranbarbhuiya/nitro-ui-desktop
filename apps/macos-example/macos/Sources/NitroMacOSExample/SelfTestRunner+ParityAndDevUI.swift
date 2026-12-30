@@ -17,7 +17,7 @@ extension SelfTestRunner {
     await runAccessibilityTreeAndKeyboardFocusChecks(window: window, contentView: contentView)
   }
 
-  // MARK: - 1. Window Splash Screen
+  // MARK: - Window Splash Screen
 
   private func runSplashScreenCheck(contentView: NSView) async {
     let showRes = evalJS("globalThis.__nitroParityBridge.showSplash('AppIcon')") ?? ""
@@ -44,7 +44,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 2. Keyboard.dismiss
+  // MARK: - Keyboard.dismiss
 
   private func runKeyboardDismissCheck(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Inputs", in: window, contentView: contentView) else { return }
@@ -58,28 +58,15 @@ extension SelfTestRunner {
     await sleepMs(40)
     let initiallyFocused = window.firstResponder === editor1
 
+    let dismissResult = "globalThis.__nitroParityBridge.getKeyboardDismissResult()"
     // keepFocus: true resolves while keeping editor1 focused
     _ = evalJS("globalThis.__nitroParityBridge.dismissKeyboard(true); 'ok'")
-    var keepFocusResult = ""
-    for _ in 0 ..< 40 {
-      if let res = evalJS("globalThis.__nitroParityBridge.getKeyboardDismissResult()"), !res.isEmpty {
-        keepFocusResult = res
-        break
-      }
-      await sleepMs(20)
-    }
+    let keepFocusResult = await waitForResult(of: dismissResult, attempts: 32) ?? ""
     let stillFocused = window.firstResponder === editor1
 
     // keepFocus: false resolves and resigns editor1 as first responder
     _ = evalJS("globalThis.__nitroParityBridge.dismissKeyboard(false); 'ok'")
-    var blurResult = ""
-    for _ in 0 ..< 40 {
-      if let res = evalJS("globalThis.__nitroParityBridge.getKeyboardDismissResult()"), !res.isEmpty {
-        blurResult = res
-        break
-      }
-      await sleepMs(20)
-    }
+    let blurResult = await waitForResult(of: dismissResult, attempts: 32) ?? ""
     let resignedFocus = window.firstResponder !== editor1
 
     record(
@@ -90,7 +77,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 3. ListView Trackpad Pull-to-Refresh
+  // MARK: - ListView Trackpad Pull-to-Refresh
 
   private func runListPullToRefreshCheck(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:List", in: window, contentView: contentView) else { return }
@@ -117,13 +104,11 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 4 & 5. NavigationSharedElement, Sheet/Header Options & Animated Gradient/Shadow/Tint/Corner
+  // MARK: - NavigationSharedElement, Sheet/Header Options & Animated Gradient/Shadow/Tint/Corner
 
   private func runParityNavigationAndAnimationsChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Parity", in: window, contentView: contentView) else { return }
-    await sleepMs(220)
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
+    await settle(220, window: window, contentView: contentView)
 
     // 4a. Verify animated gradient, GPU boxShadow, ImageView tintColor, dropShadow, and cornerRadius
     let activeKeyPaths: (CALayer) -> [String] = { layer in
@@ -162,20 +147,15 @@ extension SelfTestRunner {
     )
 
     // 4b. NavigationSharedElement push/pop zoom transition + headerTintColor + headerShown + sheet options
+    let showsOverlay = {
+      let overlay = self.allSubviews(in: contentView).first { $0.identifier?.rawValue == "NitroSharedElementOverlay" }
+      return (overlay as? NSImageView)?.image != nil
+    }
     let homeSharedPresent = allSubviews(in: contentView).contains {
       $0.identifier?.rawValue == "NitroSharedElement:hero-badge"
     }
     _ = evalJS("globalThis.__nitroParityBridge.pushDetail(); 'ok'")
-    var pushOverlayActive = false
-    for _ in 0 ..< 12 {
-      await sleepMs(15)
-      if let overlay = allSubviews(in: contentView).first(where: {
-        $0.identifier?.rawValue == "NitroSharedElementOverlay"
-      }) as? NSImageView, overlay.image != nil {
-        pushOverlayActive = true
-        break
-      }
-    }
+    let pushOverlayActive = await waitUntil(attempts: 8, showsOverlay)
 
     await sleepMs(380)
     contentView.layoutSubtreeIfNeeded()
@@ -201,16 +181,7 @@ extension SelfTestRunner {
 
     // Pop back -> verify shared-element reverse transition overlay runs and cleans up
     _ = evalJS("globalThis.__nitroParityBridge.goBack(); 'ok'")
-    var popOverlayActive = false
-    for _ in 0 ..< 12 {
-      await sleepMs(15)
-      if let overlay = allSubviews(in: contentView).first(where: {
-        $0.identifier?.rawValue == "NitroSharedElementOverlay"
-      }) as? NSImageView, overlay.image != nil {
-        popOverlayActive = true
-        break
-      }
-    }
+    let popOverlayActive = await waitUntil(attempts: 8, showsOverlay)
     await sleepMs(380)
     let returnedHome = findText(in: contentView, prefix: "Parity Home Screen") != nil
     let popOverlayCleaned = allSubviews(in: contentView).contains {
@@ -264,7 +235,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - 6. In-Process Accessibility Tree Dump & Keyboard Pressable Focus
+  // MARK: - In-Process Accessibility Tree Dump & Keyboard Pressable Focus
 
   private func collectAccessibilityRoles(from element: AnyObject, depth: Int = 0, out: inout [String]) {
     guard depth < 24 else { return }
@@ -332,14 +303,7 @@ extension SelfTestRunner {
         window.makeFirstResponder(nil)
         let beforeClick = parseCount()
         let point = incBtn.convert(NSPoint(x: incBtn.bounds.midX, y: incBtn.bounds.midY), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-          if let event = NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-          ) {
-            NSApp.postEvent(event, atStart: false)
-          }
-        }
+        postClick(at: point, in: window)
         await sleepMs(150)
         clickKeepsFocus = parseCount() == beforeClick + 1 && window.firstResponder !== incBtn
       }
@@ -356,7 +320,7 @@ extension SelfTestRunner {
     )
   }
 
-  // MARK: - A5: Light & Dark Dev UI Captures (Debug only)
+  // MARK: - Light & Dark Dev UI Captures (Debug only)
 
   #if DEBUG
   private func sampleBackgroundLuminance(of view: NSView) -> Double {
