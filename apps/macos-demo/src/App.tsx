@@ -172,7 +172,7 @@ function InspectorPanel({
         </Text>
         <Text fontSize={12} color={theme.textSecondary}>
           {searchQuery.trim() === ''
-            ? `Inbox rows: ${matchCount.toLocaleString()}`
+            ? `Inbox rows: ${matchCount.toLocaleString('en-US')}`
             : `Filtered matches: ${formatMatchCount(matchCount)}`}
         </Text>
       </View>

@@ -18,12 +18,12 @@ export function ListMetrics({ theme, itemCount, readScrollOffset }: ListMetricsP
     <>
       <MetricTile
         label="Rows"
-        value={itemCount.toLocaleString()}
+        value={itemCount.toLocaleString('en-US')}
         detail="Recycled as they scroll"
         theme={theme}
         accentColor={theme.accent}
       />
-      <MetricTile label="Scroll Offset" value={`${offset.toLocaleString()} px`} detail="From the top of the list" theme={theme} />
+      <MetricTile label="Scroll Offset" value={`${offset.toLocaleString('en-US')} px`} detail="From the top of the list" theme={theme} />
     </>
   )
 }

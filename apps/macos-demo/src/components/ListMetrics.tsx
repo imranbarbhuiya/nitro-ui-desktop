@@ -58,7 +58,7 @@ export function ListMetrics({ theme, itemCount }: ListMetricsProps) {
             ? `${nativeMetrics.firstVisibleRow + 1}–${nativeMetrics.lastVisibleRow + 1}`
             : '--'
         }
-        detail={`of ${nativeMetrics.totalItems.toLocaleString()}`}
+        detail={`of ${nativeMetrics.totalItems.toLocaleString('en-US')}`}
         theme={theme}
       />
       <View

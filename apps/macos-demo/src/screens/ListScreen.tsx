@@ -21,7 +21,7 @@ const MAX_MATCHES = 2_000
 
 /** A count at the cap gets a plus, as there can be more matches than the search looked for. */
 export function formatMatchCount(count: number): string {
-  return count >= MAX_MATCHES ? `${MAX_MATCHES.toLocaleString()}+` : count.toLocaleString()
+  return count >= MAX_MATCHES ? `${MAX_MATCHES.toLocaleString('en-US')}+` : count.toLocaleString('en-US')
 }
 
 type InboxListTypes = {
@@ -306,7 +306,7 @@ export function ListScreen({
         title="Inbox"
         subtitle={
           isFiltered
-            ? `Showing ${itemCount >= MAX_MATCHES ? 'the first ' : ''}${itemCount.toLocaleString()} matching messages for "${searchQuery.trim()}".`
+            ? `Showing ${itemCount >= MAX_MATCHES ? 'the first ' : ''}${itemCount.toLocaleString('en-US')} matching messages for "${searchQuery.trim()}".`
             : `Sample mail inbox with 100,000 rows. Use the ${isMacOS() ? 'toolbar' : 'sidebar'} search field to filter.`
         }
         theme={theme}
