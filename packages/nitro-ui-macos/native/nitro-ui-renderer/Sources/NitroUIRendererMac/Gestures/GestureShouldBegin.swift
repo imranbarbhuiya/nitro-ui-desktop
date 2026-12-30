@@ -36,8 +36,12 @@ func gestureCount(_ value: Double, atLeast minimum: Int, name: String) throws ->
   guard !value.isNaN else {
     throw RuntimeError("\(name) must be a number, got NaN.")
   }
-  if value >= Double(Int.max) {
-    return Int.max
-  }
-  return Int(max(value, Double(minimum)))
+  // Bounded so that callers can add to the count.
+  return Int(min(max(value, Double(minimum)), Double(Int32.max)))
+}
+
+/// Whether `event` is the last click of a group of `count` in a run of quick clicks. The click count of a mouse-up is 0
+/// when the button was held for too long to be a click.
+func completesClickGroup(_ event: NSEvent, of count: Int) -> Bool {
+  return event.clickCount > 0 && event.clickCount.isMultiple(of: count)
 }

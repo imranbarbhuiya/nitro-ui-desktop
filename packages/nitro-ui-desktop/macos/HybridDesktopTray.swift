@@ -271,7 +271,6 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     if isOpeningMenu, let currentMenu = self.menu {
       // Allow setOnClick handlers to rebuild menu items dynamically as the menu opens.
       currentMenu.removeAllItems()
-      currentMenu.autoenablesItems = built.menu.autoenablesItems
       let replacementItems = built.menu.items
       built.menu.removeAllItems()
       for item in replacementItems {

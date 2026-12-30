@@ -299,14 +299,17 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     delegateProxy.onTextChange = { [weak self] in
       guard let self, !self.isApplyingProgrammatically else { return }
       if let text = self.textState.textDidChange(in: self.comboBox, write: { self.showValue() }) {
-        self.handleProposedValue(text)
+        self.handleProposedValue(text, isTyped: true)
       }
     }
     delegateProxy.onSelectionChange = { [weak self] in
-      guard let self else { return }
+      guard let self, !self.isApplyingProgrammatically else { return }
+      // Only typed text waits for an answer. A choice is final, and can unmount or disable the control.
+      let previous = self.textState.unansweredText ?? self.value
+      self.textState.forgetEdit()
       let idx = self.comboBox.indexOfSelectedItem
       if idx >= 0, idx < self.items.count {
-        self.handleProposedValue(self.items[idx])
+        self.handleProposedValue(self.items[idx], replacing: previous)
       }
     }
     delegateProxy.onEndEditing = { [weak self] in
@@ -361,13 +364,21 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     }
   }
 
-  private func handleProposedValue(_ proposed: String) {
+  /// `previous` is the text JS heard of last, when `textState` no longer has it.
+  private func handleProposedValue(_ proposed: String, isTyped: Bool = false, replacing previous: String? = nil) {
     guard !isApplyingProgrammatically, !disabled else { return }
-    guard proposed != value else { return }
+    guard proposed != previous ?? textState.unansweredText ?? value else { return }
     // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
     let isEditing = comboBox.currentEditor() != nil
-    controlled.propose(restore: { if !isEditing { showValue() } }) {
-      try onValueChangeListener?.callSync(proposed)
+    let send = {
+      self.controlled.propose(restore: { if !isEditing { self.showValue() } }) {
+        try self.onValueChangeListener?.callSync(proposed)
+      }
+    }
+    if isTyped {
+      textState.sendEdit(proposed, send)
+    } else {
+      send()
     }
   }
 
@@ -381,9 +392,11 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     if submitted != value {
       handleProposedValue(submitted)
     }
-    if let listener = onSubmitListener {
+    // React can clear the listener while the submit waits.
+    guard let listener = onSubmitListener else { return }
+    textState.submit(submitted) { text in
       do {
-        try listener.callSync(submitted)
+        try listener.callSync(text)
       } catch {
         DesktopErrorHandler.report(error)
       }
@@ -505,7 +518,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
       }
       // With `sendsWholeSearchString`, the value is sent on Return or by the clear button.
       if !self.sendsWholeSearchString {
-        self.proposeValue(text)
+        self.proposeValue(text, isTyped: true)
       }
     }
     delegateProxy.onEndEditing = { [weak self] in
@@ -579,13 +592,20 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     }
   }
 
-  private func proposeValue(_ proposed: String) {
+  private func proposeValue(_ proposed: String, isTyped: Bool = false) {
     guard !isApplyingProgrammatically, !disabled else { return }
-    guard proposed != value else { return }
+    guard proposed != textState.unansweredText ?? value else { return }
     // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
     let isEditing = searchField.currentEditor() != nil
-    controlled.propose(restore: { if !isEditing { showValue() } }) {
-      try onValueChangeListener?.callSync(proposed)
+    let send = {
+      self.controlled.propose(restore: { if !isEditing { self.showValue() } }) {
+        try self.onValueChangeListener?.callSync(proposed)
+      }
+    }
+    if isTyped {
+      textState.sendEdit(proposed, send)
+    } else {
+      send()
     }
   }
 
@@ -595,9 +615,11 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     if sendsWholeSearchString {
       proposeValue(submitted)
     }
-    if let listener = onSubmitListener {
+    // React can clear the listener while the submit waits.
+    guard let listener = onSubmitListener else { return }
+    textState.submit(submitted) { text in
       do {
-        try listener.callSync(submitted)
+        try listener.callSync(text)
       } catch {
         DesktopErrorHandler.report(error)
       }
@@ -606,7 +628,15 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
 
   private func handleCancel() {
     guard !disabled else { return }
-    proposeValue("")
+    if (textState.unansweredText ?? value).isEmpty {
+      textState.forgetEdit()
+    } else {
+      proposeValue("", isTyped: true)
+    }
+    if value.isEmpty {
+      // The field can still hold text JS doesn't have, such as text not sent yet with `sendsWholeSearchString`.
+      showValue()
+    }
     if let listener = onCancelListener {
       do {
         try listener.callSync()

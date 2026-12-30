@@ -523,10 +523,12 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if let window = nsWindow {
       endSheets(of: window)
     }
+    DesktopWindowRegistry.shared.unregister(id: id)
     emitCloseOnce()
-    // Defer teardown to the next runloop turn so JS close listeners can flush React unmount first.
-    DispatchQueue.main.async { [weak self] in
-      self?.teardownNativeWindow(emitClose: false)
+    // Defer teardown to the next runloop turn so JS close listeners can flush React unmount first. The registry no
+    // longer keeps this object alive until then, so the block does.
+    DispatchQueue.main.async { [self] in
+      teardownNativeWindow(emitClose: false)
     }
   }
 
@@ -571,6 +573,8 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   private func teardownNativeWindow(emitClose: Bool) {
     guard !isDestroyed else { return }
     isDestroyed = true
+    // Before the close listeners run, so they no longer count this window.
+    DesktopWindowRegistry.shared.unregister(id: id)
 
     if emitClose {
       emitCloseOnce()
@@ -606,7 +610,6 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     }
     nsWindow = nil
     rootViewController = nil
-    DesktopWindowRegistry.shared.unregister(id: id)
   }
 
   private func setStyleMaskFlag(_ flag: NSWindow.StyleMask, enabled: Bool) {

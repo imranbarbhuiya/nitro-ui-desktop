@@ -8,8 +8,9 @@ internal import NitroUIRenderer
   func redo(_ sender: Any?)
 }
 
-internal final class DesktopMenuTarget: NSObject {
+internal final class DesktopMenuTarget: NSObject, NSMenuItemValidation {
   let onTrigger: (String) -> Void
+  private let disabledItems = NSHashTable<NSMenuItem>.weakObjects()
 
   init(onTrigger: @escaping (String) -> Void) {
     self.onTrigger = onTrigger
@@ -19,6 +20,21 @@ internal final class DesktopMenuTarget: NSObject {
   @objc func handleMenuItem(_ sender: NSMenuItem) {
     guard let id = sender.representedObject as? String else { return }
     onTrigger(id)
+  }
+
+  /// Enables or disables one of this target's items. AppKit asks `validateMenuItem` before it shows a menu or runs a
+  /// shortcut, so `isEnabled` alone would not last.
+  func setEnabled(_ enabled: Bool, for item: NSMenuItem) {
+    if enabled {
+      disabledItems.remove(item)
+    } else {
+      disabledItems.add(item)
+    }
+    item.isEnabled = enabled
+  }
+
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    return !disabledItems.contains(menuItem)
   }
 }
 
@@ -72,7 +88,6 @@ enum DesktopMenuBuilder {
       target: target,
       trackedItems: &trackedItems
     )
-    configureAutoEnable(menu: rootMenu)
     if let trackedItems {
       appMenuItemsByID = trackedItems
     }
@@ -103,18 +118,22 @@ enum DesktopMenuBuilder {
           target: target,
           trackedItems: &trackedItems
         )
-        nsItem.submenu = submenu
-        nsItem.action = nil
-        nsItem.target = nil
+        setSubmenu(submenu, of: nsItem)
       } else if item.type == .submenu {
-        nsItem.submenu = NSMenu(title: item.label ?? "")
-        nsItem.action = nil
-        nsItem.target = nil
+        setSubmenu(NSMenu(title: item.label ?? ""), of: nsItem)
       }
 
       trackedItems?[item.id] = nsItem
       menu.addItem(nsItem)
     }
+  }
+
+  private static func setSubmenu(_ submenu: NSMenu, of nsItem: NSMenuItem) {
+    // An item that opens a submenu runs nothing itself. This has to come first: AppKit then gives the item an action of
+    // its own, and without that one no shortcut inside the submenu runs.
+    nsItem.action = nil
+    nsItem.target = nil
+    nsItem.submenu = submenu
   }
 
   private static func makeMenuItem(item: FlatMenuItem, target: DesktopMenuTarget) throws -> NSMenuItem {
@@ -145,12 +164,20 @@ enum DesktopMenuBuilder {
     }
 
     if let enabled = item.enabled {
-      nsItem.isEnabled = enabled
+      setEnabled(enabled, for: nsItem)
     }
     if let checked = item.checked {
       nsItem.state = checked ? .on : .off
     }
     return nsItem
+  }
+
+  private static func setEnabled(_ enabled: Bool, for nsItem: NSMenuItem) {
+    if let target = nsItem.target as? DesktopMenuTarget {
+      target.setEnabled(enabled, for: nsItem)
+    } else {
+      nsItem.isEnabled = enabled
+    }
   }
 
   static func setApplicationMenu(
@@ -199,12 +226,11 @@ enum DesktopMenuBuilder {
     }
     if let label {
       nsItem.title = label
+      // The menu bar shows the title of the submenu, not of the item that holds it.
+      nsItem.submenu?.title = label
     }
     if let enabled {
-      nsItem.isEnabled = enabled
-      if nsItem.target === appMenuTarget {
-        nsItem.menu?.autoenablesItems = false
-      }
+      setEnabled(enabled, for: nsItem)
     }
     if let checked {
       nsItem.state = checked ? .on : .off
@@ -253,23 +279,6 @@ enum DesktopMenuBuilder {
     dockMenuTarget = nil
     if let host = NSApp?.delegate as? any NitroDesktopHostDelegate {
       host.dockMenuProvider = nil
-    }
-  }
-
-  /// Turns off `autoenablesItems` on menus holding explicitly disabled custom items, so they stay
-  /// disabled, while role-based menus (Edit, Window) keep validating through the responder chain.
-  private static func configureAutoEnable(menu: NSMenu) {
-    var hasExplicitlyDisabledCustom = false
-    for item in menu.items {
-      if item.target is DesktopMenuTarget && !item.isEnabled {
-        hasExplicitlyDisabledCustom = true
-      }
-      if let sub = item.submenu {
-        configureAutoEnable(menu: sub)
-      }
-    }
-    if hasExplicitlyDisabledCustom {
-      menu.autoenablesItems = false
     }
   }
 

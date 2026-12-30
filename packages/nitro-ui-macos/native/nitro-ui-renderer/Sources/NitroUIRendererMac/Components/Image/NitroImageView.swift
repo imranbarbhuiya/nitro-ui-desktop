@@ -12,7 +12,7 @@ protocol ImageViewLifecycleDelegate: AnyObject {
 
 public protocol NativeImageView: View where ViewType == NitroImageView {}
 
-public final class NitroImageView: FlippedView, ShadowContentHost {
+public final class NitroImageView: FlippedView, ShadowContentHost, BoundsFollowingLayersView {
   private var shadowChain: ImageShadowChain?
   var styledContent: FlippedView { shadowChain?.contentView ?? self }
 
@@ -246,6 +246,17 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
       self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
       self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
     }
+  }
+
+  var layerPropertiesFollowingBounds: [(layer: CALayer, keyPath: String)] {
+    var layers = [imageContentLayer]
+    if shadowChain != nil {
+      layers.append(styledContent.ensureLayer())
+    }
+    if !tintAnimationLayer.isHidden {
+      layers += [tintAnimationLayer, tintMaskLayer]
+    }
+    return layers.flatMap { [($0, "bounds"), ($0, "position")] }
   }
 
   private func updateImageLayerFrame() {

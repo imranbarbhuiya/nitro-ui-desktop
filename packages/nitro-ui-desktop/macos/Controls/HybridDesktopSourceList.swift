@@ -123,8 +123,9 @@ private final class SourceListDelegateProxy: NSObject, NSOutlineViewDataSource, 
     proposedChildIndex index: Int
   ) -> NSDragOperation {
     guard let owner, owner.reorderable, !owner.disabled else { return [] }
-    guard info.draggingPasteboard.string(forType: sourceListPasteboardType) != nil else { return [] }
-    if index == NSOutlineViewDropOnItemIndex {
+    guard let draggedId = info.draggingPasteboard.string(forType: sourceListPasteboardType),
+          index != NSOutlineViewDropOnItemIndex,
+          owner.canMove(itemId: draggedId, into: item, in: outlineView) else {
       return []
     }
     return .move
@@ -206,7 +207,10 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
 
   var disabled: Bool = false {
     didSet {
+      guard disabled != oldValue else { return }
       outlineView.isEnabled = !disabled
+      // The label colors depend on it.
+      reloadRows()
     }
   }
 
@@ -376,6 +380,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     isApplyingProgrammatically = true
     defer { isApplyingProgrammatically = false }
     applyExpandedStateInternal()
+    applySelectionInternal()
   }
 
   /// Expands sections and the groups in `expandedIds`, except groups listed in `kept`, which
@@ -406,16 +411,12 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     applySelectionInternal()
   }
 
+  /// Selects the row of `selectedId`, or no row while that item is unknown or inside a closed group.
   private func applySelectionInternal() {
+    let row = selectedId.flatMap { nodesById[$0] }.map { outlineView.row(forItem: $0) } ?? -1
     DesktopControlHelpers.applyWithoutAnimation {
-      guard let selectedId = self.selectedId, let node = self.nodesById[selectedId] else {
-        self.outlineView.deselectAll(nil)
-        return
-      }
-      let row = self.outlineView.row(forItem: node)
-      if row >= 0 {
-        self.outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-      }
+      // Not `deselectAll`: it does nothing while `allowsEmptySelection` is off.
+      self.outlineView.selectRowIndexes(row >= 0 ? IndexSet(integer: row) : [], byExtendingSelection: false)
     }
   }
 
@@ -538,6 +539,10 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
 
   fileprivate func handleToggleExpand(id: String, expanded: Bool) {
     guard !isApplyingProgrammatically else { return }
+    if expanded {
+      // The selected item can be in the group that opened.
+      applySelection()
+    }
     if let listener = onToggleExpandListener {
       do {
         try listener.callSync(id, expanded)
@@ -545,6 +550,17 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
         DesktopErrorHandler.report(error)
       }
     }
+  }
+
+  /// Whether the list has the item and `parent`, `nil` for the top level, is neither the item nor inside it.
+  fileprivate func canMove(itemId: String, into parent: Any?, in outlineView: NSOutlineView) -> Bool {
+    guard nodesById[itemId] != nil else { return false }
+    var ancestor = parent
+    while let node = ancestor as? SourceListNode {
+      if node.item.id == itemId { return false }
+      ancestor = outlineView.parent(forItem: node)
+    }
+    return true
   }
 
   fileprivate func handleReorder(itemId: String, newParentId: String?, newIndex: Int) {

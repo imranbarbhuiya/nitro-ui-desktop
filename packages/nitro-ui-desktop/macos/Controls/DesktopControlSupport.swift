@@ -88,8 +88,20 @@ final class ControlledValue {
 ///   composition ends. A JS value that arrives during composition, and differs from the text
 ///   around the marked range, is kept and written when composition ends, replacing the composed
 ///   text, which is then not sent.
+/// - React renders what an edit changed in a later task, after the listener returned, so the answer
+///   can still be missing when the person submits right after typing. That submit waits for it.
 final class ControlledTextState {
+  /// Most answers take a few milliseconds. An edit JS rejects gets none.
+  private static let answerTimeout: TimeInterval = 0.1
+
   private var deferredValue: String?
+  /// The last edit sent to JS, while JS has not answered it.
+  private(set) var unansweredText: String?
+  private var editNumber: UInt64 = 0
+  private var heldSubmits: [(String) -> Void] = []
+  /// What `heldSubmits` submit: the text as it was, then JS's answer.
+  private var heldText = ""
+  private var reloadCleanup: UUID?
 
   /// The field's text without marked text, and whether a composition is in progress.
   static func committedText(of field: NSTextField) -> (text: String, isComposing: Bool) {
@@ -104,6 +116,7 @@ final class ControlledTextState {
 
   /// Handles a value JS just set. Calls `write` when the field must show it now.
   func valueDidChange(_ value: String, in field: NSTextField, write: () -> Void) {
+    answerEdit(with: value)
     let current = Self.committedText(of: field)
     if current.isComposing {
       deferredValue = current.text == value ? nil : value
@@ -136,6 +149,70 @@ final class ControlledTextState {
   /// Forgets a deferred value, for example when editing ends and the field shows the JS value.
   func reset() {
     deferredValue = nil
+  }
+
+  /// Sends an edit to JS, which can answer it with a value until the time limit.
+  func sendEdit(_ text: String, _ send: () -> Void) {
+    forgetEdit()
+    unansweredText = text
+    let edit = editNumber
+    send()
+    // Holds this object: the answer can be that the control unmounts, and a held submit still runs then.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout) {
+      // Behind what waits already: after a pause of the main thread, that can be the answer.
+      DispatchQueue.main.async {
+        guard self.editNumber == edit, self.unansweredText != nil else { return }
+        self.forgetEdit()
+      }
+    }
+  }
+
+  /// Runs what is held and waits for no answer: something that comes after the last edit, and isn't typing, happens now.
+  func forgetEdit() {
+    editNumber &+= 1
+    unansweredText = nil
+    runHeldSubmits()
+  }
+
+  /// JS set a value, which answers every edit before it.
+  func answerEdit(with value: String) {
+    guard unansweredText != nil || !heldSubmits.isEmpty else { return }
+    unansweredText = nil
+    heldText = value
+    let edit = editNumber
+    // Not from inside the React commit that sets the value.
+    DispatchQueue.main.async {
+      if self.editNumber == edit { self.runHeldSubmits() }
+    }
+  }
+
+  /// Runs `submit` with the text to submit: `text` now, or JS's answer to the last edit once it is there.
+  func submit(_ text: String, _ submit: @escaping (String) -> Void) {
+    guard unansweredText != nil || !heldSubmits.isEmpty else {
+      submit(text)
+      return
+    }
+    if unansweredText != nil { heldText = text }
+    heldSubmits.append(submit)
+    if reloadCleanup == nil {
+      // The listeners can't be called once their runtime is gone.
+      reloadCleanup = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
+        self?.heldSubmits.removeAll()
+        self?.reloadCleanup = nil
+      }
+    }
+  }
+
+  private func runHeldSubmits() {
+    if let cleanup = reloadCleanup {
+      reloadCleanup = nil
+      DesktopLifecycleCoordinator.shared.unregisterCleanup(cleanup)
+    }
+    let submits = heldSubmits
+    heldSubmits.removeAll()
+    for submit in submits {
+      submit(heldText)
+    }
   }
 }
 

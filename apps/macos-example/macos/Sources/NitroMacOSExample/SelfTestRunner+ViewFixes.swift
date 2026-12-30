@@ -19,7 +19,16 @@ extension SelfTestRunner {
 
     await runTapInsidePanChecks(window: window, contentView: contentView)
     await runMaskTextChecks(window: window, contentView: contentView)
+    await runMaskGeometryChecks(contentView: contentView)
+    await runMaskedContentOrderCheck(contentView: contentView)
     await runGestureCountChecks()
+    await runPressLocationCheck(contentView: contentView)
+    runTabFromNativeViewCheck(window: window, contentView: contentView)
+    await runAnimatedFrameChecks(contentView: contentView)
+    await runAnimatedCornerRadiusCheck(contentView: contentView)
+    await runMoveDuringOtherAnimationCheck(contentView: contentView)
+    await runRejectedAnimatedShadowsCheck(contentView: contentView)
+    await runPresentedControllerTeardownCheck(contentView: contentView)
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
     await runAnimationFramesPauseWhileHiddenCheck(window: window)
@@ -196,6 +205,440 @@ extension SelfTestRunner {
     )
   }
 
+  /// Runs `script` with the renderer's native classes and `stage`, the fixture's empty view, in scope, and returns the
+  /// views it added to the stage. What it puts in `keep` stays alive until the next call.
+  private func buildOnStage(_ script: String, in contentView: NSView) async -> [NSView] {
+    guard let stage = findTextView(in: contentView, prefix: "VF Stage")?.superview else { return [] }
+    let before = stage.subviews
+    let result = evalJS("""
+    (function() {
+      const native = (name) => NitroModulesProxy.getHybridClass('renderer.' + name);
+      const Application = native('Application');
+      const stage = globalThis.__nitroViewFixes.stage;
+      const keep = globalThis.__vfKeep = {};
+      const box = (x, y, width, height, color) => {
+        const view = Application.createView();
+        view.setFrame({ x, y, width, height });
+        if (color !== undefined) view.setBackgroundColor(color);
+        return view;
+      };
+      \(script)
+      return 'ok';
+    })();
+    """)
+    guard result == "ok" else { return [] }
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    return stage.subviews.filter { !before.contains($0) }
+  }
+
+  private func clearStage(_ views: [NSView]) {
+    for view in views {
+      view.removeFromSuperview()
+    }
+    _ = evalJS("globalThis.__vfKeep = undefined; 'ok'")
+  }
+
+  /// Scaled, turned and moved views inside a mask element keep their size and transform in the mask.
+  private func runMaskGeometryChecks(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const masked = new (native('MaskedView'))();
+      masked.setFrame({ x: 0, y: 0, width: 200, height: 200 });
+      const mask = box(0, 0, 200, 200);
+      const scaled = box(50, 50, 100, 100, 0x000000ff);
+      scaled.setScale(0.5, 0.5, 1);
+      const turned = box(10, 10, 40, 20, 0x000000ff);
+      turned.setRotation(90);
+      const moved = box(150, 150, 20, 20, 0x000000ff);
+      moved.setTranslation(10, -20, 0);
+      for (const shape of [scaled, turned, moved]) mask.appendChild(shape);
+      masked.appendChild(mask);
+      masked.appendChild(box(0, 0, 200, 200, 0xff0000ff));
+      stage.appendChild(masked);
+      Object.assign(keep, { masked, mask, scaled, turned, moved });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let shapes = views.first?.layer?.mask?.sublayers ?? []
+    func rounded(_ rect: CGRect) -> [Int] {
+      [rect.minX, rect.minY, rect.width, rect.height].map { Int($0.rounded()) }
+    }
+    let shown = shapes.map { rounded($0.frame) }
+    let sizes = shapes.map { rounded($0.bounds) }
+    record(
+      "viewFixes.maskKeepsTransforms",
+      passed: shown == [[75, 75, 50, 50], [20, 0, 20, 40], [160, 130, 20, 20]]
+        && sizes == [[0, 0, 100, 100], [0, 0, 40, 20], [0, 0, 20, 20]],
+      detail: "shown=\(shown) bounds=\(sizes)"
+    )
+  }
+
+  /// Content children of a MaskedView are drawn in their React order after inserts and moves.
+  private func runMaskedContentOrderCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const masked = new (native('MaskedView'))();
+      masked.setFrame({ x: 0, y: 0, width: 100, height: 100 });
+      // The widths tell the children apart.
+      const [a, b, c] = [10, 20, 30].map((width) => box(0, 0, width, 10, 0xff0000ff));
+      const mask = box(0, 0, 100, 100, 0x000000ff);
+      masked.appendChild(mask);
+      masked.appendChild(a);
+      masked.appendChild(b);
+      stage.appendChild(masked);
+      Object.assign(keep, { masked, mask, a, b, c });
+      """, in: contentView)
+    defer { clearStage(views) }
+    func order(after script: String) -> [Int] {
+      _ = evalJS("(function() { const { masked, mask, a, b, c } = globalThis.__vfKeep; \(script); return 'ok'; })()")
+      return (views.first?.subviews ?? []).map { Int($0.frame.width) }
+    }
+    let orders = [
+      order(after: "masked.insertBefore(c, b)"),
+      order(after: "masked.insertBefore(b, a)"),
+      order(after: "masked.appendChild(b)"),
+    ]
+    record(
+      "viewFixes.maskedContentOrder",
+      passed: orders == [[10, 30, 20], [20, 10, 30], [10, 30, 20]],
+      detail: "insertC=\(orders[0]) moveBFirst=\(orders[1]) moveBLast=\(orders[2])"
+    )
+  }
+
+  // MARK: - Keyboard and accessibility presses
+
+  /// `gestureRecognizerShouldBegin` of an accessibility or keyboard press sees the point `onTap` reports.
+  private func runPressLocationCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const button = box(0, 0, 60, 40);
+      const tap = new (native('TapGestureRecognizer'))();
+      const at = (recognizer, view) => {
+        const point = recognizer.location(view);
+        return `${Math.round(point.x)},${Math.round(point.y)}`;
+      };
+      keep.points = [];
+      tap.gestureRecognizerShouldBegin = (recognizer, view) => {
+        keep.points.push(at(recognizer, view));
+        return true;
+      };
+      tap.onTap = (recognizer, view) => { keep.points.push(at(recognizer, view)); };
+      button.setGestureRecognizers([tap]);
+      stage.appendChild(button);
+      Object.assign(keep, { button, tap });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let pressed = views.first?.accessibilityPerformPress() ?? false
+    let points = evalJS("globalThis.__vfKeep.points.join(' ')") ?? "<nil>"
+    record("viewFixes.pressLocation", passed: pressed && points == "30,20 30,20", detail: "pressed=\(pressed) points=\(points)")
+  }
+
+  /// Tab in a native view that passes its keys to `interpretKeyEvents` goes up the responder chain without an exception.
+  private func runTabFromNativeViewCheck(window: NSWindow, contentView: NSView) {
+    let name = "viewFixes.tabFromNativeView"
+    guard let stage = findTextView(in: contentView, prefix: "VF Stage")?.superview else {
+      record(name, passed: false, detail: "Missing stage")
+      return
+    }
+    let keyView = KeyInterpretingView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+    stage.addSubview(keyView)
+    let focused = window.makeFirstResponder(keyView)
+    sendKeyDown(in: window, characters: "\t", keyCode: 48)
+    sendKeyDown(in: window, characters: "\u{19}", keyCode: 48, modifiers: .shift)
+    record(name, passed: focused && keyView.keyDowns == 2, detail: "focused=\(focused) keyDowns=\(keyView.keyDowns)")
+    _ = window.makeFirstResponder(nil)
+    keyView.removeFromSuperview()
+  }
+
+  // MARK: - Animations of a view's own layers
+
+  /// The last part of the animator's key, which is the animated property, of each animation on `layer`.
+  private func animatedProperties(of layer: CALayer?) -> Set<String> {
+    Set((layer?.animationKeys() ?? []).filter { $0.hasPrefix("nitro.anim.") }.compactMap { $0.split(separator: ".").last.map(String.init) })
+  }
+
+  /// A gradient, the fill and shadow of a view with shadows, and an image's picture resize together with their view
+  /// inside `View.animate`, and stop at its size when the animation stops in place.
+  private func runAnimatedFrameChecks(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const gradient = box(0, 20, 40, 20);
+      gradient.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      const card = box(100, 20, 40, 20, 0xffffffff);
+      card.setBoxShadows([{ offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false }]);
+      const glassy = box(200, 20, 40, 20, 0xffffff88);
+      glassy.setBoxShadows([{ offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false }]);
+      const picture = new (native('ImageView'))();
+      picture.setFrame({ x: 300, y: 20, width: 40, height: 20 });
+      picture.image = native('ImageFactory').createBlankImage(8, 8, true, undefined);
+      picture.afterUpdate();
+      const all = [gradient, card, glassy, picture];
+      for (const view of all) stage.appendChild(view);
+      Object.assign(keep, { all });
+      """, in: contentView)
+    defer { clearStage(views) }
+    guard views.count == 4 else {
+      record("viewFixes.animatedFrame", passed: false, detail: "views=\(views.count)")
+      return
+    }
+    _ = evalJS("""
+    (function() {
+      const keep = globalThis.__vfKeep;
+      keep.animator = keep.all[0].animate(30, 0, () => {
+        for (const view of keep.all) view.setFrame({ ...view.getFrame(), width: 80, height: 60 });
+      });
+      keep.animator.startAnimation();
+      return 'ok';
+    })();
+    """)
+    let parts: [(name: String, view: NSView, layer: CALayer?)] = [
+      ("gradient", views[0], collectLayers(views[0].layer).first { $0 is CAGradientLayer }),
+      ("fill", views[1], views[1].subviews.first?.layer),
+      ("translucentFill", views[2], views[2].subviews.first?.layer),
+      ("picture", views[3], collectLayers(views[3].layer).first { $0.contents != nil }),
+    ]
+    CATransaction.flush()
+    await sleepMs(150)
+    var problems: [String] = []
+    for part in parts {
+      if !animatedProperties(of: part.layer).contains("bounds") {
+        problems.append("\(part.name) not animated")
+      }
+      if let shown = part.layer?.presentation()?.bounds.width, let viewWidth = part.view.layer?.presentation()?.bounds.width,
+         abs(shown - viewWidth) > 2 {
+        problems.append("\(part.name) shows \(shown) in \(viewWidth)")
+      }
+    }
+    let shadows = views[1 ... 2].compactMap { collectLayers($0.layer).first { $0.shadowPath != nil } }
+    if shadows.count != 2 || !shadows.allSatisfy({ animatedProperties(of: $0).contains("shadowPath") }) {
+      problems.append("shadow not animated")
+    }
+    if shadows.last?.mask == nil || !animatedProperties(of: shadows.last?.mask).contains("path") {
+      problems.append("shadow mask not animated")
+    }
+    _ = evalJS("globalThis.__vfKeep.animator.stopAnimation(true); 'ok'")
+    for part in parts {
+      let size = part.view.bounds.size
+      if part.layer?.bounds.size != size || size.width > 60 || !animatedProperties(of: part.layer).isEmpty {
+        problems.append("\(part.name) stopped at \(part.layer?.bounds.size ?? .zero) in \(size)")
+      }
+    }
+    record("viewFixes.animatedFrame", passed: problems.isEmpty, detail: problems.isEmpty ? "ok" : "\(problems)")
+  }
+
+  /// The gradient of a container and the picture of an image animate their corners with the view.
+  private func runAnimatedCornerRadiusCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const gradient = box(0, 20, 80, 80);
+      gradient.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      const picture = new (native('ImageView'))();
+      picture.setFrame({ x: 100, y: 20, width: 80, height: 80 });
+      picture.image = native('ImageFactory').createBlankImage(8, 8, true, undefined);
+      picture.afterUpdate();
+      const all = [gradient, picture];
+      for (const view of all) {
+        view.cornerRadius = 6;
+        stage.appendChild(view);
+      }
+      Object.assign(keep, { all });
+      """, in: contentView)
+    defer { clearStage(views) }
+    guard views.count == 2 else {
+      record("viewFixes.animatedCornerRadius", passed: false, detail: "views=\(views.count)")
+      return
+    }
+    _ = evalJS("""
+    (function() {
+      const keep = globalThis.__vfKeep;
+      keep.animator = keep.all[0].animate(30, 0, () => {
+        for (const view of keep.all) view.cornerRadius = 24;
+      });
+      keep.animator.startAnimation();
+      return 'ok';
+    })();
+    """)
+    let layers = [
+      collectLayers(views[0].layer).first { $0 is CAGradientLayer },
+      collectLayers(views[1].layer).first { $0.contents != nil },
+    ]
+    let animated = layers.map { animatedProperties(of: $0).contains("cornerRadius") }
+    let ends = layers.map { $0?.cornerRadius ?? -1 }
+    let radii = evalJS("globalThis.__vfKeep.all.map((view) => view.cornerRadius).join(' ')") ?? "<nil>"
+    _ = evalJS("globalThis.__vfKeep.animator.stopAnimation(false); 'ok'")
+    record(
+      "viewFixes.animatedCornerRadius",
+      passed: animated == [true, true] && ends == [24, 24] && radii == "24 24",
+      detail: "gradient,picture animated=\(animated) ends=\(ends) radii=\(radii)"
+    )
+  }
+
+  /// An animator that only moves a view leaves the corner radius and shadow animation of another one running, and takes
+  /// a gradient along when it takes over the size.
+  private func runMoveDuringOtherAnimationCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const shadow = { offsetX: 0, offsetY: 4, blurRadius: 8, spreadDistance: 0, color: 0x00000088, inset: false };
+      const card = box(0, 20, 80, 80);
+      card.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      card.setBoxShadows([shadow]);
+      const resized = box(150, 20, 40, 40);
+      resized.setBackgroundGradient({ colors: [0xff0000ff, 0x0000ffff] });
+      for (const view of [card, resized]) stage.appendChild(view);
+      keep.animators = [];
+      keep.run = (change) => {
+        const animator = card.animate(30, 0, change);
+        keep.animators.push(animator);
+        animator.startAnimation();
+      };
+      keep.changeShape = () => keep.run(() => {
+        card.cornerRadius = 24;
+        resized.setFrame({ x: 150, y: 20, width: 80, height: 80 });
+      });
+      keep.move = () => keep.run(() => {
+        card.setFrame({ x: 30, y: 60, width: 80, height: 80 });
+        resized.setFrame({ x: 180, y: 60, width: 80, height: 80 });
+      });
+      Object.assign(keep, { card, resized });
+      """, in: contentView)
+    defer { clearStage(views) }
+    let name = "viewFixes.moveKeepsOtherAnimations"
+    guard views.count == 2 else {
+      record(name, passed: false, detail: "views=\(views.count)")
+      return
+    }
+    // The key of the animation on a property, which names its animator.
+    func key(_ layer: CALayer?, _ property: String) -> String {
+      let keys = (layer?.animationKeys() ?? []).filter { $0.hasPrefix("nitro.anim.") && $0.hasSuffix("." + property) }
+      return keys.joined(separator: "+")
+    }
+    let cardLayers = collectLayers(views[0].layer)
+    let cardGradient = cardLayers.first { $0 is CAGradientLayer }
+    let resizedGradient = collectLayers(views[1].layer).first { $0 is CAGradientLayer }
+    func shapeKeys() -> [String] {
+      [
+        key(views[0].subviews.first?.layer, "cornerRadius"), key(cardGradient, "cornerRadius"),
+        key(cardLayers.first { $0.shadowPath != nil }, "shadowPath"),
+      ]
+    }
+    func animator(_ key: String) -> String { key.split(separator: ".").dropLast().joined(separator: ".") }
+
+    _ = evalJS("globalThis.__vfKeep.changeShape(); 'ok'")
+    CATransaction.flush()
+    await sleepMs(100)
+    let before = shapeKeys()
+    let resizeBefore = key(resizedGradient, "bounds")
+    _ = evalJS("globalThis.__vfKeep.move(); 'ok'")
+    let after = shapeKeys()
+    let mover = animator(key(views[0].layer, "position"))
+    let resizeAfter = [key(views[1].layer, "bounds"), key(resizedGradient, "bounds")]
+    _ = evalJS("for (const animator of globalThis.__vfKeep.animators) animator.stopAnimation(false); 'ok'")
+    record(
+      name,
+      passed: !before.contains("") && after == before && !mover.isEmpty && mover != animator(before[0])
+        && !resizeBefore.isEmpty && resizeAfter.map(animator) == [mover, mover],
+      detail: "shape=\(before)->\(after) mover=\(mover) resize=\(resizeBefore)->\(resizeAfter)"
+    )
+  }
+
+  /// A shadow list with an invalid shadow changes nothing inside `View.animate`, and a valid one applies after it.
+  private func runRejectedAnimatedShadowsCheck(contentView: NSView) async {
+    let views = await buildOnStage("""
+      const card = box(0, 20, 40, 20, 0xffffffff);
+      const picture = new (native('ImageView'))();
+      picture.setFrame({ x: 100, y: 20, width: 40, height: 20 });
+      keep.boxShadows = (...radii) => card.setBoxShadows(radii.map((blurRadius) => (
+        { offsetX: 0, offsetY: 0, blurRadius, spreadDistance: 0, color: 0x000000ff, inset: false }
+      )));
+      keep.dropShadows = (...deviations) => picture.setDropShadows(deviations.map((standardDeviation) => (
+        { offsetX: 0, offsetY: 0, standardDeviation, color: 0x000000ff }
+      )));
+      keep.boxShadows(2, 4);
+      keep.dropShadows(1, 2);
+      stage.appendChild(card);
+      stage.appendChild(picture);
+      Object.assign(keep, { card, picture });
+      """, in: contentView)
+    defer { clearStage(views) }
+    // The radii Core Animation has, from the shadow nearest the content outwards. A box shadow's is half its blur.
+    func radii() -> [[CGFloat]] {
+      views.map { collectLayers($0.layer).filter { $0.shadowOpacity > 0 }.map(\.shadowRadius).sorted() }
+    }
+    func animate(_ first: Double, _ second: Double) {
+      _ = evalJS("""
+      (function() {
+        const keep = globalThis.__vfKeep;
+        for (const change of [
+          () => keep.boxShadows(\(first * 2), \(second * 2)),
+          () => keep.dropShadows(\(first), \(second)),
+        ]) {
+          keep.card.animate(0.01, 0, () => {
+            try { change(); } catch (error) {}
+          }).startAnimation();
+        }
+        return 'ok';
+      })();
+      """)
+    }
+    let before = radii()
+    animate(8, -1)
+    let afterInvalid = radii()
+    // One of the shadows as it was, the other as in the rejected list.
+    animate(8, 2)
+    let afterValid = radii()
+    record(
+      "viewFixes.rejectedAnimatedShadows",
+      passed: before == [[1, 2], [1, 2]] && afterInvalid == before && afterValid == [[2, 8], [2, 8]],
+      detail: "before=\(before) afterInvalid=\(afterInvalid) afterValid=\(afterValid)"
+    )
+    await sleepMs(60)
+  }
+
+  // MARK: - Teardown
+
+  /// Tearing a window down also strips the controllers inside a presented controller.
+  private func runPresentedControllerTeardownCheck(contentView: NSView) async {
+    let name = "viewFixes.teardownReachesPresentedControllers"
+    let views = await buildOnStage("""
+      const ViewController = native('ViewController');
+      const controllers = ['root', 'modal', 'inner'].map(() => new ViewController());
+      const tap = new (native('TapGestureRecognizer'))();
+      controllers[2].view.setGestureRecognizers([tap]);
+      for (const controller of controllers) stage.appendChild(controller.view);
+      Object.assign(keep, { controllers, tap });
+      """, in: contentView)
+    let controllers = views.compactMap { $0.nextResponder as? NSViewController }
+    guard controllers.count == 3 else {
+      record(name, passed: false, detail: "controllers=\(controllers.count)")
+      clearStage(views)
+      return
+    }
+    for view in views {
+      view.removeFromSuperview()
+    }
+    let (root, modal, inner) = (controllers[0], controllers[1], controllers[2])
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = root
+    modal.addChild(inner)
+    modal.view.addSubview(inner.view)
+    _ = evalJS("""
+    (function() {
+      const [root, modal] = globalThis.__vfKeep.controllers;
+      root.present(modal, false, () => {});
+      return 'ok';
+    })();
+    """)
+    await sleepMs(60)
+    let presented = root.presentedViewControllers?.contains(modal) ?? false
+    let recognizersBefore = inner.view.gestureRecognizers.count
+    NitroWindowTeardown.teardown(window)
+    let recognizersAfter = inner.view.gestureRecognizers.count
+    let stillPresented = !(root.presentedViewControllers ?? []).isEmpty
+    record(
+      name,
+      passed: presented && recognizersBefore == 1 && recognizersAfter == 0 && !stillPresented,
+      detail: "presented=\(presented) recognizers=\(recognizersBefore)->\(recognizersAfter) stillPresented=\(stillPresented)"
+    )
+    _ = evalJS("globalThis.__vfKeep = undefined; 'ok'")
+  }
+
   // MARK: - Animator
 
   /// A delayed animator that JS drops still runs, and a paused animator that JS drops releases
@@ -312,5 +755,17 @@ extension SelfTestRunner {
       passed: whileHidden == "0" && afterShown > 0,
       detail: "framesWhileHidden=\(whileHidden) framesAfterShown=\(afterShown)"
     )
+  }
+}
+
+/// A native view that sends its keys through `interpretKeyEvents`, as text views and terminals do, without handling Tab.
+private final class KeyInterpretingView: NSView {
+  private(set) var keyDowns = 0
+
+  override var acceptsFirstResponder: Bool { true }
+
+  override func keyDown(with event: NSEvent) {
+    keyDowns += 1
+    interpretKeyEvents([event])
   }
 }

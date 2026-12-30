@@ -336,6 +336,12 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
   private func syncItems(previous: [ToolbarItemConfig]) {
     guard let toolbar else { return }
+    // Before a change of structure replaces the fields and their state.
+    for config in items {
+      if let value = config.searchValue, value != previous.first(where: { $0.id == config.id })?.searchValue {
+        searchDelegates[config.id]?.textState.answerEdit(with: value)
+      }
+    }
     let nextSig = structureSignature()
     if nextSig != lastStructureSignature {
       lastStructureSignature = nextSig
@@ -370,8 +376,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         }
       case .toggle:
         if let btn = toggleButtons[config.id] {
-          btn.title = config.label ?? ""
-          btn.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
+          Self.applyTitleAndImage(to: btn, config: config)
           btn.isEnabled = !(config.disabled ?? false)
           btn.state = (config.active == true) ? .on : .off
           btn.toolTip = config.tooltip
@@ -434,6 +439,18 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.isEnabled = !(config.disabled ?? false)
     case .sidebartrackingseparator, .flexiblespace, .space:
       break
+    }
+  }
+
+  private static func applyTitleAndImage(to button: NSButton, config: ToolbarItemConfig) {
+    let title = config.label ?? ""
+    let image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
+    button.title = title
+    button.image = image
+    if image == nil {
+      button.imagePosition = .noImage
+    } else {
+      button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
     }
   }
 
@@ -511,17 +528,11 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.paletteLabel = config.label ?? config.id
       item.toolTip = config.tooltip
       item.isNavigational = config.navigational ?? false
-      let btn = NSButton(title: config.label ?? "", target: nil, action: nil)
+      let btn = NSButton()
+      Self.applyTitleAndImage(to: btn, config: config)
       btn.bezelStyle = .toolbar
       btn.setButtonType(.pushOnPushOff)
       btn.state = (config.active == true) ? .on : .off
-      let img = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
-      btn.image = img
-      if img != nil && (config.label ?? "").isEmpty {
-        btn.imagePosition = .imageOnly
-      } else if img != nil {
-        btn.imagePosition = .imageLeading
-      }
       btn.isEnabled = !(config.disabled ?? false)
       btn.toolTip = config.tooltip
       let itemId = config.id
@@ -595,14 +606,21 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
               }) else {
           return
         }
-        // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
-        let isEditing = field.currentEditor() != nil
-        self.controlled.propose(restore: {
-          if !isEditing {
-            self.restoreSearchValue(of: searchItem, itemId: itemId)
+        let send = {
+          // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
+          let isEditing = field.currentEditor() != nil
+          self.controlled.propose(restore: {
+            if !isEditing {
+              self.restoreSearchValue(of: searchItem, itemId: itemId)
+            }
+          }) {
+            try self.onSearchChangeListener?.callSync(itemId, text)
           }
-        }) {
-          try self.onSearchChangeListener?.callSync(itemId, text)
+        }
+        if self.items.first(where: { $0.id == itemId })?.searchValue == nil {
+          send()
+        } else {
+          del.textState.sendEdit(text, send)
         }
       }
       del.onEndEditing = { [weak self, weak searchItem, weak del] in
@@ -610,9 +628,10 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         del.textState.reset()
         self.restoreSearchValue(of: searchItem, itemId: itemId)
       }
-      del.onSubmit = { [weak self] text in
-        guard let self else { return }
-        if let listener = self.onSearchSubmitListener {
+      del.onSubmit = { [weak self, weak del] text in
+        // React can clear the listener while the submit waits.
+        guard let self, let del, let listener = self.onSearchSubmitListener else { return }
+        del.textState.submit(text) { text in
           do {
             try listener.callSync(itemId, text)
           } catch {

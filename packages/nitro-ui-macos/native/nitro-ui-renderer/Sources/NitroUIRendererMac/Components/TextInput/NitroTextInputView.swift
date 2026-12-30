@@ -89,15 +89,30 @@ final class NitroTextEditorView: NSTextView {
       } else {
         raw = ""
       }
-      if raw.contains("\n") || raw.contains("\r") {
-        let cleaned = raw.replacingOccurrences(of: "\r\n", with: " ")
-          .replacingOccurrences(of: "\n", with: " ")
-          .replacingOccurrences(of: "\r", with: " ")
-        super.insertText(cleaned, replacementRange: replacementRange)
+      if let line = Self.joinedLines(of: raw) {
+        super.insertText(line, replacementRange: replacementRange)
         return
       }
     }
     super.insertText(string, replacementRange: replacementRange)
+  }
+
+  /// Paste, drops and Services put their text in here.
+  override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+    if !isMultiline, let line = pboard.string(forType: .string).flatMap(Self.joinedLines) {
+      insertText(line, replacementRange: selectedRange())
+      return true
+    }
+    return super.readSelection(from: pboard, type: type)
+  }
+
+  /// `text` with a space for each line break, or `nil` when it has none.
+  private static func joinedLines(of text: String) -> String? {
+    // Compares unicode scalars: "\r\n" is a single `Character`, equal to neither of the two.
+    guard text.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else { return nil }
+    return text.replacingOccurrences(of: "\r\n", with: " ")
+      .replacingOccurrences(of: "\n", with: " ")
+      .replacingOccurrences(of: "\r", with: " ")
   }
 
   @objc func undo(_ sender: Any?) {
@@ -116,20 +131,6 @@ final class NitroTextEditorView: NSTextView {
       return undoManager?.canRedo ?? false
     }
     return super.validateMenuItem(menuItem)
-  }
-
-  override func paste(_ sender: Any?) {
-    if !isMultiline,
-       let pasteboardText = NSPasteboard.general.string(forType: .string),
-       pasteboardText.contains("\n") || pasteboardText.contains("\r") {
-      let cleaned = pasteboardText
-        .replacingOccurrences(of: "\r\n", with: " ")
-        .replacingOccurrences(of: "\n", with: " ")
-        .replacingOccurrences(of: "\r", with: " ")
-      insertText(cleaned, replacementRange: selectedRange())
-      return
-    }
-    super.paste(sender)
   }
 
   private func focusSiblingTextInput(forward: Bool) -> Bool {

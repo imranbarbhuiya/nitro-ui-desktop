@@ -133,12 +133,26 @@ final class NavigatorWindowToolbar {
   }
 
   private final class WindowChrome {
-    let title: String
+    /// The window's own title.
+    private(set) var title: String
     let style: NSWindow.ToolbarStyle
+    /// The title the window had after a navigator last set it.
+    private var shownTitle: String
 
-    init(title: String, style: NSWindow.ToolbarStyle) {
-      self.title = title
-      self.style = style
+    init(of window: NSWindow) {
+      title = window.title
+      style = window.toolbarStyle
+      shownTitle = window.title
+    }
+
+    /// Shows a navigator's title, or the window's own one for `nil`.
+    func show(_ navigatorTitle: String?, in window: NSWindow) {
+      // The app set the title since, so that is the window's own title now.
+      if window.title != shownTitle {
+        title = window.title
+      }
+      window.title = navigatorTitle ?? title
+      shownTitle = window.title
     }
   }
 
@@ -243,7 +257,11 @@ final class NavigatorWindowToolbar {
   /// Sets the window title while this toolbar is shown. `nil` shows the window's own title.
   func setTitle(_ title: String?) {
     guard let window = installedWindow else { return }
-    window.title = title ?? Self.savedChrome.object(forKey: window)?.title ?? window.title
+    if let chrome = Self.savedChrome.object(forKey: window) {
+      chrome.show(title, in: window)
+    } else if let title {
+      window.title = title
+    }
   }
 
   private var depth: Int {
@@ -282,7 +300,7 @@ final class NavigatorWindowToolbar {
         // Keep the chrome from before the first navigator toolbar: when a toolbar the app installed has just left,
         // the window shows the chrome the navigator gave it, not its own.
         if !showsNavigatorToolbar, savedChrome.object(forKey: window) == nil {
-          savedChrome.setObject(WindowChrome(title: window.title, style: window.toolbarStyle), forKey: window)
+          savedChrome.setObject(WindowChrome(of: window), forKey: window)
         }
         elected.lastWindow = window
         // Set the items' state first, so AppKit builds the right items once when the toolbar goes in.
@@ -300,7 +318,7 @@ final class NavigatorWindowToolbar {
       if let saved = savedChrome.object(forKey: window) {
         savedChrome.removeObject(forKey: window)
         window.toolbarStyle = saved.style
-        window.title = saved.title
+        saved.show(nil, in: window)
       }
     }
   }

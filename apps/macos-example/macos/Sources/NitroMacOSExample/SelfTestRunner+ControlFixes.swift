@@ -274,6 +274,7 @@ extension SelfTestRunner {
     )
     await runNavigatorToolbarWhileHiddenCheck(window: window)
     await runNavigatorLeavesUnderWindowToolbarCheck(window: window)
+    await runTitleSetUnderNavigatorCheck(window: window)
     _ = controlFixBridge("closeNavigatorToolbarWindow()")
     await sleepMs(60)
   }
@@ -323,6 +324,22 @@ extension SelfTestRunner {
       name,
       passed: navigatorShown && replaced && removed && window.title == "Navigator Toolbar",
       detail: "navigatorShown=\(navigatorShown) replaced=\(replaced) removed=\(removed) title='\(window.title)'"
+    )
+  }
+
+  /// A title the app gives the window while a navigator is shown is the one the window has after the navigator leaves.
+  private func runTitleSetUnderNavigatorCheck(window: NSWindow) async {
+    let name = "desktopApi.toolbar.titleSetUnderNavigatorStays"
+    _ = controlFixBridge("setNavigatorMounted(true)")
+    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    window.title = "Renamed Window"
+    _ = controlFixBridge("setNavigatorMounted(false)")
+    let removed = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    await sleepMs(60)
+    record(
+      name,
+      passed: navigatorShown && removed && window.title == "Renamed Window",
+      detail: "navigatorShown=\(navigatorShown) removed=\(removed) title='\(window.title)'"
     )
   }
 

@@ -115,14 +115,6 @@ final class CustomViewController: NSViewController {
     if isViewLoaded {
       (view as? FlippedView)?.onFrameSizeChanged = nil
     }
-    if let presented = presentedViewControllers {
-      for child in presented {
-        if let customChild = child as? CustomViewController {
-          customChild.invalidateForTeardown()
-        }
-        dismiss(child)
-      }
-    }
   }
 
   private func emitSafeAreaInsetsIfChanged(_ insets: NSEdgeInsets) {

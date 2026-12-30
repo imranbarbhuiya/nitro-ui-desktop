@@ -78,7 +78,6 @@ final class NitroMaskedView: FlippedView {
     maskView.layoutSubtreeIfNeeded()
     let maskLayer = buildSyncedLayerTree(for: maskView, scale: scale)
     NitroAnimationContext.performWithoutImplicitAnimations {
-      maskLayer.frame = maskView.frame
       hostLayer.mask = maskLayer
     }
   }
@@ -100,7 +99,13 @@ final class NitroMaskedView: FlippedView {
 
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.contentsScale = scale
-      layer.frame = view.frame
+      // Not `layer.frame`: with a scale or rotation, that is the frame of the transformed box.
+      let anchor = layer.anchorPoint
+      layer.bounds.size = view.frame.size
+      layer.position = CGPoint(
+        x: view.frame.minX + anchor.x * view.frame.width,
+        y: view.frame.minY + anchor.y * view.frame.height
+      )
       layer.opacity = Float(view.alphaValue)
       layer.isHidden = view.isHidden
 
@@ -170,7 +175,7 @@ final class HybridMaskedView: HybridMaskedViewSpec {
     children.removeAll { $0 === childView }
     children.append(childView)
     child.parentReference = self
-    updateMask()
+    updateMask(moved: childView)
   }
 
   func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
@@ -186,7 +191,7 @@ final class HybridMaskedView: HybridMaskedViewSpec {
     }
     children.insert(childView, at: index)
     child.parentReference = self
-    updateMask()
+    updateMask(moved: childView)
   }
 
   func removeChild(child: any HybridViewSpec) throws {
@@ -201,11 +206,17 @@ final class HybridMaskedView: HybridMaskedViewSpec {
     view.needsLayout = true
   }
 
-  private func updateMask() {
+  /// Shows the first child as the mask and the others as content, in order. Content already in place isn't added again,
+  /// which would take the focus from a field inside it.
+  private func updateMask(moved: NSView? = nil) {
     children.first?.removeFromSuperview()
     view.setMaskView(children.first)
-    for child in children.dropFirst() where child.superview !== view {
-      view.addSubview(child)
+    var previous: NSView?
+    for child in children.dropFirst() {
+      if child.superview !== view || child === moved {
+        view.addSubview(child, positioned: previous == nil ? .below : .above, relativeTo: previous)
+      }
+      previous = child
     }
   }
 }

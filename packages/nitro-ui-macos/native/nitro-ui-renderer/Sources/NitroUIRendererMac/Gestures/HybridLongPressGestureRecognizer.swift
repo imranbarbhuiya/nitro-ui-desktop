@@ -43,7 +43,8 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
       state = .failed
       return
     }
-    guard event.clickCount >= numberOfTapsRequired + 1 else {
+    // The press is the last click of its group, so a click after a press starts the next group.
+    guard completesClickGroup(event, of: numberOfTapsRequired + 1) else {
       waitsForNextClick = true
       state = .possible
       return

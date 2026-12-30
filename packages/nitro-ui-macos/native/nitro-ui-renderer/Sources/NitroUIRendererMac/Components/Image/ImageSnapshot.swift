@@ -188,9 +188,11 @@ struct ImageSnapshot: Sendable {
     let bitsPerComponent = 8
     let totalBytesSize = width * height * bytesPerPixel
 
-    let is32Bit = cg.bitsPerComponent == 8 && cg.bitsPerPixel == 32
+    // Four bytes per pixel can also be CMYK, which no `PixelFormat` describes.
+    let is32BitRGB = cg.bitsPerComponent == 8 && cg.bitsPerPixel == 32 && cg.colorSpace?.model == .rgb
+      && cg.alphaInfo != .none
     let isTight = cg.bytesPerRow == width * bytesPerPixel
-    if is32Bit, isTight,
+    if is32BitRGB, isTight,
        let cfData = cg.dataProvider?.data,
        CFDataGetLength(cfData) == totalBytesSize,
        let sourceData = CFDataGetBytePtr(cfData) {

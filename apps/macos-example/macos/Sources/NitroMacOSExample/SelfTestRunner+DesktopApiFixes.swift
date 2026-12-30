@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import NitroDesktop
 
@@ -23,9 +24,13 @@ extension SelfTestRunner {
     await runToolbarChromeCheck()
     runWindowGeometryCheck()
     runCloseListenerOrderCheck()
+    runOpenWindowCountCheck()
     await runSheetsEndOnCloseCheck()
     runNamedPasteboardCheck()
     runAcceleratorCheck()
+    runMenuUpdateCheck()
+    runMenuShortcutCheck()
+    runForeignHotKeyCheck()
     await runPopUpSelectionCheck()
     await runOpenEventsBeforeListenerCheck()
     await runNonFiniteNumbersCheck()
@@ -269,7 +274,150 @@ extension SelfTestRunner {
       detail: "afterClear=\(afterClear) afterBackspace=\(afterBackspace)"
     )
 
+    // With `sendsWholeSearchString`, JS doesn't have the typed text yet, and clearing still removes it.
+    _ = apiFixBridge("setControlledWholeSearch(true)")
+    await sleepMs(80)
+    let wholeSearchCancels = text.cancels()
+    let wholeSearchEvents = text.fieldEvents().count
+    var cleared: [String] = []
+    for clears in ["button", "escape"] {
+      guard let editor = text.editor(of: field) else { continue }
+      editor.insertText("abc", replacementRange: editor.selectedRange())
+      let typed = field.stringValue
+      if clears == "escape" {
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+      } else if let cancelButton = (field.cell as? NSSearchFieldCell)?.cancelButtonCell, let action = cancelButton.action {
+        _ = NSApp.sendAction(action, to: cancelButton.target, from: cancelButton)
+      }
+      cleared.append("\(typed)>\(field.stringValue)")
+    }
+    text.endEditing()
+    record(
+      "desktopApi.controls.searchFieldClearsUnsentText",
+      passed: cleared == ["abc>", "abc>"] && text.cancels() - wholeSearchCancels == 2
+        && text.fieldEvents().count == wholeSearchEvents,
+      detail: "cleared=\(cleared) cancels=\(text.cancels() - wholeSearchCancels) events=\(text.fieldEvents().count - wholeSearchEvents)"
+    )
+    await runSubmitRightAfterTypingChecks(text)
+
     _ = apiFixBridge("closeControlledTextWindow()")
+    await sleepMs(60)
+  }
+
+  /// A submit right after typing, before React rendered what `onValueChange` made of the text, has JS's text.
+  private func runSubmitRightAfterTypingChecks(_ text: ControlledTextHarness) async {
+    let window = text.window
+    func log() -> [String] { apiFixJSON("getControlledTextLog()") as? [String] ?? [] }
+    func field(_ name: String) -> NSTextField? {
+      if name == "toolbar" {
+        return window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first
+      }
+      let fields = window.contentView.map { allSubviews(of: $0) } ?? []
+      return name == "combo" ? fields.compactMap { $0 as? NSComboBox }.first : fields.compactMap { $0 as? NSSearchField }.first
+    }
+    /// Types `typed` after the text `start`, which JS has accepted, and calls `then` in the same turn of the main
+    /// thread. Returns what JS heard until 250 ms later.
+    func typing(
+      _ typed: String = "ab", after start: String = "", into name: String, mode: String, then: (NSTextView) -> Void
+    ) async -> [String] {
+      text.endEditing()
+      _ = apiFixBridge("resetControlledText()")
+      _ = await waitUntil { field(name)?.stringValue == "" }
+      await sleepMs(60)
+      guard let editor = field(name).flatMap(text.editor) else { return ["no editor"] }
+      if !start.isEmpty {
+        editor.insertText(start, replacementRange: editor.selectedRange())
+        await text.waitForJS(name, start)
+      }
+      _ = apiFixBridge("setControlledTextMode('\(mode)', 0)")
+      editor.insertText(typed, replacementRange: editor.selectedRange())
+      then(editor)
+      await sleepMs(250)
+      // After a stall of the main thread, a held submit can still be one turn away.
+      await sleepMs(1)
+      return log()
+    }
+    let pressReturn = { (_: NSTextView) in self.sendKeyDown(in: window, characters: "\r", keyCode: 36) }
+    let pressTab = { (_: NSTextView) in self.sendKeyDown(in: window, characters: "\t", keyCode: 48) }
+    let pressEscape = { (editor: NSTextView) in editor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+    let chooseBanana = { (_: NSTextView) in
+      guard let combo = field("combo") as? NSComboBox else { return }
+      let item = combo.indexOfItem(withObjectValue: "banana")
+      guard item != NSNotFound else { return }
+      combo.selectItem(at: item)
+      combo.objectValue = combo.objectValueOfSelectedItem
+      combo.sendAction(combo.action, to: combo.target)
+    }
+
+    var failures: [String] = []
+    func expect(_ step: String, _ actual: [String], _ expected: [String]) {
+      if actual != expected { failures.append("\(step): \(actual)") }
+    }
+    for name in ["field", "combo", "toolbar"] {
+      let heard = await typing(into: name, mode: "upper", then: pressReturn)
+      expect("\(name) return", heard, ["\(name) change ab", "\(name) submit AB"])
+    }
+    let tabbed = await typing(into: "combo", mode: "upper", then: pressTab)
+    expect("combo tab", tabbed, ["combo change ab", "combo submit AB"])
+    let rebuilt = await typing(into: "toolbar", mode: "upperAndRebuild", then: pressReturn)
+    expect("toolbar rebuilt", rebuilt, ["toolbar change ab", "toolbar submit AB"])
+    // JS still has the text from before the edits, but it was told about "ab".
+    for name in ["field", "combo"] {
+      let emptied = await typing(into: name, mode: "accept") { editor in
+        editor.insertText("", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+        pressReturn(editor)
+      }
+      expect("\(name) emptied", emptied, ["\(name) change ab", "\(name) change ", "\(name) submit "])
+    }
+    record(
+      "desktopApi.controls.submitRightAfterTyping", passed: failures.isEmpty,
+      detail: failures.isEmpty ? "ok" : failures.joined(separator: "; ")
+    )
+
+    failures = []
+    // JS sets no value, so there is nothing to wait for but the time limit.
+    let rejected = await typing(into: "field", mode: "reject", then: pressReturn)
+    expect("rejected", rejected, ["field change ab", "field submit ab"])
+    let unmounted = await typing(into: "field", mode: "unmount", then: pressReturn)
+    expect("unmounted", unmounted, ["field change ab", "field submit ab"])
+    // What the user does next comes after the submit.
+    let cancelled = await typing(into: "field", mode: "reject") { editor in
+      pressReturn(editor)
+      pressEscape(editor)
+    }
+    expect("cancelled", cancelled, ["field change ab", "field submit ab", "field change ", "field cancel"])
+    let typedOn = await typing(into: "field", mode: "accept") { editor in
+      pressReturn(editor)
+      editor.insertText("c", replacementRange: editor.selectedRange())
+    }
+    expect("typed on", typedOn, ["field change ab", "field submit ab", "field change abc"])
+    // A choice from the list is submitted at once, also right after typing.
+    var afterChoice: [String] = []
+    _ = await typing(into: "combo", mode: "upper") { editor in
+      chooseBanana(editor)
+      afterChoice = log()
+    }
+    expect("choice", [afterChoice.last ?? "nothing"], ["combo submit banana"])
+    record(
+      "desktopApi.controls.submitWithoutAnswer", passed: failures.isEmpty,
+      detail: failures.isEmpty ? "ok" : failures.joined(separator: "; ")
+    )
+
+    failures = []
+    // Both bring back the text JS still has, but it was told about the typed text in between.
+    let escaped = await typing(into: "field", mode: "accept", then: pressEscape)
+    expect("escape", escaped + [field("field")?.stringValue ?? "no field"], ["field change ab", "field change ", "field cancel", ""])
+    let chosen = await typing("x", after: "banana", into: "combo", mode: "accept", then: chooseBanana)
+    expect(
+      "choice", chosen + [field("combo")?.stringValue ?? "no field"],
+      ["combo change banana", "combo change bananax", "combo change banana", "combo submit banana", "banana"]
+    )
+    record(
+      "desktopApi.controls.typedTextReplacedRightAway", passed: failures.isEmpty,
+      detail: failures.isEmpty ? "ok" : failures.joined(separator: "; ")
+    )
+    text.endEditing()
+    _ = apiFixBridge("resetControlledText()")
     await sleepMs(60)
   }
 
@@ -321,8 +469,73 @@ extension SelfTestRunner {
       passed: states == ["Open=true", "Delete=false"],
       detail: "items=\(states)"
     )
+    runSourceListDropCheck(outline: outline, window: window)
+    await runSourceListSelectionCheck(outline: outline)
+    await runSourceListDisabledCheck(outline: outline)
     _ = apiFixBridge("closeSourceListWindow()")
     await sleepMs(60)
+  }
+
+  /// A row can be dropped between the rows of another group, but not into itself or what is inside it, and rows of
+  /// other lists can't be dropped at all.
+  private func runSourceListDropCheck(outline: NSOutlineView, window: NSWindow) {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    // The rows are Library, Projects, and Projects' children Alpha, Beta and Added.
+    let (library, projects, alpha) = (outline.item(atRow: 0), outline.item(atRow: 1), outline.item(atRow: 2))
+    func accepts(_ id: String, into item: Any?) -> Bool {
+      pasteboard.clearContents()
+      pasteboard.setString(id, forType: NSPasteboard.PasteboardType("dev.nitro.sourcelist.item-id"))
+      let info = MockDraggingInfo(pasteboard: pasteboard, window: window, location: .zero)
+      return outline.dataSource?.outlineView?(outline, validateDrop: info, proposedItem: item, proposedChildIndex: 0) == .move
+    }
+    let allowed = [accepts("p2", into: projects), accepts("p2", into: library), accepts("proj", into: nil)]
+    let refused = [accepts("proj", into: projects), accepts("proj", into: alpha), accepts("elsewhere", into: projects)]
+    record(
+      "desktopApi.sourceList.refusesDropIntoItself",
+      passed: allowed == [true, true, true] && refused == [false, false, false],
+      detail: "allowed=\(allowed) self,child,unknown=\(refused)"
+    )
+  }
+
+  /// `selectedId` inside a closed group clears the highlight, and opening the group shows it.
+  private func runSourceListSelectionCheck(outline: NSOutlineView) async {
+    _ = apiFixBridge("setSourceListState({ selectedId: 'proj' })")
+    let selectedGroup = await waitUntil { outline.selectedRow == 1 }
+    outline.collapseItem(outline.item(atRow: 1))
+    _ = apiFixBridge("setSourceListState({ selectedId: 'p1' })")
+    await sleepMs(120)
+    let rowWhileClosed = outline.selectedRow
+    outline.expandItem(outline.item(atRow: 1))
+    let rowWhenOpened = outline.selectedRow
+    _ = apiFixBridge("setSourceListState({})")
+    let cleared = await waitUntil { outline.selectedRow == -1 }
+    record(
+      "desktopApi.sourceList.selectionInClosedGroup",
+      passed: selectedGroup && rowWhileClosed == -1 && rowWhenOpened == 2 && cleared,
+      detail: "selectedGroup=\(selectedGroup) rowWhileClosed=\(rowWhileClosed) rowWhenOpened=\(rowWhenOpened) cleared=\(cleared)"
+    )
+  }
+
+  /// The visible rows dim when the list is disabled, and come back with the same groups open.
+  private func runSourceListDisabledCheck(outline: NSOutlineView) async {
+    func labelColor() -> NSColor? {
+      (outline.view(atColumn: 0, row: 2, makeIfNecessary: true) as? NSTableCellView)?.textField?.textColor
+    }
+    let enabledColor = labelColor()
+    _ = apiFixBridge("setSourceListState({ disabled: true })")
+    let disabled = await waitUntil { !outline.isEnabled }
+    let disabledColor = labelColor()
+    let rowsWhenDisabled = outline.numberOfRows
+    _ = apiFixBridge("setSourceListState({})")
+    let enabledAgain = await waitUntil { outline.isEnabled }
+    record(
+      "desktopApi.sourceList.disabledDimsRows",
+      passed: disabled && enabledAgain && enabledColor == .labelColor && disabledColor == .disabledControlTextColor
+        && labelColor() == .labelColor && rowsWhenDisabled == 5,
+      detail: "disabled=\(disabled) colors=\(enabledColor?.description ?? "nil"),\(disabledColor?.description ?? "nil"),"
+        + "\(labelColor()?.description ?? "nil") rows=\(rowsWhenDisabled)"
+    )
   }
 
   /// A toolbar keeps the window's title-bar style and restores title and toolbar style when removed.
@@ -346,6 +559,19 @@ extension SelfTestRunner {
       "desktopApi.toolbar.sidebarToggleFires",
       passed: sidebarToggles == "1" && itemIds.last == "NitroToolbarItem.add",
       detail: "toggles=\(sidebarToggles) items=\(itemIds)"
+    )
+    func toggle(_ id: String) -> NSButton? {
+      window.toolbar?.items.first { $0.itemIdentifier.rawValue == "NitroToolbarItem.\(id)" }?.view as? NSButton
+    }
+    let togglesBefore = [toggle("info")?.imagePosition, toggle("pin")?.imagePosition]
+    _ = apiFixBridge("completeChromeToggles()")
+    let togglesUpdated = await waitUntil { toggle("info")?.image != nil && toggle("pin")?.title == "Pin" }
+    let togglesAfter = [toggle("info")?.imagePosition, toggle("pin")?.imagePosition]
+    record(
+      "desktopApi.toolbar.toggleGainsLabelOrSymbol",
+      passed: togglesBefore == [.noImage, .imageOnly] && togglesUpdated && togglesAfter == [.imageLeading, .imageLeading],
+      detail: "before=\(togglesBefore.map { $0?.rawValue ?? 99 }) updated=\(togglesUpdated) "
+        + "after=\(togglesAfter.map { $0?.rawValue ?? 99 })"
     )
     _ = apiFixBridge("unmountChromeToolbar()")
     await sleepMs(120)
@@ -400,6 +626,17 @@ extension SelfTestRunner {
   private func runCloseListenerOrderCheck() {
     let calls = apiFixJSON("checkCloseListenerOrder()") as? [String] ?? []
     record("desktopApi.window.closeListenersOrderedOnce", passed: calls == ["a", "b", "c", "d", "e"], detail: "calls=\(calls)")
+  }
+
+  /// `getOpenWindowCount()` no longer counts a window from its close listeners on.
+  private func runOpenWindowCountCheck() {
+    // The windows the fixture added: after creating its own, in the listener, and right after the call.
+    let counts = apiFixJSON("checkOpenWindowCountOnClose()") as? [String: [Int]] ?? [:]
+    record(
+      "desktopApi.window.openCountExcludesClosingWindow",
+      passed: counts == ["close": [1, 0, 0], "destroy": [1, 0, 0]],
+      detail: "counts=\(counts)"
+    )
   }
 
   /// Named pasteboards are released only on request, and system pasteboards never.
@@ -482,6 +719,89 @@ extension SelfTestRunner {
         && errors["f13Global"] == nil,
       detail: "keys=\(actual.count) match=\(actual == expected) errors=\(errors)"
     )
+  }
+
+  /// `updateMenuItem` leaves AppKit in charge of the role items in the same menu, and renames what the menu bar shows.
+  private func runMenuUpdateCheck() {
+    _ = apiFixBridge("installUpdatableMenu()")
+    let topItem = NSApp.mainMenu?.items.first { $0.title == "Document" }
+    let menu = topItem?.submenu
+    func isEnabled(_ title: String) -> Bool? {
+      menu?.update()
+      return menu?.items.first { $0.title == title }?.isEnabled
+    }
+    let offAtFirst = isEnabled("Off") == false && isEnabled("Special") == true
+    _ = apiFixBridge("updateMenuItem('special', { enabled: false })")
+    let specialOff = isEnabled("Special") == false
+    _ = apiFixBridge("updateMenuItem('special', { enabled: true })")
+    _ = apiFixBridge("updateMenuItem('off', { enabled: true })")
+    let allOn = isEnabled("Special") == true && isEnabled("Off") == true
+    let automatic = menu?.autoenablesItems == true
+    _ = apiFixBridge("updateMenuItem('document', { label: 'Note' })")
+    let titles = [topItem?.title, menu?.title]
+    _ = apiFixBridge("resetAcceleratorMenu()")
+    record(
+      "desktopApi.menu.updateKeepsRoleItemsAutomatic",
+      passed: offAtFirst && specialOff && allOn && automatic,
+      detail: "offAtFirst=\(offAtFirst) specialOff=\(specialOff) allOn=\(allOn) autoenablesItems=\(automatic)"
+    )
+    record("desktopApi.menu.updateRenamesSubmenu", passed: titles == ["Note", "Note"], detail: "titles=\(titles)")
+  }
+
+  /// Shortcuts in the application menu run custom items, also in nested submenus, and role items, but nothing inside a
+  /// disabled submenu.
+  private func runMenuShortcutCheck() {
+    // Cmd+Q reaches this handler, which keeps the app running.
+    var quits = 0
+    let previousHandler = delegate.shouldTerminateHandler
+    delegate.shouldTerminateHandler = {
+      quits += 1
+      return false
+    }
+    defer { delegate.shouldTerminateHandler = previousHandler }
+    _ = apiFixBridge("installShortcutMenu()")
+    var handled = ""
+    for (key, keyCode) in [("5", 23), ("6", 22), ("7", 26), ("8", 28), ("q", 12)] as [(String, UInt16)] {
+      guard let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode
+      ) else { continue }
+      if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { handled += key }
+    }
+    let clicks = apiFixBridge("getShortcutMenuClicks()") ?? "nil"
+    _ = apiFixBridge("resetAcceleratorMenu()")
+    record(
+      "desktopApi.menu.shortcutsRun",
+      passed: clicks == "direct nested inside" && quits == 1,
+      detail: "clicks=\(clicks) quits=\(quits) handled=\(handled)"
+    )
+  }
+
+  /// A hot key that other code in the app registered, with an id that a global shortcut also has, is left to that code.
+  private func runForeignHotKeyCheck() {
+    // Sends the event Carbon sends for a pressed hot key, for every id the shortcut could have.
+    func press(signature: OSType) {
+      for id in UInt32(1) ... 100 {
+        var event: EventRef?
+        CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, EventAttributes(kEventAttributeNone), &event)
+        guard let event else { continue }
+        var hotKeyID = EventHotKeyID(signature: signature, id: id)
+        SetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          MemoryLayout<EventHotKeyID>.size, &hotKeyID
+        )
+        SendEventToEventTarget(event, GetApplicationEventTarget())
+        ReleaseEvent(event)
+      }
+    }
+    func presses(signature: OSType) -> String {
+      _ = apiFixBridge("registerCountedShortcut()")
+      press(signature: signature)
+      return apiFixBridge("unregisterCountedShortcut()") ?? "nil"
+    }
+    let foreign = presses(signature: 0x4F544852) // 'OTHR'
+    let own = presses(signature: 0x4E54524F) // 'NTRO'
+    record("desktopApi.shortcuts.ignoresForeignHotKeys", passed: foreign == "0" && own == "1", detail: "foreign=\(foreign) own=\(own)")
   }
 
   /// Files and URLs opened before the first listener (as at cold launch) reach the first listener.

@@ -19,6 +19,8 @@ type ViewFixesBridge = {
   pauseAndDrop(): void
   /** Sets NaN gesture counts and lengths; the setters report an error instead of trapping. */
   setNaNCounts(): string
+  /** An empty view that the native checks add views of their own to. */
+  readonly stage: ViewRef | null
 }
 
 declare global {
@@ -56,6 +58,7 @@ export function ViewFixesFixture() {
   const [decliningTaps, setDecliningTaps] = useState(0)
   const delayedBoxRef = useRef<ViewRef | null>(null)
   const pausedBoxRef = useRef<ViewRef | null>(null)
+  const stageRef = useRef<ViewRef | null>(null)
 
   const tapGesture = useMemo(() => {
     const gesture = new TapGestureRecognizer()
@@ -129,6 +132,9 @@ export function ViewFixesFixture() {
         press.allowableMovement = Number.NaN
         return `taps=${tap.numberOfTapsRequired} press=${press.minimumPressDuration} move=${press.allowableMovement}`
       },
+      get stage() {
+        return stageRef.current
+      },
     }
     return () => {
       globalThis.__nitroViewFixes = undefined
@@ -182,6 +188,9 @@ export function ViewFixesFixture() {
             VF Paused
           </Text>
         </View>
+      </View>
+      <View ref={stageRef} layout={{ width: 420, height: 220 }}>
+        <Text fontSize={10}>VF Stage</Text>
       </View>
     </View>
   )

@@ -131,6 +131,8 @@ private final class DesktopShortcutsManager {
           &hotKeyID
         )
         guard err == noErr else { return err }
+        // Other code in the app can register hot keys of its own, with ids that match ours.
+        guard hotKeyID.signature == DesktopShortcutsManager.shared.signature else { return OSStatus(eventNotHandledErr) }
         if DesktopShortcutsManager.shared.dispatchHotKey(numericID: hotKeyID.id) {
           return noErr
         }

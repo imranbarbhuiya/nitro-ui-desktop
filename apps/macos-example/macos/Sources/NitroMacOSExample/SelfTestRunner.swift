@@ -70,6 +70,7 @@ final class SelfTestRunner {
   unowned let delegate: ExampleAppDelegate
   private var failures: [String] = []
   private var skipped: [String] = []
+  private var checksNotPassed: Set<String> = []
   private var details: [String: String] = [:]
   private var screenshots: [String] = []
   private var eventCounter: Int = 1
@@ -119,6 +120,7 @@ final class SelfTestRunner {
     details[name] = detail
     if !passed {
       failures.append("\(name): \(detail)")
+      checksNotPassed.insert(name)
     }
   }
 
@@ -126,6 +128,7 @@ final class SelfTestRunner {
     let message = "skipped: \(reason) (\(detail))"
     details[name] = message
     skipped.append("\(name): \(message)")
+    checksNotPassed.insert(name)
   }
 
   private func runAll() async {
@@ -1102,6 +1105,8 @@ final class SelfTestRunner {
         sendClick(in: window, view: toggleButton)
         await sleepMs(100)
       }
+    } else {
+      record("partA.9.darkAppearance", passed: false, detail: "Could not locate Toggle Dark Mode button")
     }
   }
 
@@ -1546,12 +1551,13 @@ final class SelfTestRunner {
       passed: !canUndoAfterControlled && editor1.string == "CONTROLLED",
       detail: "canUndo=\(canUndoAfterControlled) afterUndo='\(editor1.string)'"
     )
+    await runControlledTextAcrossCompositionsCheck(editor: editor1, contentView: contentView, window: window)
     if editor1.string != "CONTROLLED" { editor1.string = "CONTROLLED" }
 
     // Standard Edit menu: Cmd+A, Cmd+C, Cmd+X, Cmd+V, Cmd+Z (Undo).
     _ = window.makeFirstResponder(editor1)
     let pasteboard = NSPasteboard.general
-    let savedPasteboard = pasteboard.string(forType: .string)
+    let savedPasteboard = copiedItems(of: pasteboard)
     sendMenuShortcut(characters: "a", modifiers: .command)
     sendMenuShortcut(characters: "c", modifiers: .command)
     let prevGroupsByEvent = editor1.undoManager?.groupsByEvent ?? true
@@ -1574,13 +1580,30 @@ final class SelfTestRunner {
     await sleepMs(40)
     let afterUndo = editor1.string
     editor1.undoManager?.groupsByEvent = prevGroupsByEvent
+    // Pasted lines join in a single-line input.
+    editor1.string = ""
+    pasteboard.clearContents()
+    pasteboard.setString("one\r\ntwo", forType: .string)
     sendMenuShortcut(characters: "v", modifiers: .command)
     await sleepMs(40)
-    // Restore user's pasteboard if it had text.
-    if let savedPasteboard {
-      pasteboard.clearContents()
-      pasteboard.setString(savedPasteboard, forType: .string)
-    }
+    let pastedLines = editor1.string
+    // Give the user back what they had copied.
+    restore(savedPasteboard, to: pasteboard)
+    // A drop or a Service hands its text over on a pasteboard of its own.
+    editor1.string = ""
+    let dropped = NSPasteboard.withUniqueName()
+    dropped.setString("three\nfour\r\nfive", forType: .string)
+    let readDropped = editor1.readSelection(from: dropped)
+    dropped.releaseGlobally()
+    let droppedLines = editor1.string
+    editor1.string = "CONTROLLED"
+    record(
+      "partB.textInput.singleLineJoinsLines",
+      passed: pastedLines == "one two" && readDropped && droppedLines == "three four five",
+      detail: "pasted='\(pastedLines)' dropped='\(droppedLines)' read=\(readDropped)"
+        .replacingOccurrences(of: "\r", with: "\\r").replacingOccurrences(of: "\n", with: "\\n")
+    )
+    runClipboardRestoreCheck()
     record(
       "partB.textInput.editMenuAndUndo",
       passed: afterCut == "" && afterPaste == "CONTROLLED" && afterUndo == "",
@@ -1610,6 +1633,77 @@ final class SelfTestRunner {
     )
 
     captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-inputs.png")
+  }
+
+  /// A `setText` that waits for a composition still applies when the next composition starts right after that one ends.
+  private func runControlledTextAcrossCompositionsCheck(editor: NSTextView, contentView: NSView, window: NSWindow) async {
+    let anywhere = NSRange(location: NSNotFound, length: 0)
+    editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+    await sleepMs(40)
+    if let controlledButton = findViewContainingText(in: contentView, exact: "Apply Controlled") {
+      sendClick(in: window, view: controlledButton)
+      await sleepMs(80)
+    }
+    editor.insertText("日", replacementRange: anywhere)
+    editor.setMarkedText("ほ", selectedRange: NSRange(location: 1, length: 0), replacementRange: anywhere)
+    await sleepMs(80)
+    let duringSecond = editor.string
+    editor.insertText("本", replacementRange: anywhere)
+    await sleepMs(80)
+    record(
+      "partB.textInput.controlledTextAcrossCompositions",
+      passed: duringSecond.contains("日ほ") && editor.string == "CONTROLLED",
+      detail: "duringSecond='\(duringSecond)' afterSecond='\(editor.string)'"
+    )
+  }
+
+  /// The run gives back every item and type the user had copied, not only plain text.
+  private func runClipboardRestoreCheck() {
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    let image = NSPasteboardItem()
+    image.setData(Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF]), forType: .png)
+    let file = NSPasteboardItem()
+    file.setString(URL(fileURLWithPath: "/tmp/nitro-copied.txt").absoluteString, forType: .fileURL)
+    let richText = NSPasteboardItem()
+    richText.setString("<b>bold</b>", forType: .html)
+    richText.setString("bold", forType: .string)
+    pasteboard.clearContents()
+    pasteboard.writeObjects([image, file, richText])
+    func contents() -> [[String: Data]] {
+      (pasteboard.pasteboardItems ?? []).map { item in
+        Dictionary(uniqueKeysWithValues: item.types.map { ($0.rawValue, item.data(forType: $0) ?? Data()) })
+      }
+    }
+    let before = contents()
+    let saved = copiedItems(of: pasteboard)
+    pasteboard.clearContents()
+    pasteboard.setString("CONTROLLED", forType: .string)
+    restore(saved, to: pasteboard)
+    let after = contents()
+    record(
+      "selfTest.restoresTheClipboard",
+      passed: before.count == 3 && after == before,
+      detail: "before=\(before.map { $0.keys.sorted() }) after=\(after.map { $0.keys.sorted() })"
+    )
+  }
+
+  /// Copies of the items on `pasteboard` with the data of all their types, which outlive the next `clearContents()`.
+  private func copiedItems(of pasteboard: NSPasteboard) -> [NSPasteboardItem] {
+    return (pasteboard.pasteboardItems ?? []).map { item in
+      let copy = NSPasteboardItem()
+      for type in item.types {
+        if let data = item.data(forType: type) {
+          copy.setData(data, forType: type)
+        }
+      }
+      return copy
+    }
+  }
+
+  private func restore(_ items: [NSPasteboardItem], to pasteboard: NSPasteboard) {
+    pasteboard.clearContents()
+    pasteboard.writeObjects(items)
   }
 
   // MARK: - Section 6: Images & Fonts
@@ -2490,10 +2584,10 @@ final class SelfTestRunner {
   // MARK: - Output & Exit
 
   private func finish() {
-    let total = details.count
     let failedCount = failures.count
     let skippedCount = skipped.count
-    let passedCount = total - failedCount - skippedCount
+    // Not `failures.count`: a failure can come from a helper, without a check of its own.
+    let passedCount = details.count - checksNotPassed.count
     let displayState = DisplaySleepState.current().description
     let summary = SelfTestSummary(
       passed: failures.isEmpty && skipped.isEmpty,
@@ -2979,7 +3073,7 @@ final class SelfTestRunner {
 }
 
 @MainActor
-private final class MockDraggingInfo: NSObject, NSDraggingInfo {
+final class MockDraggingInfo: NSObject, NSDraggingInfo {
   let draggingDestinationWindow: NSWindow?
   let draggingSourceOperationMask: NSDragOperation = .copy
   let draggingLocation: NSPoint

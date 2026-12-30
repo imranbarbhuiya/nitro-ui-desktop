@@ -81,7 +81,7 @@ function NonFiniteNumbersFixture() {
   )
 }
 
-type ControlledTextMode = 'accept' | 'reject' | 'upper'
+type ControlledTextMode = 'accept' | 'reject' | 'upper' | 'upperAndRebuild' | 'unmount'
 
 const controlledText = {
   mode: 'accept' as ControlledTextMode,
@@ -91,7 +91,11 @@ const controlledText = {
   combo: '',
   fieldEvents: [] as string[],
   cancels: 0,
+  /** The changes and submits of every field, in order. */
+  log: [] as string[],
+  reset: undefined as (() => void) | undefined,
   setField: undefined as ((text: string) => void) | undefined,
+  setWholeSearch: undefined as ((whole: boolean) => void) | undefined,
   setToolbar: undefined as ((text: string) => void) | undefined,
   setToolbarControlled: undefined as ((controlled: boolean) => void) | undefined,
   rerender: undefined as (() => void) | undefined,
@@ -103,7 +107,9 @@ function answer(text: string): string | undefined {
     case 'accept':
       return text
     case 'upper':
+    case 'upperAndRebuild':
       return text.toUpperCase()
+    case 'unmount':
     case 'reject':
       return undefined
   }
@@ -113,6 +119,8 @@ function ControlledTextFixture() {
   const [field, setField] = useState('')
   const [toolbar, setToolbar] = useState('')
   const [combo, setCombo] = useState('')
+  const [wholeSearch, setWholeSearch] = useState(false)
+  const [fieldShown, setFieldShown] = useState(true)
   const [toolbarControlled, setToolbarControlled] = useState(true)
   const [renders, setRenders] = useState(0)
   controlledText.field = field
@@ -124,21 +132,38 @@ function ControlledTextFixture() {
     while (Date.now() < end) {}
   }
   useEffect(() => {
+    controlledText.reset = () => {
+      setField('')
+      setToolbar('')
+      setCombo('')
+      setWholeSearch(false)
+      setFieldShown(true)
+    }
     controlledText.setField = setField
+    controlledText.setWholeSearch = setWholeSearch
     controlledText.setToolbar = setToolbar
     controlledText.setToolbarControlled = setToolbarControlled
     controlledText.rerender = () => setRenders((count) => count + 1)
     return () => {
+      controlledText.reset = undefined
       controlledText.setField = undefined
+      controlledText.setWholeSearch = undefined
       controlledText.setToolbar = undefined
       controlledText.setToolbarControlled = undefined
       controlledText.rerender = undefined
     }
   }, [])
-  const accept = (set: (text: string) => void) => (text: string) => {
+  const accept = (name: string, set: (text: string) => void) => (text: string) => {
+    controlledText.log.push(`${name} change ${text}`)
+    if (controlledText.mode === 'unmount') setFieldShown(false)
     const next = answer(text)
     if (next !== undefined) set(next)
   }
+  const submit = (name: string) => (text: string) => {
+    controlledText.log.push(`${name} submit ${text}`)
+  }
+  const extraItems: ToolbarItemConfig[] =
+    controlledText.mode === 'upperAndRebuild' && toolbar !== '' ? [{ id: 'extra', kind: 'button', label: 'Extra' }] : []
   return createElement(
     View,
     { layout: { flex: 1, padding: 12, gap: 8 } },
@@ -152,26 +177,32 @@ function ControlledTextFixture() {
           placeholder: 'Toolbar',
           searchValue: toolbarControlled ? toolbar : undefined,
         },
+        ...extraItems,
       ],
-      onSearchChange: (_id: string, text: string) => accept(setToolbar)(text),
+      onSearchChange: (_id: string, text: string) => accept('toolbar', setToolbar)(text),
+      onSearchSubmit: (_id: string, text: string) => submit('toolbar')(text),
     }),
-    createElement(SearchField, {
+    fieldShown ? createElement(SearchField, {
       value: field,
       placeholder: 'Field',
+      sendsWholeSearchString: wholeSearch,
       onValueChange: (text: string) => {
         controlledText.fieldEvents.push(text)
-        accept(setField)(text)
+        accept('field', setField)(text)
       },
+      onSubmit: submit('field'),
       onCancel: () => {
         controlledText.cancels += 1
+        controlledText.log.push('field cancel')
       },
-    }),
+    }) : null,
     // Typeahead: the suggestions include the value, so they change with every accepted keystroke.
     createElement(ComboBox, {
       value: combo,
       items: [combo, ...comboSuggestions.filter((item) => item.startsWith(combo))],
       completes: false,
-      onValueChange: accept(setCombo),
+      onValueChange: accept('combo', setCombo),
+      onSubmit: submit('combo'),
     }),
   )
 }
@@ -184,24 +215,36 @@ const sourceListBaseItems: SourceListItem[] = [
 ]
 let addSourceListItem: (() => void) | undefined
 let rerenderSourceList: (() => void) | undefined
+let setSourceListState: ((state: SourceListState) => void) | undefined
+
+interface SourceListState {
+  selectedId?: string
+  disabled?: boolean
+}
 
 function SourceListFixture() {
   const [items, setItems] = useState(sourceListBaseItems)
+  const [state, setState] = useState<SourceListState>({})
   const [renders, setRenders] = useState(0)
   useEffect(() => {
     addSourceListItem = () => {
       setItems((current) => [...current, { id: `p${current.length}`, parentId: 'proj', label: 'Added' }])
     }
     rerenderSourceList = () => setRenders((count) => count + 1)
+    setSourceListState = setState
     return () => {
       addSourceListItem = undefined
       rerenderSourceList = undefined
+      setSourceListState = undefined
     }
   }, [])
   return createElement(SourceList, {
     items,
     // A new array on every render, with the same ids.
     expandedIds: ['sec'],
+    selectedId: state.selectedId,
+    disabled: state.disabled,
+    reorderable: true,
     tooltip: `renders ${renders}`,
     layout: { flex: 1 },
     contextMenuItems: [
@@ -212,16 +255,23 @@ function SourceListFixture() {
 }
 
 let unmountChromeToolbar: (() => void) | undefined
+let completeChromeToggles: (() => void) | undefined
 let sidebarToggles = 0
 
 function ChromeToolbarFixture() {
   const [mounted, setMounted] = useState(true)
+  // At first one toggle has only a label and the other only a symbol.
+  const [togglesComplete, setTogglesComplete] = useState(false)
   useEffect(() => {
     unmountChromeToolbar = () => {
       setMounted(false)
     }
+    completeChromeToggles = () => {
+      setTogglesComplete(true)
+    }
     return () => {
       unmountChromeToolbar = undefined
+      completeChromeToggles = undefined
     }
   }, [])
   return createElement(
@@ -234,6 +284,8 @@ function ChromeToolbarFixture() {
           items: [
             { id: 'sidebar', kind: 'sidebarToggle' },
             { id: 'tracking', kind: 'sidebarTrackingSeparator' },
+            { id: 'info', kind: 'toggle', label: 'Info', symbolName: togglesComplete ? 'info.circle' : undefined },
+            { id: 'pin', kind: 'toggle', label: togglesComplete ? 'Pin' : undefined, symbolName: 'pin' },
             { id: 'add', kind: 'button', label: 'Add', symbolName: 'plus' },
           ],
           onSidebarToggle: () => {
@@ -274,16 +326,21 @@ export interface DesktopApiFixBridge {
   openControlledTextWindow: () => string
   setControlledTextMode: (mode: ControlledTextMode, slowRenderMs: number) => string
   getControlledText: () => string
+  resetControlledText: () => string
+  getControlledTextLog: () => string
   setControlledField: (text: string) => string
+  setControlledWholeSearch: (whole: boolean) => string
   setControlledToolbar: (text: string, controlled: boolean) => string
   rerenderControlledText: () => string
   closeControlledTextWindow: () => string
   openSourceListWindow: () => string
   addSourceListItem: () => string
   rerenderSourceList: () => string
+  setSourceListState: (state: SourceListState) => string
   closeSourceListWindow: () => string
   openChromeToolbarWindow: () => string
   unmountChromeToolbar: () => string
+  completeChromeToggles: () => string
   getSidebarToggleCount: () => string
   closeChromeToolbarWindow: () => string
   checkWindowGeometry: () => string
@@ -291,9 +348,16 @@ export interface DesktopApiFixBridge {
   closeSheetWindows: () => string
   getSheetResults: () => string
   checkCloseListenerOrder: () => string
+  checkOpenWindowCountOnClose: () => string
   checkNamedPasteboard: () => string
   installAcceleratorMenu: () => string
   resetAcceleratorMenu: () => string
+  installUpdatableMenu: () => string
+  updateMenuItem: (id: string, patch: { label?: string; enabled?: boolean }) => string
+  installShortcutMenu: () => string
+  getShortcutMenuClicks: () => string
+  registerCountedShortcut: () => string
+  unregisterCountedShortcut: () => string
   openPopUpSelectionWindow: () => string
   setPopUpSelection: (id: string | null) => string
   closePopUpSelectionWindow: () => string
@@ -323,6 +387,9 @@ export function installDesktopApiFixBridge(): void {
   let sheetWindows: DesktopWindow[] = []
   let sheetResults: Record<string, string> = {}
   let openSubscriptions: DesktopSubscription[] = []
+  let menuClicks: string[] = []
+  let countedShortcutId = ''
+  let shortcutPresses = 0
   const openEvents: { files: string[]; urls: string[]; clicks: string[] } = { files: [], urls: [], clicks: [] }
 
   globalThis.__nitroDesktopApiFixBridge = {
@@ -373,9 +440,23 @@ export function installDesktopApiFixBridge(): void {
         cancels: controlledText.cancels,
       }),
 
+    resetControlledText: () => {
+      controlledText.mode = 'accept'
+      controlledText.reset?.()
+      controlledText.log = []
+      return String(controlledText.reset !== undefined)
+    },
+
+    getControlledTextLog: () => JSON.stringify(controlledText.log),
+
     setControlledField: (text) => {
       controlledText.setField?.(text)
       return String(controlledText.setField !== undefined)
+    },
+
+    setControlledWholeSearch: (whole) => {
+      controlledText.setWholeSearch?.(whole)
+      return String(controlledText.setWholeSearch !== undefined)
     },
 
     setControlledToolbar: (text, controlled) => {
@@ -412,6 +493,11 @@ export function installDesktopApiFixBridge(): void {
       return String(rerenderSourceList !== undefined)
     },
 
+    setSourceListState: (state) => {
+      setSourceListState?.(state)
+      return String(setSourceListState !== undefined)
+    },
+
     closeSourceListWindow: () => {
       sourceListWindow?.destroy()
       sourceListWindow = undefined
@@ -429,6 +515,11 @@ export function installDesktopApiFixBridge(): void {
     unmountChromeToolbar: () => {
       unmountChromeToolbar?.()
       return String(unmountChromeToolbar !== undefined)
+    },
+
+    completeChromeToggles: () => {
+      completeChromeToggles?.()
+      return String(completeChromeToggles !== undefined)
     },
 
     getSidebarToggleCount: () => String(sidebarToggles),
@@ -522,6 +613,24 @@ export function installDesktopApiFixBridge(): void {
       return JSON.stringify(calls)
     },
 
+    checkOpenWindowCountOnClose: () => {
+      const results: Record<string, number[]> = {}
+      for (const how of ['close', 'destroy'] as const) {
+        const before = DesktopWindowManager.getOpenWindowCount()
+        const win = createDesktopWindow({ title: 'Close Count', width: 200, height: 120 }, () =>
+          createElement(View, { layout: { flex: 1 } }),
+        )
+        const counts = [DesktopWindowManager.getOpenWindowCount() - before]
+        win.onClose(() => {
+          counts.push(DesktopWindowManager.getOpenWindowCount() - before)
+        })
+        win[how]()
+        counts.push(DesktopWindowManager.getOpenWindowCount() - before)
+        results[how] = counts
+      }
+      return JSON.stringify(results)
+    },
+
     checkNamedPasteboard: () => {
       const name = 'dev.nitro.selftest.scratch'
       new DesktopClipboard(name).setText('shared')
@@ -598,6 +707,63 @@ export function installDesktopApiFixBridge(): void {
     resetAcceleratorMenu: () => {
       DesktopMenu.resetApplicationMenu()
       return 'ok'
+    },
+
+    installUpdatableMenu: () => {
+      DesktopMenu.setApplicationMenu([
+        {
+          id: 'document',
+          label: 'Document',
+          submenu: [
+            { label: 'Copy', role: 'copy' },
+            { id: 'special', label: 'Special' },
+            { id: 'off', label: 'Off', enabled: false },
+          ],
+        },
+      ])
+      return 'ok'
+    },
+
+    updateMenuItem: (id, patch) => String(DesktopMenu.updateMenuItem(id, patch)),
+
+    installShortcutMenu: () => {
+      menuClicks = []
+      const item = (label: string, shortcut?: string) => ({
+        label: label,
+        shortcut: shortcut,
+        onClick: () => {
+          menuClicks.push(label)
+        },
+      })
+      DesktopMenu.setApplicationMenu([
+        {
+          label: 'Shortcuts',
+          submenu: [
+            item('direct', 'Cmd+5'),
+            { label: 'Quit', role: 'quit' },
+            { label: 'More', submenu: [item('nested', 'Cmd+6')] },
+            // A parent with a type, and so an action, of its own.
+            { ...item('parent'), type: 'normal', submenu: [item('inside', 'Cmd+7')] },
+            { label: 'Off', enabled: false, submenu: [item('off', 'Cmd+8')] },
+          ],
+        },
+      ])
+      return 'ok'
+    },
+
+    getShortcutMenuClicks: () => menuClicks.join(' '),
+
+    registerCountedShortcut: () => {
+      shortcutPresses = 0
+      countedShortcutId = DesktopShortcuts.register(reloadShortcut, () => {
+        shortcutPresses += 1
+      })
+      return 'ok'
+    },
+
+    unregisterCountedShortcut: () => {
+      DesktopShortcuts.unregister(countedShortcutId)
+      return String(shortcutPresses)
     },
 
     openNonFiniteNumbersWindow: () => {
