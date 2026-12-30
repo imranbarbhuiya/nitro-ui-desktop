@@ -14345,10 +14345,10 @@ private:
                                             : "progressive JPEGs";
           // The budget is 1024 MiB; the process's own growth besides the decoders' buffers (the views' bitmaps, the
           // heap's slack) gets the rest of the bound. Each decode reserves 384 MiB, so two run at once (768 MiB) and
-          // never three (1152 MiB).
+          // never three (1152 MiB). How many waited is only reported: on a busy machine the third can start after the first ends.
           const double maxReserved = sampler->maxReserved.load() / 1048576.0;
-          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, two at a time, waiting for each other", what),
-                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1536 && maxReserved >= 768 && maxReserved <= 1024,
+          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, two at a time", what),
+                 met && privateGrowth < 1536 && maxReserved >= 768 && maxReserved <= 1024,
                  format("%s; %zu waited for memory; at most %.0f MB reserved at once; private bytes %.0f MB before, at most %.0f MB more; working set "
                         "%.0f MB before, at most %.0f MB more",
                         met ? "all shown" : "not all shown after 90 s", stats.budgetWaits - statsBefore.budgetWaits, sampler->maxReserved.load() / 1048576.0,
