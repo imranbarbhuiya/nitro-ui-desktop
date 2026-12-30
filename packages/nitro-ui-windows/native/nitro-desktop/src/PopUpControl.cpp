@@ -55,9 +55,11 @@ mux::DataTemplate optionTemplate(const std::optional<std::string>& symbolName, d
     return L" FontSize=\"" + std::to_wstring(std::lround(size)) + L"\" IsTextScaleFactorEnabled=\"False\" VerticalAlignment=\"Center\"/>";
   };
   const wchar_t glyph = symbolName ? renderer::symbolGlyph(*symbolName) : 0;
-  const auto icon = glyph == 0 ? std::wstring() : std::wstring(L"<FontIcon Glyph=\"") + glyph + L"\"" + look(fontSize + 2);
-  const auto xaml = L"<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><StackPanel Orientation=\"Horizontal\" Spacing=\"8\">" + icon +
-                    L"<TextBlock Text=\"{Binding}\"" + look(fontSize) + L"</StackPanel></DataTemplate>";
+  const auto icon = glyph == 0 ? std::wstring() : std::wstring(L"<FontIcon Margin=\"0,0,8,0\" Glyph=\"") + glyph + L"\"" + look(fontSize + 2);
+  // A Grid: unlike a StackPanel it bounds the label's width, so a label too long for the ComboBox ends in "…".
+  const auto xaml = L"<DataTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><Grid>"
+                    L"<Grid.ColumnDefinitions><ColumnDefinition Width=\"Auto\"/><ColumnDefinition/></Grid.ColumnDefinitions>" + icon +
+                    L"<TextBlock Grid.Column=\"1\" Text=\"{Binding}\" TextTrimming=\"CharacterEllipsis\"" + look(fontSize) + L"</Grid></DataTemplate>";
   return mux::Markup::XamlReader::Load(xaml).as<mux::DataTemplate>();
 }
 } // namespace

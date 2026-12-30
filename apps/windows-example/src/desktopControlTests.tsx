@@ -35,6 +35,7 @@ const folders: SelectOption[] = [
   { id: 'trash', label: 'Trash', symbolName: 'trash' },
   { id: 'locked', label: 'Locked', disabled: true },
 ]
+const longFolder: SelectOption = { id: 'long', label: 'A folder with a long name' }
 const days = [{ id: 'day', label: 'Day' }, { id: 'week', label: 'Week', symbolName: 'calendar' }, { id: 'month', label: 'Month' }]
 const sources: SourceListItem[] = [
   { id: 'mail', label: 'Mailboxes', isSection: true },
@@ -261,6 +262,8 @@ function EdgeScene() {
           <ScrollViewContent layout={row}>
             <PopUpButton options={folders} selectedId={values.folder} accessibilityLabel="Scrolled pop-up" onSelect={set('folder')} />
             <PopUpButton options={[{ id: 'none', label: 'No badge' }, { id: 'one', label: 'One' }]} selectedId="none" accessibilityLabel="Scrolled plain pop-up" />
+            <PopUpButton options={[longFolder]} selectedId="long" accessibilityLabel="Narrow pop-up" layout={{ width: 110 }} />
+            <PopUpButton options={[{ ...longFolder, symbolName: 'tray' }]} selectedId="long" accessibilityLabel="Narrow icon pop-up" layout={{ width: 110 }} />
           </ScrollViewContent>
         </ScrollView>
         <View layout={{ ...row, alignItems: 'flex-start' }}>

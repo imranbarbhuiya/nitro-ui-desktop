@@ -18011,6 +18011,14 @@ private:
           same("pop-up buttons in a scroll view show their selection", [=] {
             return drawn(L"Scrolled pop-up", {L"Inbox", L"Archive", L"Trash"}) + ", " + drawn(L"Scrolled plain pop-up", {L"No badge", L"One"});
           }, "Archive, No badge"),
+          same("and end a label they have no room for in an ellipsis", [=] {
+            std::string found;
+            for (const auto* name : {L"Narrow pop-up", L"Narrow icon pop-up"}) {
+              const auto label = test::find<Controls::TextBlock>(test::named<Controls::ComboBox>(window, name), [](const Controls::TextBlock& text) { return text.Text() == L"A folder with a long name"; });
+              found += !label ? "missing " : label.IsTextTrimmed() ? "trimmed " : "cut ";
+            }
+            return found;
+          }, "trimmed trimmed "),
           keys("and open their list to choose from", [=] { test::named<Controls::ComboBox>(window, L"Scrolled pop-up").IsDropDownOpen(true); },
                [=] { test::named<Controls::ComboBox>(window, L"Scrolled pop-up").SelectedIndex(3); }, "folder=\"trash\"|"),
           [=](Done next) {
