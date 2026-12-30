@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimationCurve, type Animator, TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
 import { probeActions } from './probeState'
 import { useExampleTheme } from './theme'
@@ -46,8 +46,8 @@ export function MotionScreen() {
     setValues(`opacity ${box.opacity.toFixed(2)}, x ${box.translation.x.toFixed(0)}, scale ${box.scale.x.toFixed(2)}, rotation ${box.rotation.toFixed(0)}`)
   }
 
-  // A box shown again is a new view, with the default values.
-  useEffect(() => {
+  // A box shown again is a new view, with the default values. In a layout effect, so that no press comes in between.
+  useLayoutEffect(() => {
     if (boxShown) {
       faded.current = false
       moved.current = false

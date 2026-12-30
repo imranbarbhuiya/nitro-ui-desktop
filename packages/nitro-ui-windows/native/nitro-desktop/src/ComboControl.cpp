@@ -232,20 +232,31 @@ void HybridDesktopComboBox::showPlaceholder() {
 }
 
 void HybridDesktopComboBox::change(const std::string& text) {
-  if (_disabled || text == _value) return;
+  const auto field = partsOf<ComboParts>(*this).text;
+  if (_disabled || text == field->latest()) return;
   // A rejected edit stays until editing ends (ControlledText).
-  const bool typing = _typed && partsOf<ComboParts>(*this).text->isEditing();
-  propose([&] { if (const auto listener = _onValueChange) listener->callSync(text); }, [&] { if (!typing) showValue(); });
+  const bool typing = _typed && field->isEditing();
+  propose([&] {
+    if (const auto listener = _onValueChange) field->ask(text, [&] { listener->callSync(text); });
+  }, [&] { if (!typing) showValue(); });
 }
 
 void HybridDesktopComboBox::pick(const std::string& item) {
   _typed = false;
   _synced = false;
   if (_disabled) return;
+  const auto field = partsOf<ComboParts>(*this).text;
+  field->settle();
   // The arrow keys write the item into the text box before Enter chooses it.
-  const bool reported = item == _value || _unsent == item;
+  const bool reported = item == field->latest() || _unsent == item;
   _unsent = item;
-  proposeInEvent([&] { if (const auto listener = _onValueChange; listener && !reported) listener->callSync(item); }, [](ControlView& self) {
+  proposeInEvent([&] {
+    // JS may remove or disable the control for this value, which is submitted all the same.
+    const auto onSubmit = _onSubmit;
+    if (const auto listener = _onValueChange; listener && !reported) field->ask(item, [&] { listener->callSync(item); });
+    const auto text = std::exchange(_unsent, std::nullopt);
+    if (onSubmit) onSubmit->callSync(text.value_or(item));
+  }, [](ControlView& self) {
     auto& combo = static_cast<HybridDesktopComboBox&>(self);
     if (std::exchange(combo._itemsChanged, false)) combo.fill();
     if (!combo._typed) combo.endEditing();
@@ -254,7 +265,10 @@ void HybridDesktopComboBox::pick(const std::string& item) {
 
 void HybridDesktopComboBox::endEditing() {
   _typed = false;
-  if (const auto text = std::exchange(_unsent, std::nullopt)) submit(*text);
+  const auto text = std::exchange(_unsent, std::nullopt);
+  if (const auto listener = _onSubmit; listener && text && !_disabled) {
+    partsOf<ComboParts>(*this).text->afterAnswer(*text, [listener](const std::string& text) { listener->callSync(text); });
+  }
   showValue();
 }
 
@@ -269,11 +283,6 @@ bool HybridDesktopComboBox::revert() {
   adoptText();
   change(text);
   return true;
-}
-
-void HybridDesktopComboBox::submit(const std::string& text) {
-  if (_disabled) return;
-  if (const auto listener = _onSubmit) listener->callSync(text);
 }
 
 void HybridDesktopComboBox::setItems(const std::vector<std::string>& items) {
@@ -321,7 +330,7 @@ void HybridDesktopComboBox::setValue(const std::string& value) {
   auto& parts = partsOf<ComboParts>(*this);
   parts.text->setValue(value);
   // Selecting the item would select all of the text being typed.
-  if (!_typed || !parts.text->isEditing()) showValue();
+  if (!parts.text->isUnreported() && (!_typed || !parts.text->isEditing())) showValue();
 }
 
 void HybridDesktopComboBox::setPlaceholder(const std::optional<std::string>& placeholder) {

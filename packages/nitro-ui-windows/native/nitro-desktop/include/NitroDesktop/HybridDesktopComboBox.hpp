@@ -59,7 +59,6 @@ private:
   void change(const std::string& text);
   /** The user chose `item` from the list. */
   void pick(const std::string& item);
-  void submit(const std::string& text);
   void endEditing();
   /** The focus is on the ComboBox itself or in its list. */
   bool holdsFocus();

@@ -14,6 +14,7 @@
 //
 // An installed MSIX gets none of its launcher's environment: there, pass these variables as launch arguments,
 // `--nitro-test-env NAME=VALUE` (TestArguments.hpp).
+#include "CrashReport.hpp"
 #include "DesktopControls.hpp"
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
@@ -922,6 +923,77 @@ struct Injection {
   std::vector<double> sent;
 };
 
+/** A gap between two injected frames that counts as late: about eight times what the UI thread's timer gives them. */
+constexpr double kLateFrameMs = 250;
+
+/**
+ Windows ends an injected contact that gets no new frame for a while, and the next frame starts another one: one drag
+ becomes two. The gap (ms) between frames sent at `sent` in which the contact was `released` that way, or 0 when it was
+ not: no frame was late, or the release did not come around the late one.
+ */
+double lateFrameThatLifted(const std::vector<double>& sent, double released) {
+  for (size_t index = 1; index + 1 < sent.size(); ++index) {
+    const double gap = sent[index] - sent[index - 1];
+    if (gap >= kLateFrameMs && released > sent[index - 1] && released < sent[index + 1]) {
+      return gap;
+    }
+  }
+  return 0;
+}
+
+/**
+ Watches from a thread of its own that the UI thread (which makes this) sends its next input frame, and prints the UI
+ thread's stack while a frame is late.
+ */
+class FrameWatch {
+public:
+  FrameWatch() {
+    const HANDLE uiThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, GetCurrentThreadId());
+    _thread = std::thread([this, uiThread] {
+      double last = clockMs();
+      double printed = 0;
+      while (!_stop.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const double now = clockMs();
+        _longestPause.store(std::max(_longestPause.load(), now - last));
+        const double sent = _sent.load();
+        if (uiThread != nullptr && sent != 0 && sent != printed && now - sent >= kLateFrameMs) {
+          printed = sent;
+          std::printf("SELF_TEST_NOTE the UI thread sent no input frame for %.0f ms; it is at:\n", now - sent);
+          nitro_example::printStackOf(uiThread);
+        }
+        // Printing is not a pause.
+        last = clockMs();
+      }
+      if (uiThread != nullptr) {
+        CloseHandle(uiThread);
+      }
+    });
+  }
+  ~FrameWatch() {
+    stop();
+  }
+  void frameSent() {
+    _sent.store(clockMs());
+  }
+  void stop() {
+    _stop.store(true);
+    if (_thread.joinable()) {
+      _thread.join();
+    }
+  }
+  /** The longest the watching thread's own 20 ms sleep took: as long as the UI thread's gap when the whole machine stood still. */
+  double longestPause() const {
+    return _longestPause.load();
+  }
+
+private:
+  std::atomic<bool> _stop{false};
+  std::atomic<double> _sent{0};
+  std::atomic<double> _longestPause{0};
+  std::thread _thread;
+};
+
 /** Synthetic pointer frames for one device, injected 16 ms apart: each frame has every contact's state. */
 struct PointerScript {
   POINTER_INPUT_TYPE type = PT_TOUCH;
@@ -1786,7 +1858,14 @@ private:
            m.opacity == 1 && m.underChildren && m.tint == baseTint && std::abs(m.luminosityOpacity - baseLuminosity) < 0.001 && m.hitTestable &&
                std::abs(m.cornerRadius - radius) < 0.01,
            materialText(m) + format("; card corners %.1f", radius));
-    checkGlassBlur(card);
+    // Windows draws the material a few frames after the card: until then the card shows the bare stripes.
+    waitUntilFor(3000, [card] { return glassStep(card) < 40; }, [this, done, card, dark, baseTint, baseLuminosity](bool) {
+      checkGlassBlur(card);
+      checkGlassTint(card, dark, baseTint, baseLuminosity, done);
+    });
+  }
+
+  void checkGlassTint(GlassView* card, bool dark, uint32_t baseTint, double baseLuminosity, Done done) {
     const auto plain = glassBand(card);
     screenshot(dark ? L"glass-regular-dark.png" : L"glass-regular-light.png", [this, done, card, dark, baseTint, baseLuminosity, plain] {
       const std::string tinted = "glass: tintColor tints the material by its alpha, over animationDuration, and clearing it restores the plain material";
@@ -1873,6 +1952,25 @@ private:
                                 "fallback #%06X (Windows draws no acrylic here, with transparency effects on: no GPU effects, or no backdrop)",
                                 low[0], low[1], low[2], high[0], high[1], high[2], m.fallback),
                          true};
+  }
+
+  /** The largest change of a color channel between neighbouring pixels along the band that `glassBand` averages. */
+  static int glassStep(GlassView* card) {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto shot = printClient(window);
+    POINT from = pointIn(*card, 0.2, 0.15);
+    POINT to = pointIn(*card, 0.8, 0.15);
+    ScreenToClient(window, &from);
+    ScreenToClient(window, &to);
+    int largest = 0;
+    for (int x = from.x; x < to.x; ++x) {
+      const uint32_t left = shot.at(x, from.y);
+      const uint32_t right = shot.at(x + 1, from.y);
+      for (const int shift : {0, 8, 16}) {
+        largest = std::max(largest, std::abs(static_cast<int>((left >> shift) & 0xff) - static_cast<int>((right >> shift) & 0xff)));
+      }
+    }
+    return largest;
   }
 
   /** The card's composed color, averaged along a band near its top (above its label), from a fifth to four fifths across. */
@@ -2962,17 +3060,19 @@ private:
 
   /**
    Runs `script`, then `then(next)` checks the result (`_injection` has when each frame went out) and runs `next`. A
-   covered window skips the check named `name` and a failing injection API fails it; `next` runs either way.
+   covered window skips the check named `name` and a failing injection API fails it; `next` runs either way. `sent` is
+   called as `inject` does.
    */
-  void gestureStep(const std::string& name, PointerScript script, Done next, std::function<void(Done)> then) {
-    inject(std::move(script), [this, name, next, then](Injection injection) {
+  void gestureStep(const std::string& name, PointerScript script, Done next, std::function<void(Done)> then, std::function<void(size_t)> sent = {}) {
+    const auto done = [this, name, next, then](Injection injection) {
       _injection = injection;
       if (injected(name, injection)) {
         then(next);
       } else {
         next();
       }
-    });
+    };
+    inject(std::move(script), done, std::move(sent));
   }
 
   /** `gestureStep` with mouse input. */
@@ -14245,10 +14345,10 @@ private:
                                             : "progressive JPEGs";
           // The budget is 1024 MiB; the process's own growth besides the decoders' buffers (the views' bitmaps, the
           // heap's slack) gets the rest of the bound. Each decode reserves 384 MiB, so two run at once (768 MiB) and
-          // never three (1152 MiB).
+          // never three (1152 MiB). How many waited is only reported: on a busy machine the third can start after the first ends.
           const double maxReserved = sampler->maxReserved.load() / 1048576.0;
-          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, two at a time, waiting for each other", what),
-                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1536 && maxReserved >= 768 && maxReserved <= 1024,
+          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, two at a time", what),
+                 met && privateGrowth < 1536 && maxReserved >= 768 && maxReserved <= 1024,
                  format("%s; %zu waited for memory; at most %.0f MB reserved at once; private bytes %.0f MB before, at most %.0f MB more; working set "
                         "%.0f MB before, at most %.0f MB more",
                         met ? "all shown" : "not all shown after 90 s", stats.budgetWaits - statsBefore.budgetWaits, sampler->maxReserved.load() / 1048576.0,
@@ -14719,7 +14819,10 @@ private:
                     [this, done] { checkInputOwnClick(done); });
   }
 
-  /** The pointer events an element sees until stop(), for a check's detail: when, which pointer, where, and handled or not. */
+  /**
+   The pointer events an element sees until stop(), for a check's detail: when, which pointer, when Windows stamped it,
+   where, and handled or not.
+   */
   struct PointerTrace {
     explicit PointerTrace(winrt::Microsoft::UI::Xaml::UIElement traced) : element(std::move(traced)) {
       using winrt::Microsoft::UI::Xaml::UIElement;
@@ -14730,10 +14833,16 @@ private:
                                                                                        {UIElement::PointerCanceledEvent(), "canceled"}};
       namespace input = winrt::Microsoft::UI::Xaml::Input;
       for (const auto& [event, kind] : kinds) {
-        handlers.emplace_back(event, winrt::box_value(input::PointerEventHandler([events = events, kind = kind](auto&&, const input::PointerRoutedEventArgs& args) {
+        handlers.emplace_back(event, winrt::box_value(input::PointerEventHandler([events = events, released = released,
+                                                                                  kind = kind](auto&&, const input::PointerRoutedEventArgs& args) {
                                 const auto point = args.GetCurrentPoint(nullptr);
-                                *events += format("%s@%.0f(id %u, frame %u, %.0f, %.0f%s%s) ", kind, clockMs(), args.Pointer().PointerId(), point.FrameId(),
-                                                  point.Position().X, point.Position().Y, args.Handled() ? ", handled" : "", args.IsGenerated() ? ", generated" : "");
+                                const double now = clockMs();
+                                if (*released == 0 && std::string_view(kind) == "released") {
+                                  *released = now;
+                                }
+                                *events += format("%s@%.0f(id %u, frame %u, stamped %.0f, %.0f, %.0f%s%s) ", kind, now, args.Pointer().PointerId(), point.FrameId(),
+                                                  static_cast<double>(point.Timestamp()) / 1000, point.Position().X, point.Position().Y,
+                                                  args.Handled() ? ", handled" : "", args.IsGenerated() ? ", generated" : "");
                               })));
         element.AddHandler(event, handlers.back().second, true);
       }
@@ -14745,6 +14854,8 @@ private:
     }
     winrt::Microsoft::UI::Xaml::UIElement element;
     std::shared_ptr<std::string> events = std::make_shared<std::string>();
+    /** When the element saw its first release (`clockMs`), 0 before. */
+    std::shared_ptr<double> released = std::make_shared<double>(0);
     std::vector<std::pair<winrt::Microsoft::UI::Xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers;
   };
 
@@ -14815,37 +14926,64 @@ private:
                     "nesting.outerTaps", std::move(next));
   }
 
-  /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
-  void checkOuterPan(const std::string& device, bool mouse, Done next) {
+  /**
+   A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. A touch drag
+   that fails because the system lifted its contact while a frame was late is sent again, twice at most (`resent`: how
+   often it was already). With its frames on time it fails at once.
+   */
+  void checkOuterPan(const std::string& device, bool mouse, Done next, int resent = 0) {
     const std::string before = probeString("nesting.outerPan");
     const std::string name = "nesting: a " + device + " drag sideways inside a vertical scroll view pans the view around it";
     const auto start = pointIn(*nestingLine(), 0.2, 0.5);
     const POINT end{start.x + pixels(120), start.y};
     const PointerTrace trace(nestingOuter()->native().element);
-    const auto finish = [trace, next] {
+    const auto resend = std::make_shared<bool>(false);
+    const auto finish = [this, trace, device, mouse, next, resent, resend] {
       trace.stop();
-      next();
+      if (*resend) {
+        checkOuterPan(device, mouse, next, resent + 1);
+      } else {
+        next();
+      }
     };
-    const auto then = [this, name, before, trace](Done next) {
+    const auto watch = mouse ? nullptr : std::make_shared<FrameWatch>();
+    const auto then = [this, name, before, trace, watch, resent, resend](Done next) {
+      if (watch) {
+        watch->stop();
+      }
       waitUntil([before] {
         const auto states = appended("nesting.outerPan", before);
         return states.ends_with("ended") || states.ends_with("cancelled") || states.ends_with("failed");
       },
-                [this, next, name, before, trace](bool met) {
+                [this, next, name, before, trace, watch, resent, resend](bool met) {
                   const auto states = appended("nesting.outerPan", before);
                   const bool passed = met && states.starts_with("began,changed") && states.ends_with("ended");
-                  std::string sent;
-                  for (const double time : _injection.sent) {
-                    sent += format("%.0f ", time);
+                  std::string detail = format("pan states \"%s\"", states.c_str()) + (resent > 0 ? format(", sent again %d times", resent) : "");
+                  if (!passed) {
+                    detail += "; sent at ";
+                    for (const double time : _injection.sent) {
+                      detail += format("%.0f ", time);
+                    }
+                    detail += "; events " + *trace.events;
                   }
-                  record(name, passed, format("pan states \"%s\"", states.c_str()) + (passed ? "" : "; sent at " + sent + "; events " + *trace.events) + waited(met));
+                  const double gap = passed || !watch ? 0 : lateFrameThatLifted(_injection.sent, *trace.released);
+                  if (gap > 0) {
+                    detail += format("; the system lifted the contact while a frame was %.0f ms late (a thread beside the UI thread: at most %.0f ms)", gap,
+                                     watch->longestPause());
+                  }
+                  if (gap > 0 && resent < 2) {
+                    std::printf("SELF_TEST_NOTE %s: not counted, sent again: %s\n", name.c_str(), detail.c_str());
+                    *resend = true;
+                  } else {
+                    record(name, passed, detail + waited(met));
+                  }
                   next();
                 });
     };
     if (mouse) {
       mouseStep(name, mouseDrag(start, end, 12), finish, then);
     } else {
-      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), finish, then);
+      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), finish, then, [watch](size_t) { watch->frameSent(); });
     }
   }
 
@@ -17650,12 +17788,59 @@ private:
           });
         };
       };
-      const auto typeInto = [=](const wchar_t* name, std::wstring typed) -> Step {
-        return [=](Done next) {
+      /** Types into a text box, and goes on once JS heard it (the log ends with `reported`) and the box shows `shown`. */
+      const auto typeInto = [=, this](const wchar_t* name, std::wstring typed, std::string reported, std::string shown) -> Step {
+        return [=, this](Done next) {
           focus(name);
-          AppHost::after(kLateReport, [=] {
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
             postText(inputSite(window), typed);
-            AppHost::after(2 * kLateReport, next);
+            waitUntilFor(3000, [=] { return log().substr(before).ends_with(reported) && text(name) == shown; }, [=](bool) { next(); });
+          });
+        };
+      };
+      /** Types "Q" into an empty text box and takes it back with `key` at once: JS must hear of both, and the box stay empty. */
+      const auto typeAndUndo = [=, this](std::string name, const wchar_t* box, UINT key, std::string value) -> Step {
+        return [=, this](Done next) {
+          keys(name, [=] { focus(box); }, [=] {
+            postText(inputSite(window), L"Q");
+            postKey(inputSite(window), key);
+          }, value + "=\"Q\"|" + value + "=\"\"|")([=, this] { same(name + ", and the box stays empty", [=] { return text(box); }, "")(next); });
+        };
+      };
+      /** Changes the text of `box`, and has JS set the value of it and of `other`, before TextChanged can come: JS must hear of the text, and answer it. */
+      const auto typeAndSet = [=, this](std::string name, const wchar_t* box, const wchar_t* other, double set, std::string value) -> Step {
+        return [=, this](Done next) {
+          focus(box);
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
+            test::textBox(window, box).Text(L"x");
+            const auto error = actInJs("desktopControlsEdgeTagText", {set});
+            const auto now = text(box) + ", " + text(other) + log().substr(before);
+            const auto expected = "x, " + format("%.0f", set);
+            record("desktop controls: " + name + " stays when JS sets a value before it is reported", error.empty() && now == expected, error + now + (now == expected ? "" : ", expected " + expected));
+            expectControlLog(name + " is reported after that", before, value + "=\"X\"|", [=, this] { same(name + " shows what JS makes of it", [=] { return text(box); }, "X")(next); });
+          });
+        };
+      };
+      /** Types into a text box and presses `key` at once: JS must be sent what it makes of the text, once. */
+      const auto typeAndPress = [=, this](std::string name, const wchar_t* box, std::wstring typed, UINT key, std::string submitted) -> Step {
+        return [=, this](Done next) {
+          focus(box);
+          AppHost::after(kLateReport, [=, this] {
+            const auto before = log().size();
+            postText(inputSite(window), typed);
+            postKey(inputSite(window), key);
+            const auto sent = [=] {
+              const auto heard = log().substr(before);
+              return heard.substr(std::min(heard.find("tagged="), heard.size()));
+            };
+            waitUntilFor(3000, [=] { return !sent().empty(); }, [=, this](bool) {
+              AppHost::after(2 * kLateReport, [=, this] {
+                record("desktop controls: " + name, sent() == submitted, "\"" + log().substr(before) + "\", expected to end with \"" + submitted + "\"");
+                next();
+              });
+            });
           });
         };
       };
@@ -17691,7 +17876,7 @@ private:
           openList(L"Free combo"),
           clickOutside("a click outside the list of a combo box with an item"),
           same("keeps it", [=] { return text(L"Free combo") + since(); }, "Reminders"),
-          typeInto(L"Free combo", L"Foo"),
+          typeInto(L"Free combo", L"Foo", "free=\"Foo\"|", "Foo"),
           mark,
           [=](Done next) {
             test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
@@ -17715,10 +17900,26 @@ private:
           }, "free=\"Quick\"|sent=Quick|"),
           types("a combo box submits the text JS made of the typed one", L"Tag combo", L"ab", "AB", "tagged=AB|"),
           types("a refused edit can be typed", L"Tag combo", L"!", "AB", "tagged=!|"),
-          typeInto(L"Tag combo", L"cd,"),
+          typeInto(L"Tag combo", L"cd,", "tag=\"\"|", ""),
           mark,
           send([](HWND site) { postKey(site, VK_TAB); }),
           same("a combo box that JS emptied submits nothing of what was typed", [=] { return text(L"Tag combo") + since(); }, "tagged=|"),
+          types("a combo box takes text again after that", L"Tag combo", L"ab", "AB", "tagged=AB|"),
+          typeAndPress("Tab right after typing submits the text JS made of it", L"Tag combo", L"cd,", VK_TAB, "tagged=|"),
+          types("a combo box takes text again after Tab", L"Tag combo", L"ab", "AB", "tagged=AB|"),
+          typeAndPress("Enter right after typing submits the text JS made of it", L"Tag combo", L"cd,", VK_RETURN, "tagged=|"),
+          typeAndPress("Enter right after typing submits an edit that JS refuses as it was typed", L"Tag combo", L"!", VK_RETURN, "tagged=!|"),
+          typeAndUndo("Backspace right after typing in a combo box is reported", L"Tag combo", VK_BACK, "tag"),
+          typeAndUndo("Escape right after typing in a combo box is reported", L"Tag combo", VK_ESCAPE, "tag"),
+          keys("a choice from the list is submitted though JS removes the combo box for it", [] {},
+               [=] { test::named<Controls::ComboBox>(window, L"Once combo").SelectedIndex(1); }, "once=\"Two\"|tagged=Two|"),
+          typeInto(L"Tag search", L"ab", "query=\"AB\"|", "AB"),
+          typeAndPress("Enter right after typing in a search field submits the text JS made of it", L"Tag search", L"cd,", VK_RETURN, "tagged=|"),
+          typeAndUndo("Backspace right after typing in a search field is reported", L"Tag search", VK_BACK, "query"),
+          typeAndUndo("Escape right after typing in a search field is reported", L"Tag search", VK_ESCAPE, "query"),
+          typeAndSet("text typed in a combo box", L"Tag combo", L"Tag search", 1, "tag"),
+          typeAndSet("text typed in a search field", L"Tag search", L"Tag combo", 2, "query"),
+          typeAndPress("and in a toolbar's search field, though its text decides which items the toolbar has", L"Edge find", L"cd,", VK_RETURN, "tagged=|"),
           keys("a combo box's list is used with the arrow keys and Enter", [=] {
             focus(L"Free combo");
             test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen(true);
@@ -17731,12 +17932,18 @@ private:
             return text(L"Free combo") + (combo.IsDropDownOpen() ? " open" : " closed");
           }, "Calendar closed"),
           keys("and submits the item no second time when the focus leaves", [] {}, [=] { postKey(inputSite(window), VK_TAB); }, ""),
+          keys("a choice from the list right after another one is reported, though it is still the value", [] {}, [=] {
+            const auto combo = test::named<Controls::ComboBox>(window, L"Free combo");
+            combo.SelectedIndex(1);
+            combo.SelectedIndex(0);
+          }, "free=\"Notes\"|sent=Notes|free=\"Calendar\"|sent=Calendar|"),
+          same("and shows", [=] { return text(L"Free combo"); }, "Calendar"),
           keys("Enter submits a combo box's text", [=] {
             focus(L"Free combo");
             postText(inputSite(window), L"Later");
           }, [=] { postKey(inputSite(window), VK_RETURN); }, "sent=Later|"),
           send([](HWND site) { postText(site, L"More"); }),
-          same("which the next typing replaces", [=] { return text(L"Free combo"); }, "More"),
+          same("which the next typing replaces", [=] { return text(L"Free combo") + (log().ends_with("free=\"More\"|") ? "" : ", not reported"); }, "More"),
           mark,
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           same("Escape goes back to the submitted text", [=] { return text(L"Free combo") + " " + since(); }, "Later free=\"Later\"|"),
@@ -17751,12 +17958,12 @@ private:
             return text(L"Free combo") + (test::named<Controls::ComboBox>(window, L"Free combo").IsDropDownOpen() ? " open" : " closed");
           }, "Later closed"),
           types("a combo box whose items follow the typing keeps the text", L"Plain combo", L"e", "e", "plain=\"e\"|"),
-          typeInto(L"Plain combo", L"no"),
+          typeInto(L"Plain combo", L"no", "plain=\"no\"|", "no"),
           send([](HWND site) { postText(site, L"te"); }),
           same("and can be typed in further", [=] { return text(L"Plain combo") + (test::textBox(window, L"Plain combo").FocusState() == FocusState::Unfocused ? " unfocused" : ""); }, "note"),
           types("also when no item is left", L"Plain combo", L"Cal x", "Cal x", "plain=\"Cal x\"|"),
           types("and when the items are back", L"Plain combo", L"\b", "", "plain=\"\"|"),
-          typeInto(L"Plain combo", L"Rem"),
+          typeInto(L"Plain combo", L"Rem", "plain=\"Rem\"|", "Rem"),
           mark,
           act("desktopControlsEdgeDisable", 1),
           same("a combo box disabled while it is typed in keeps the text", [=] {
@@ -17806,7 +18013,7 @@ private:
           act("desktopControlsIdle", 0),
           same("and stops at them again once they do", tabStops, "search radio"),
           picture,
-          typeInto(L"Idle search", L"abc"),
+          typeInto(L"Idle search", L"abc", "", "abc"),
           mark,
           send([](HWND site) { postKey(site, VK_ESCAPE); }),
           same("Escape clears what was typed in a search field that sends nothing before Enter", [=] { return "\"" + text(L"Idle search") + "\" " + since(); }, "\"\" cancelled|"),
