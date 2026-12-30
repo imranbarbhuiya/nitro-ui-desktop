@@ -139,7 +139,8 @@ private:
   void updateResizeStatus();
   void dragStarted(const mux::UIElement& source, const mux::Input::PointerRoutedEventArgs& args);
   void dragMoved(const mux::Input::PointerRoutedEventArgs& args);
-  void dragEnded(bool cancelled);
+  /** `time` is the ending input's PointerPoint timestamp. */
+  void dragEnded(bool cancelled, uint64_t time);
   /** Moves the sheet from `from` points tall to `detent`'s height, animated unless Windows' animation effects are off. */
   void settle(double from, double detent);
   void finishSettling();
@@ -193,7 +194,8 @@ private:
     double startHeight = 0;
     double height = 0;
     double lastY = 0;
-    double lastTime = 0;
+    /** A PointerPoint timestamp, in microseconds. */
+    uint64_t lastTime = 0;
     double velocity = 0;
   };
   std::optional<Drag> _drag;

@@ -46,6 +46,8 @@ constexpr double kSettleSeconds = 0.25;
 constexpr double kDismissFraction = 0.6;
 /** How far ahead a drag's speed carries it when let go of, in seconds of that speed. */
 constexpr double kProjectionSeconds = 0.15;
+/** A pointer resting this long before it lets go carries no speed. */
+constexpr uint64_t kRestMicroseconds = 100'000;
 
 void ensureTeardownHook() {
   static std::once_flag once;
@@ -420,7 +422,7 @@ void SheetHost::listenForDrags(const mux::UIElement& element, DragEvents& events
       }
       try {
         args.Handled(true);
-        self->dragEnded(cancelled);
+        self->dragEnded(cancelled, args.GetCurrentPoint(nullptr).Timestamp());
       } catch (...) {
         report();
       }
@@ -451,7 +453,7 @@ void SheetHost::dragStarted(const mux::UIElement& source, const mux::Input::Poin
   drag.startHeight = _sheet.Height();
   drag.height = drag.startHeight;
   drag.lastY = y;
-  drag.lastTime = nowMs();
+  drag.lastTime = point.Timestamp();
   _drag = drag;
   args.Handled(true);
 }
@@ -461,8 +463,9 @@ void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
     return;
   }
   const double scale = windowTestScale(_host);
-  const double y = args.GetCurrentPoint(nullptr).Position().Y / scale;
-  const double now = nowMs();
+  const auto point = args.GetCurrentPoint(nullptr);
+  const double y = point.Position().Y / scale;
+  const uint64_t now = point.Timestamp();
   const double highest = heightFor(_options.detents.back());
   const double windowHeight = _host.ActualHeight() / scale;
   // Up past the highest detent the sheet follows a third of the way; down, as far as the pointer goes.
@@ -473,7 +476,7 @@ void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
   height = std::clamp(height, 0.0, windowHeight);
   if (now > _drag->lastTime) {
     // Points a second, upward positive, smoothed over the latest moves.
-    const double velocity = (_drag->lastY - y) / (now - _drag->lastTime) * 1000;
+    const double velocity = (_drag->lastY - y) / static_cast<double>(now - _drag->lastTime) * 1e6;
     _drag->velocity = _drag->velocity * 0.4 + velocity * 0.6;
   }
   _drag->lastY = y;
@@ -485,14 +488,15 @@ void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
   args.Handled(true);
 }
 
-void SheetHost::dragEnded(bool cancelled) {
+void SheetHost::dragEnded(bool cancelled, uint64_t time) {
   const Drag drag = *_drag;
   _drag.reset();
   // Its capture goes too (the capture-lost event this raises finds no drag).
   _handle.ReleasePointerCaptures();
   _header.ReleasePointerCaptures();
-  // A pointer that rested before it let go carries no speed.
-  const double velocity = nowMs() - drag.lastTime > 100 ? 0 : drag.velocity;
+  // A pointer that rested before it let go carries no speed. By the input's own times: a release the app was too busy to
+  // take at once is no rest.
+  const double velocity = time > drag.lastTime && time - drag.lastTime > kRestMicroseconds ? 0 : drag.velocity;
   const double projected = drag.height + velocity * kProjectionSeconds;
   const double lowest = heightFor(_options.detents.front());
   if (!cancelled && (drag.height < lowest * kDismissFraction || (drag.height < lowest && projected < lowest * kDismissFraction))) {
