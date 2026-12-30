@@ -1,15 +1,13 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
+#include "Listeners.hpp"
 #include "SheetHost.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
-#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <algorithm>
-#include <atomic>
 #include <limits>
 
 namespace margelo::nitro::navigation {
@@ -18,6 +16,10 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::notify;
+using renderer::report;
+using renderer::subscribe;
+using renderer::within;
 
 namespace {
 
@@ -36,10 +38,6 @@ size_t animatedTransitions = 0;
 size_t sharedTransitions = 0;
 size_t detachedTransitions = 0;
 HybridNavigationStack::SharedTransition lastShared;
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
 
 constexpr wchar_t kBarMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="48" Padding="4,0,16,0">
@@ -148,15 +146,6 @@ mux::FrameworkElement sharedElement(HybridNavigationScreen& screen, const std::s
 
 bool contains(const std::vector<std::shared_ptr<HybridNavigationScreen>>& list, const std::shared_ptr<HybridNavigationScreen>& screen) {
   return std::find(list.begin(), list.end(), screen) != list.end();
-}
-
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Where keyboard focus is in a stack: the card it is in (or the bar), and the element. */
@@ -393,28 +382,11 @@ void HybridNavigationStack::removeFromParent() {
 }
 
 ListenerSubscription HybridNavigationStack::addOnPopListener(const Callback<void(double)>& listener) {
-  const int id = _nextListener++;
-  _listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(double)>>> weak = _listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
-}
-
-std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::screens() const {
-  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
-  for (const auto& child : children()) {
-    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
-      result.push_back(screen);
-    }
-  }
-  return result;
+  return subscribe<ListenerSubscription>(_listeners, _nextListener++, listener);
 }
 
 std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::cards() const {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   std::vector<std::shared_ptr<HybridNavigationScreen>> result;
   for (size_t index = 0; index < all.size(); ++index) {
     // The first screen is a card whatever its presentation, as on iOS.
@@ -451,7 +423,7 @@ HybridNavigationStack::SharedTransition HybridNavigationStack::lastSharedTransit
 void HybridNavigationStack::childrenChanged() {
   // JS's list is the truth again: the screens popped natively that it removed are gone from it. When it removed none of
   // them, JS kept them and they show again. Two quick backs pop two screens, which JS may remove one commit at a time.
-  const auto all = screens();
+  const auto all = screensIn(*this);
   const size_t before = _popped.size();
   std::erase_if(_popped, [&](const auto& weak) {
     auto screen = weak.lock();
@@ -475,10 +447,6 @@ void HybridNavigationStack::scheduleUpdate() {
       self->_updateScheduled = false;
       try {
         self->update(true);
-      } catch (const winrt::hresult_error& e) {
-        report();
-      } catch (const std::exception& e) {
-        report();
       } catch (...) {
         report();
       }
@@ -586,11 +554,7 @@ void HybridNavigationStack::updateCards(bool animated) {
       }
     } else {
       // From a sheet, when its presentation changed from modal. The sheet set its size.
-      if (auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<controls::Panel>()) {
-        uint32_t at = 0;
-        if (parent.Children().IndexOf(element, at)) {
-          parent.Children().RemoveAt(at);
-        }
+      if (renderer::detachFromPanel(element)) {
         element.Width(std::numeric_limits<double>::quiet_NaN());
         element.Height(std::numeric_limits<double>::quiet_NaN());
       }
@@ -888,7 +852,7 @@ bool HybridNavigationStack::goBack() {
 }
 
 void HybridNavigationStack::updateModals() {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   std::vector<std::shared_ptr<HybridNavigationScreen>> desired;
   for (size_t index = 1; index < all.size(); ++index) {
     if (all[index]->getPresentation() == ScreenPresentation::MODAL) {
@@ -954,7 +918,7 @@ void HybridNavigationStack::closeModals(size_t keep, bool animated) {
 }
 
 void HybridNavigationStack::userDismissedModal(const std::shared_ptr<HybridNavigationScreen>& screen) {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   const auto modalIt = std::find_if(_modals.begin(), _modals.end(), [&](const Modal& modal) { return modal.screen.lock() == screen; });
   const auto screenIt = std::find(all.begin(), all.end(), screen);
   if (modalIt == _modals.end() || screenIt == all.end()) {
@@ -995,14 +959,7 @@ void HybridNavigationStack::notifyPop(size_t count) {
   if (count == 0) {
     return;
   }
-  auto listeners = *_listeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(static_cast<double>(count));
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_listeners, static_cast<double>(count));
 }
 
 } // namespace margelo::nitro::navigation

@@ -195,19 +195,14 @@ std::string hex(int32_t code) {
 /** An STA for this thread, as the shell's COM objects ask for, with OLE1 DDE off; left when it goes out of scope. */
 class ShellApartment {
 public:
-  ShellApartment() : _result(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {
-    winrt::check_hresult(_result);
+  ShellApartment() {
+    winrt::check_hresult(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
   }
   ~ShellApartment() {
-    if (SUCCEEDED(_result)) {
-      CoUninitialize();
-    }
+    CoUninitialize();
   }
   ShellApartment(const ShellApartment&) = delete;
   ShellApartment& operator=(const ShellApartment&) = delete;
-
-private:
-  HRESULT _result;
 };
 
 /** A VARIANT that clears itself. */

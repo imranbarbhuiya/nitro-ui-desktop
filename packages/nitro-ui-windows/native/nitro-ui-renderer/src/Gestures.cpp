@@ -1,5 +1,4 @@
 #include "Gestures.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridPanGestureRecognizer.hpp>
@@ -42,16 +41,8 @@ constexpr double kTapMovement = 45;
 /** The longest a long-press timer is armed for at once: it re-arms when it fires early. */
 constexpr double kLongestTimerMs = 24.0 * 3600 * 1000;
 
-double nowMs() {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 double distance(wf::Point a, wf::Point b) {
   return std::hypot(static_cast<double>(a.X) - b.X, static_cast<double>(a.Y) - b.Y);
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /**
@@ -153,19 +144,25 @@ Point WinGestureRecognizer::location(const std::shared_ptr<HybridViewSpec>& inVi
   return Point(x, y);
 }
 
-bool HybridTapGestureRecognizer::allowsBegin(const std::shared_ptr<WinView>& view) {
+template <typename Stub, typename Spec>
+bool RelatedGestureRecognizer<Stub, Spec>::allowsBegin(const std::shared_ptr<WinView>& view) {
   if (!_shouldBegin.has_value()) {
     return true;
   }
-  return _shouldBegin->callSync(std::dynamic_pointer_cast<HybridTapGestureRecognizerSpec>(shared_from_this()), view);
+  return _shouldBegin->callSync(std::dynamic_pointer_cast<Spec>(this->shared_from_this()), view);
 }
 
-bool HybridTapGestureRecognizer::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
+template <typename Stub, typename Spec>
+bool RelatedGestureRecognizer<Stub, Spec>::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
   const auto& relation = kind == GestureRelationKind::RecognizeSimultaneously ? _simultaneously
                          : kind == GestureRelationKind::RequireFailure      ? _requireFailure
                                                                             : _requiredToFail;
-  return askRelation(relation, std::dynamic_pointer_cast<HybridTapGestureRecognizerSpec>(shared_from_this()), other);
+  return askRelation(relation, std::dynamic_pointer_cast<Spec>(this->shared_from_this()), other);
 }
+
+template class RelatedGestureRecognizer<HybridTapGestureRecognizerStub, HybridTapGestureRecognizerSpec>;
+template class RelatedGestureRecognizer<HybridPanGestureRecognizerStub, HybridPanGestureRecognizerSpec>;
+template class RelatedGestureRecognizer<HybridLongPressGestureRecognizerStub, HybridLongPressGestureRecognizerSpec>;
 
 void HybridTapGestureRecognizer::notify(const std::shared_ptr<WinView>& view) {
   if (_onTap.has_value()) {
@@ -189,38 +186,10 @@ bool HybridTapGestureRecognizer::fire(const std::shared_ptr<WinView>& view) {
   return true;
 }
 
-bool HybridLongPressGestureRecognizer::allowsBegin(const std::shared_ptr<WinView>& view) {
-  if (!_shouldBegin.has_value()) {
-    return true;
-  }
-  return _shouldBegin->callSync(std::dynamic_pointer_cast<HybridLongPressGestureRecognizerSpec>(shared_from_this()), view);
-}
-
-bool HybridLongPressGestureRecognizer::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
-  const auto& relation = kind == GestureRelationKind::RecognizeSimultaneously ? _simultaneously
-                         : kind == GestureRelationKind::RequireFailure      ? _requireFailure
-                                                                            : _requiredToFail;
-  return askRelation(relation, std::dynamic_pointer_cast<HybridLongPressGestureRecognizerSpec>(shared_from_this()), other);
-}
-
 void HybridLongPressGestureRecognizer::notify(const std::shared_ptr<WinView>& view) {
   if (_onLongPress.has_value()) {
     _onLongPress->callSync(std::dynamic_pointer_cast<HybridLongPressGestureRecognizerSpec>(shared_from_this()), view);
   }
-}
-
-bool HybridPanGestureRecognizer::allowsBegin(const std::shared_ptr<WinView>& view) {
-  if (!_shouldBegin.has_value()) {
-    return true;
-  }
-  return _shouldBegin->callSync(std::dynamic_pointer_cast<HybridPanGestureRecognizerSpec>(shared_from_this()), view);
-}
-
-bool HybridPanGestureRecognizer::relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) {
-  const auto& relation = kind == GestureRelationKind::RecognizeSimultaneously ? _simultaneously
-                         : kind == GestureRelationKind::RequireFailure      ? _requireFailure
-                                                                            : _requiredToFail;
-  return askRelation(relation, std::dynamic_pointer_cast<HybridPanGestureRecognizerSpec>(shared_from_this()), other);
 }
 
 void HybridPanGestureRecognizer::notify(const std::shared_ptr<WinView>& view) {
@@ -582,7 +551,7 @@ void GestureTracker::moved(WinView& view, const input::PointerRoutedEventArgs& a
       pan->_state = State::FAILED;
       continue;
     }
-    tracker.claim(view, pan);
+    tracker.claim(pan);
     deliver(*pan, State::BEGAN, self);
   }
 }
@@ -678,7 +647,7 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
           }
           if (fired && view._native->gestures != nullptr) {
             // Another tap on the same release, in this view or an ancestor, does not fire too.
-            tracker.claim(view, tap);
+            tracker.claim(tap);
             // The claim made this tap's rivals give up, not the tap: a press has one release.
           }
         }
@@ -912,16 +881,16 @@ void GestureTracker::startSequence(WinView& view, const PointerPoint& point, boo
   velocity = {};
   samples = {{point.FrameId(), point.Timestamp(), position}};
   lastMove = point.Timestamp();
-  for (const auto& tap : view._taps) {
-    tap->_state = State::POSSIBLE;
+  resetRecognizers(view);
+}
+
+void GestureTracker::resetRecognizers(WinView& view) {
+  for (const auto& recognizer : view.recognizers()) {
+    recognizer->_state = State::POSSIBLE;
   }
   for (const auto& longPress : view._longPresses) {
-    longPress->_state = State::POSSIBLE;
     longPress->_heldSince = -1;
     longPress->_waiting = false;
-  }
-  for (const auto& pan : view._pans) {
-    pan->_state = State::POSSIBLE;
   }
 }
 
@@ -933,17 +902,7 @@ void GestureTracker::endSequence(WinView& view) {
   mostContacts = 0;
   yielded = false;
   updateTouches(view);
-  for (const auto& tap : view._taps) {
-    tap->_state = State::POSSIBLE;
-  }
-  for (const auto& longPress : view._longPresses) {
-    longPress->_state = State::POSSIBLE;
-    longPress->_heldSince = -1;
-    longPress->_waiting = false;
-  }
-  for (const auto& pan : view._pans) {
-    pan->_state = State::POSSIBLE;
-  }
+  resetRecognizers(view);
 }
 
 void GestureTracker::cancel(WinView& view) {
@@ -986,7 +945,7 @@ std::vector<std::shared_ptr<WinGestureRecognizer>> GestureTracker::rivals() cons
   return result;
 }
 
-void GestureTracker::claim(WinView& view, const std::shared_ptr<WinGestureRecognizer>& winner) {
+void GestureTracker::claim(const std::shared_ptr<WinGestureRecognizer>& winner) {
   for (const auto& [id, point] : contacts) {
     sessions()[id].claims.push_back(winner);
   }
@@ -1124,15 +1083,8 @@ void GestureTracker::forget(WinView& view, uint32_t pointerId) {
 }
 
 void GestureTracker::updateTouches(WinView& view) {
-  const auto touches = contacts.size();
-  for (const auto& tap : view._taps) {
-    tap->_touches = touches;
-  }
-  for (const auto& longPress : view._longPresses) {
-    longPress->_touches = touches;
-  }
-  for (const auto& pan : view._pans) {
-    pan->_touches = touches;
+  for (const auto& recognizer : view.recognizers()) {
+    recognizer->_touches = contacts.size();
   }
 }
 
@@ -1230,7 +1182,7 @@ void GestureTracker::beginLongPresses(WinView& view) {
       longPress->fail();
       continue;
     }
-    claim(view, longPress);
+    claim(longPress);
     deliver(*longPress, State::BEGAN, self);
   }
   // Others are still waiting for longer delays.

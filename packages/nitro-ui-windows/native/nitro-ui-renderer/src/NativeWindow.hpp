@@ -3,7 +3,6 @@
 #include "WinUI.hpp"
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <winrt/Windows.System.h>
-#include <atomic>
 
 namespace margelo::nitro::renderer {
 

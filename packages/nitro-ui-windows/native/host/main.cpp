@@ -13,7 +13,6 @@
 //   <App>.exe -NitroUIWidgetProvider   serves the app's widgets to the Widgets Board, without a window. Windows starts it.
 //   <App>.exe -NitroUIWidgetOpen [url]   opens the app from a widget, in the copy that runs if there is one.
 //   <App>.exe -NitroUIWidgetPreview <directory>   draws the app's widgets into PNG files there and exits.
-//   <App>.exe --probe    runs a built-in script that checks the runtime without a window, prints NITRO_PROBE_RESULT and exits.
 //
 // Environment:
 //   NITRO_BUNDLE         overrides the bundle path.
@@ -36,6 +35,7 @@
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #if defined(NITRO_WINDOWS_DESKTOP)
 #include <NitroDesktop/AppHostHooks.hpp>
 #endif
@@ -49,7 +49,6 @@
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.System.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <crtdbg.h>
@@ -77,31 +76,9 @@ extern const uint64_t nitroWindowsAppSdkRuntimeVersion;
 namespace mux = winrt::Microsoft::UI::Xaml;
 namespace renderer = margelo::nitro::renderer;
 using margelo::nitro::windows::AppHost;
+using margelo::nitro::windows::executablePath;
 
 namespace {
-
-// Runtime smoke checks (platform, performance, layout), plus one call into a generated stub. No window.
-const char* kProbeScript = R"JS((function() {
-  const proxy = globalThis.NitroModulesProxy;
-  const Platform = proxy.getHybridClass("core.Platform");
-  const Performance = proxy.getHybridClass("core.Performance");
-  const now = new Performance().now();
-  let stub = "none";
-  try {
-    new (proxy.getHybridClass("renderer.TextInput"))();
-  } catch (error) {
-    stub = String(error && error.message ? error.message : error);
-  }
-  return JSON.stringify({
-    os: Platform.OS,
-    perfNowType: typeof now,
-    perfNowNonNegative: now >= 0,
-    layoutKeysCount: Object.keys(globalThis.nitroLayout || {}).length,
-    hasNLSolve: typeof (globalThis.nitroLayout || {}).NLSolve === "function",
-    stub: stub,
-  });
-})();
-)JS";
 
 double millisecondsSinceProcessStart() {
   FILETIME creation, exit, kernel, user, now;
@@ -130,19 +107,6 @@ std::string utf8(const std::wstring& text) {
 std::string utf8(const std::filesystem::path& path) {
   const std::u8string u8 = path.u8string();
   return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-}
-
-std::filesystem::path exeDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      break;
-    }
-    path.resize(path.size() * 2);
-  }
-  return std::filesystem::path(path).parent_path();
 }
 
 void line(const char* format, const std::string& text) {
@@ -244,7 +208,12 @@ winrt::fire_and_forget savePng(mux::UIElement element, std::wstring path, std::f
     stream.Seek(0);
     co_await stream.ReadAsync(buffer, size, winrt::Windows::Storage::Streams::InputStreamOptions::None);
     std::filesystem::create_directories(std::filesystem::path(path).parent_path());
-    std::ofstream(std::filesystem::path(path), std::ios::binary).write(reinterpret_cast<const char*>(buffer.data()), buffer.Length());
+    std::ofstream file(std::filesystem::path(path), std::ios::binary);
+    file.write(reinterpret_cast<const char*>(buffer.data()), buffer.Length());
+    file.close();
+    if (!file) {
+      throw std::runtime_error("could not write " + utf8(path));
+    }
     std::printf("NITRO_SHOT %s %dx%d%s\n", utf8(path).c_str(), bitmap.PixelWidth(), bitmap.PixelHeight(),
                 blank == 0 ? "" : (" (empty " + std::to_string(blank) + (blank == 1 ? " time" : " times") + " first)").c_str());
     succeeded = true;
@@ -557,31 +526,11 @@ struct Host {
     return !closing;
   }
 
-  /** As a reload tears down: the window closes (its placement kept for the next one) and the runtime goes. */
+  /** As a reload tears down, keeping the window's placement for the next one. */
   void tearDownDevRuntime() {
-    reloading = true;
-    struct Reloading {
-      bool& flag;
-      ~Reloading() {
-        flag = false;
-      }
-    } reloadingUntilReturn{reloading};
-    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
-    if (window != nullptr) {
-      window->notifyClosed();
+    if (auto placement = tearDownForReload(); placement.has_value()) {
+      devPlacement = std::move(placement);
     }
-    renderer::HybridAnimator::finishAll(true);
-    margelo::nitro::windows::runRuntimeTeardownHooks();
-    if (window != nullptr) {
-      devPlacement = window->placement();
-      window->close();
-    }
-    window.reset();
-    renderer::HybridApplication::reset();
-    runtime.reset();
-    renderer::HybridWindow::setThemeOverride(std::nullopt);
-    renderer::WinContext::setTestScale(1.0);
-    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
   }
 #endif
 
@@ -593,7 +542,7 @@ struct Host {
     const bool release = margelo::nitro::runtime::JSRuntime::hasStaticFramework();
     std::filesystem::path bundle = env(L"NITRO_BUNDLE");
     if (bundle.empty()) {
-      bundle = exeDirectory() / (release ? L"main.hbc" : L"main.js");
+      bundle = executablePath().parent_path() / (release ? L"main.hbc" : L"main.js");
     }
     line("NITRO_HOST mode=%s\n", release ? "release (main.hbc + compiled framework)" : "debug (main.js)");
     line("NITRO_HOST bundle=%s\n", utf8(bundle));
@@ -641,6 +590,42 @@ struct Host {
     return false;
   }
 
+  /** Closes the root window and destroys the runtime, for the next one. The window's placement, when there was one. */
+  std::optional<renderer::HybridWindow::Placement> tearDownForReload() {
+    std::optional<renderer::HybridWindow::Placement> placement;
+    reloading = true;
+    struct Reloading {
+      bool& flag;
+      ~Reloading() {
+        flag = false;
+      }
+    } reloadingUntilReturn{reloading};
+    // First, so the cleanups of its React root can still start native work, which the lines below then settle.
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
+    // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
+    renderer::HybridAnimator::finishAll(true);
+    // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
+    margelo::nitro::windows::runRuntimeTeardownHooks();
+    firstFrame.revoke();
+    if (window != nullptr) {
+      placement = window->placement();
+      // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
+      window->close();
+      if (!window->native().closed) {
+        line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
+      }
+    }
+    window.reset();
+    renderer::HybridApplication::reset();
+    runtime.reset();
+    renderer::HybridWindow::setThemeOverride(std::nullopt);
+    renderer::WinContext::setTestScale(1.0);
+    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    return placement;
+  }
+
   /**
    `Application.reloadRuntime`, on the UI thread after the JS call returned: the root window closes, the runtime is
    destroyed (its views release their XAML on this thread, as at shutdown), and the bundle runs again in a new runtime
@@ -663,35 +648,7 @@ struct Host {
     line("NITRO_HOST %s\n", "reloading the runtime");
     std::optional<renderer::HybridWindow::Placement> placement;
     try {
-      reloading = true;
-      struct Reloading {
-        bool& flag;
-        ~Reloading() {
-          flag = false;
-        }
-      } reloadingUntilReturn{reloading};
-      // First, so the cleanups of its React root can still start native work, which the lines below then settle.
-      if (window != nullptr) {
-        window->notifyClosed();
-      }
-      // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
-      renderer::HybridAnimator::finishAll(true);
-      // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
-      margelo::nitro::windows::runRuntimeTeardownHooks();
-      firstFrame.revoke();
-      if (window != nullptr) {
-        placement = window->placement();
-        // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
-        window->close();
-        if (!window->native().closed) {
-          line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
-        }
-      }
-      window.reset();
-      renderer::HybridApplication::reset();
-      runtime.reset();
-      renderer::HybridWindow::setThemeOverride(std::nullopt);
-      renderer::WinContext::setTestScale(1.0);
+      placement = tearDownForReload();
     } catch (const std::exception& error) {
       failReload(error.what());
       return;
@@ -699,7 +656,6 @@ struct Host {
       failReload(utf8(std::wstring(error.message())));
       return;
     }
-    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
     // The old runtime's views queued their XAML releases while it was destroyed: launch after they ran.
     const bool queued = queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this, placement] {
       // AppHost::exit since the reload (a timer, a native callback) queued its teardown behind this launch.
@@ -977,6 +933,7 @@ bool attachParentConsole() {
   return true;
 }
 
+#if defined(NITRO_WINDOWS_WIDGETS)
 /** Makes this thread the UI thread of a process without XAML, on a Windows.System DispatcherQueue. */
 winrt::Windows::System::DispatcherQueueController startWindowlessUIThread() {
   winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -989,26 +946,6 @@ winrt::Windows::System::DispatcherQueueController startWindowlessUIThread() {
   return controller;
 }
 
-/** The runtime without a window. */
-int runProbe() {
-  const auto controller = startWindowlessUIThread();
-  int exitCode = 0;
-  try {
-    margelo::nitro::runtime::JSRuntime runtime([] { nitroWindowsRegisterModules(); });
-    const auto path = std::filesystem::temp_directory_path() / (L"nitro-ui-windows-probe-" + std::to_wstring(GetCurrentProcessId()) + L".js");
-    std::ofstream(path, std::ios::binary) << kProbeScript;
-    const std::string result = runtime.runFile(utf8(path), "nitro-probe.js");
-    std::filesystem::remove(path);
-    line("NITRO_PROBE_RESULT: %s\n", result);
-  } catch (const std::exception& error) {
-    std::fprintf(stderr, "NITRO_JS_ERROR: %s\n", error.what());
-    exitCode = 1;
-  }
-  controller.ShutdownQueueAsync();
-  return exitCode;
-}
-
-#if defined(NITRO_WINDOWS_WIDGETS)
 /** The widget bundle in a runtime of its own: serves the Widgets Board, or draws previews into `previews`. */
 int runWidgets(const std::optional<std::filesystem::path>& previews) {
   const auto controller = startWindowlessUIThread();
@@ -1019,7 +956,7 @@ int runWidgets(const std::optional<std::filesystem::path>& previews) {
             runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
             // The bundle carries the framework it uses. The unit compiled into the executable has React and the views too.
             runtime->setStaticFramework(nullptr);
-            const auto bundle = exeDirectory() / (margelo::nitro::runtime::JSRuntime::hasStaticFramework() ? L"widgets.hbc" : L"widgets.js");
+            const auto bundle = executablePath().parent_path() / (margelo::nitro::runtime::JSRuntime::hasStaticFramework() ? L"widgets.hbc" : L"widgets.js");
             runtime->runFile(utf8(bundle), utf8(bundle.filename()));
           },
       .unload =
@@ -1043,18 +980,6 @@ enum class RuntimeSource {
   /** The installed runtime, found through the bootstrapper: `nitro-ui-windows build` and `run`. */
   Installed,
 };
-
-std::filesystem::path executableDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      return std::filesystem::path(path).parent_path();
-    }
-    path.resize(path.size() * 2);
-  }
-}
 
 constexpr const wchar_t* kRuntimeDll = L"Microsoft.WindowsAppRuntime.dll";
 
@@ -1116,7 +1041,7 @@ int runApp() {
     // Windows version the SDK supports. Self-contained: the copy next to the exe, by its full path. Packaged: by name,
     // from the package graph (the package's own copy, or the framework package's). Neither falls back to the installed
     // runtime: an app that says it carries the runtime and does not is broken, and says so.
-    const auto runtime = executableDirectory() / kRuntimeDll;
+    const auto runtime = executablePath().parent_path() / kRuntimeDll;
     const bool local = source == RuntimeSource::SelfContained;
     if (LoadLibraryExW(local ? runtime.c_str() : kRuntimeDll, nullptr, local ? LOAD_WITH_ALTERED_SEARCH_PATH : 0) == nullptr) {
       const DWORD error = GetLastError();
@@ -1282,13 +1207,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   SetConsoleOutputCP(CP_UTF8);
   SetThreadDescription(GetCurrentThread(), L"Main Thread");
 
-  bool probe = false;
-  for (int index = 1; index < __argc; ++index) {
-    if (std::wstring(__wargv[index]) == L"--probe") {
-      probe = true;
-    }
-  }
-  const int exitCode = probe ? runProbe() : runApp();
+  const int exitCode = runApp();
   std::printf("NITRO_EXIT code=%d undelivered_ui_tasks=%zu\n", exitCode, undeliveredTasks.load());
   std::fflush(stdout);
   return exitCode;

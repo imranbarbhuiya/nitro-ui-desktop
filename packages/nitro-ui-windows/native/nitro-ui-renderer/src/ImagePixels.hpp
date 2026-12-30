@@ -56,9 +56,6 @@ struct Abandoned : std::runtime_error {
   Abandoned() : std::runtime_error("The image decode was abandoned: its JavaScript runtime was torn down.") {}
 };
 
-/** How many decodes waited for memory another decode held (for the self-test). */
-size_t budgetWaits();
-
 /** The decode budget now, for the self-test: bytes reserved, decodes holding a reservation, waiting, and abandoned while they waited. */
 struct BudgetState {
   uint64_t reservedBytes = 0;
@@ -67,6 +64,8 @@ struct BudgetState {
   size_t abandoned = 0;
   /** Decodes that asked the budget for memory so far. */
   size_t asked = 0;
+  /** Decodes that waited for memory another decode held so far. */
+  size_t waits = 0;
   /** Whether a decode (or a loader) made the budget yet, which registers its teardown hook; reading it does not. */
   bool made = false;
 };
@@ -125,9 +124,6 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
 
 /** A JPEG's or TIFF's EXIF orientation (1 to 8), read from its bytes with every offset checked, or 1. */
 uint16_t exifOrientation(const uint8_t* bytes, size_t size);
-
-/** A copy of `bitmap` scaled down to `target`, or `bitmap` itself when it is not larger. */
-Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target);
 
 /** Encodes as PNG, JPEG (quality 0 to 100, on black where transparent) or HEIF (where Windows has an encoder). */
 std::vector<uint8_t> encode(const Pixels& pixels, ImageFormat format, double quality);

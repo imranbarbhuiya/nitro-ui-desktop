@@ -12,7 +12,6 @@
 namespace margelo::nitro::desktop {
 namespace {
 
-using winrt::Windows::System::VirtualKey;
 namespace transfer = winrt::Windows::ApplicationModel::DataTransfer;
 
 constexpr double kIndent = 16;

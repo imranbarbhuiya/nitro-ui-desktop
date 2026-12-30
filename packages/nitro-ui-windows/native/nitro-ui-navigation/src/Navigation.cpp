@@ -1,4 +1,5 @@
 #include "ImagePixels.hpp"
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
@@ -12,7 +13,6 @@
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -23,8 +23,20 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::notify;
+using renderer::subscribe;
 
 // ------------------------------------------------------------------------------------------- Screen
+std::vector<std::shared_ptr<HybridNavigationScreen>> screensIn(const WinView& navigator) {
+  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
+  for (const auto& child : navigator.children()) {
+    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
+      result.push_back(screen);
+    }
+  }
+  return result;
+}
+
 HybridNavigationScreen::HybridNavigationScreen() : WinView(Kind::Container), _viewController(std::make_shared<renderer::HybridViewController>()) {
   // Like a UIKit screen's systemBackground: the content behind a screen follows the light or dark theme.
   setUsesSystemBackground(true);
@@ -551,7 +563,7 @@ void HybridNavigationTabs::recreateItems() {
 
 void HybridNavigationTabs::updateItemColors() {
   auto& state = tabsNative(*_native);
-  const auto current = screens();
+  const auto current = screensIn(*this);
   const auto items = state.bar.Items();
   const auto text = tabTextColor(state.bar);
   const bool custom = !highContrast();
@@ -594,14 +606,7 @@ void HybridNavigationTabs::attachTo(const std::shared_ptr<renderer::HybridViewCo
 void HybridNavigationTabs::removeFromParent() {}
 
 ListenerSubscription HybridNavigationTabs::addOnTabSelectedListener(const Callback<void(double)>& listener) {
-  const int id = _nextListener++;
-  _listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(double)>>> weak = _listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe<ListenerSubscription>(_listeners, _nextListener++, listener);
 }
 
 void HybridNavigationTabs::setSelectedIndex(double selectedIndex) {
@@ -609,18 +614,8 @@ void HybridNavigationTabs::setSelectedIndex(double selectedIndex) {
   applySelection();
 }
 
-std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationTabs::screens() const {
-  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
-  for (const auto& child : children()) {
-    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
-      result.push_back(screen);
-    }
-  }
-  return result;
-}
-
 void HybridNavigationTabs::childrenChanged() {
-  for (const auto& screen : screens()) {
+  for (const auto& screen : screensIn(*this)) {
     screen->controller()->setSize(_contentWidth, _contentHeight);
   }
   rebuildItems();
@@ -646,7 +641,7 @@ void HybridNavigationTabs::rebuildItems() {
   auto& state = tabsNative(*_native);
   _programmaticUpdates++;
   auto items = state.bar.Items();
-  const auto current = screens();
+  const auto current = screensIn(*this);
   // Keep the existing items (and so the bar's selection) when only labels changed.
   while (items.Size() > current.size()) {
     items.RemoveAtEnd();
@@ -680,7 +675,7 @@ void HybridNavigationTabs::rebuildItems() {
 
 void HybridNavigationTabs::applySelection() {
   auto& state = tabsNative(*_native);
-  const auto current = screens();
+  const auto current = screensIn(*this);
   const auto selected = static_cast<size_t>(_selectedIndex < 0 ? 0 : _selectedIndex);
   for (size_t index = 0; index < current.size(); ++index) {
     current[index]->setShown(index == selected);
@@ -700,7 +695,7 @@ void HybridNavigationTabs::applySelection() {
 void HybridNavigationTabs::contentSizeChanged(double width, double height) {
   _contentWidth = width;
   _contentHeight = height;
-  for (const auto& screen : screens()) {
+  for (const auto& screen : screensIn(*this)) {
     screen->controller()->setSize(width, height);
   }
 }
@@ -750,14 +745,7 @@ void HybridNavigationTabs::selectTabAsUser(size_t index) {
 }
 
 void HybridNavigationTabs::tabSelected(size_t index) {
-  auto listeners = *_listeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(static_cast<double>(index));
-    } catch (...) {
-      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-    }
-  }
+  notify(_listeners, static_cast<double>(index));
 }
 
 } // namespace margelo::nitro::navigation

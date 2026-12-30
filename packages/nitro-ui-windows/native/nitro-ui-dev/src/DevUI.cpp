@@ -4,7 +4,6 @@
 #include "DevInternal.hpp"
 
 #include "OverlayLayers.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 
@@ -100,19 +99,6 @@ UIState& state() {
   return *shared;
 }
 
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
-template <typename Function>
-void guarded(Function&& function) {
-  try {
-    function();
-  } catch (...) {
-    report();
-  }
-}
-
 bool keyDown(int key) {
   return (GetKeyState(key) & 0x8000) != 0;
 }
@@ -149,7 +135,6 @@ void onShortcut(const mux::Input::KeyRoutedEventArgs& args) {
   }
   if (control && !alt && !shift && key == VirtualKey::R) {
     args.Handled(true);
-    ui::hideMenu();
     triggerReload();
   } else if (control && !alt && key == VirtualKey::D) {
     args.Handled(true);
@@ -204,19 +189,6 @@ void detachSurface(Surface& surface) {
   surface.layer = nullptr;
 }
 
-double windowScale(HWND hwnd) {
-  const UINT dpi = hwnd == nullptr ? 96 : GetDpiForWindow(hwnd);
-  return dpi == 0 ? 1.0 : dpi / 96.0;
-}
-
-HWND windowHandle(const mux::Window& window) {
-  HWND hwnd = nullptr;
-  if (auto native = window.try_as<IWindowNative>()) {
-    native->get_WindowHandle(&hwnd);
-  }
-  return hwnd;
-}
-
 void renderLauncherPanel();
 
 void onLauncherClosed() {
@@ -268,8 +240,7 @@ LauncherWindow& launcherWindow() {
   attachSurface(created.surface, created.root);
   created.closed = created.window.Closed(winrt::auto_revoke, [](auto&&, auto&&) { guarded([] { onLauncherClosed(); }); });
   // 520 x 440 points, centred in the work area of the display the app is on.
-  const HWND hwnd = windowHandle(created.window);
-  const double scale = windowScale(hwnd);
+  const double scale = GetDpiForWindow(renderer::windowHandle(created.window)) / 96.0;
   auto appWindow = created.window.AppWindow();
   const winrt::Windows::Graphics::SizeInt32 size{static_cast<int32_t>(520 * scale), static_cast<int32_t>(440 * scale)};
   appWindow.Resize(size);
@@ -307,10 +278,6 @@ mux::Style accentStyle() {
   } catch (...) {
     return nullptr;
   }
-}
-
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
 }
 
 /**
@@ -626,19 +593,13 @@ void drawMenu() {
     stack.Children().Append(button);
     return button;
   };
-  auto reload = add(L"Reload app (Ctrl+R)", [] {
-    ui::hideMenu();
-    triggerReload();
-  });
+  auto reload = add(L"Reload app (Ctrl+R)", [] { triggerReload(); });
   add(L"Change dev server… (Ctrl+Shift+D)", [] { ui::switchServer(); });
   add(
       L"Copy server URL",
       [] {
         const auto session = currentSession();
         ui::hideMenu();
-        if (!session.has_value()) {
-          return;
-        }
         winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
         package.SetText(winrt::to_hstring(session->serverURL));
         winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
@@ -707,15 +668,7 @@ winrt::weak_ref<mux::DependencyObject> appFocus() {
 }
 
 bool hasFocusWithin(const mux::UIElement& element) {
-  if (element == nullptr) {
-    return false;
-  }
-  for (auto node = focusedElement(); node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == element) {
-      return true;
-    }
-  }
-  return false;
+  return renderer::within(focusedElement(), element);
 }
 
 void restoreFocus(const winrt::weak_ref<mux::DependencyObject>& element) {
@@ -792,9 +745,6 @@ void onLayerChanged(std::function<void()> redraw) {
 
 void shutdown() {
   auto& s = state();
-  if (s.shutDown) {
-    return;
-  }
   s.shutDown = true;
   for (auto& timer : s.timers) {
     timer.Stop();
@@ -905,16 +855,10 @@ void dropLoading() {
   s.loading = nullptr;
   s.loadingShown = false;
   s.reloadMode = false;
-  // The launcher window showLoading may still open (after 400 ms) does not.
-  ++s.loadingGeneration;
 }
 
 void hideLoading() {
-  auto& s = state();
-  removeElement(s.loading);
-  s.loading = nullptr;
-  s.loadingShown = false;
-  s.reloadMode = false;
+  dropLoading();
   renderLauncherPanel();
   errors::present();
 }
@@ -942,14 +886,6 @@ void hideToast() {
   s.toast = nullptr;
   s.toastShown = false;
   s.toastPress = nullptr;
-}
-
-bool toastVisible() {
-  return state().toastShown;
-}
-
-std::wstring toastText() {
-  return state().toastShown ? state().toastMessage : std::wstring();
 }
 
 void setSwitchServerHandler(std::optional<Callback<void()>> handler) {
@@ -1008,8 +944,7 @@ void switchServer() {
   }
   // No dev client to ask (a reload is on its way): the native list. What it picks loads directly; a reload through the
   // client would load the client's own server, as the next runtime's client may have its handler set by then.
-  launcher::show([](const std::string& url) { loadFrom(url); },
-                 hasAppWindow() ? std::function<void()>([] {}) : nullptr, false);
+  launcher::show(loadFrom, hasAppWindow() ? std::function<void()>([] {}) : nullptr, false);
 }
 
 LauncherProbe launcherProbe() {
@@ -1019,10 +954,8 @@ LauncherProbe launcherProbe() {
   if (!s.launcherWindow.has_value()) {
     return probe;
   }
-  probe.open = true;
   const auto& picker = s.launcherWindow->picker;
   if (picker.has_value()) {
-    probe.fieldShown = true;
     probe.fieldText = std::wstring(picker->box.Text());
     probe.errorText = std::wstring(picker->error.Text());
     const auto root = picker->box.XamlRoot();
@@ -1069,11 +1002,11 @@ void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs) {
   present();
 }
 
-void showWithError(const std::wstring& message, const std::string& attemptedURL, OpenHandler onOpen) {
+void showWithError(const std::wstring& message, const std::string& attemptedURL) {
   auto& s = state().launcher;
   s.errorMessage = message;
   s.attemptedURL = attemptedURL;
-  s.onOpen = std::move(onOpen);
+  s.onOpen = loadFrom;
   s.onClose = nullptr;
   s.fromJs = false;
   present();
@@ -1119,10 +1052,7 @@ void releaseJsCallbacks() {
     if (s.launcher.picking) {
       hide();
     }
-    s.launcher.onOpen = nullptr;
-    s.launcher.onClose = nullptr;
   }
-  s.onSwitchServer.reset();
   // The toast's action may be a JS callback.
   s.toastPress = nullptr;
 }

@@ -1,5 +1,6 @@
 #pragma once
-// The dev tools' shared state and UI. Everything here runs on the UI thread (which is also the JS thread).
+// The dev tools' shared state and UI. Everything here runs on the UI thread (which is also the JS thread), but `isTestRun`
+// and `savedBundleDirectory`, which the workers call too.
 
 #include "DevHost.hpp"
 #include <NitroModules/Callback.hpp>
@@ -10,6 +11,22 @@
 #include <vector>
 
 namespace margelo::nitro::dev {
+
+using renderer::report;
+
+/** Runs `function` from a XAML or timer callback, which no exception may leave. */
+template <typename Function>
+void guarded(Function&& function) {
+  try {
+    function();
+  } catch (...) {
+    report();
+  }
+}
+
+inline std::wstring wide(const std::string& text) {
+  return std::wstring(winrt::to_hstring(text));
+}
 
 /** The server the current runtime loaded from. */
 struct Session {
@@ -48,8 +65,6 @@ uint64_t loadsStarted();
 bool loadInFlight();
 /** The app's name for dev window titles. */
 std::wstring appName();
-/** Whether a runtime currently runs. */
-bool hasRuntime();
 /** Quits the app, as closing its only window does. */
 void quitApp();
 /** Registers the dev UI's pieces with `ui::onLayerChanged` (DevUI.cpp, DevErrors.cpp). Once. */
@@ -121,8 +136,6 @@ bool isReloading();
 // Toast
 void showToast(const std::wstring& message, const std::string& symbol, std::function<void()> onPress);
 void hideToast();
-bool toastVisible();
-std::wstring toastText();
 
 // Dev menu
 void setSwitchServerHandler(std::optional<Callback<void()>> handler);
@@ -135,9 +148,7 @@ void switchServer();
 
 /** The launcher window as the dev loop test sees it: how often it was activated, and its server field. */
 struct LauncherProbe {
-  bool open = false;
   uint64_t activations = 0;
-  bool fieldShown = false;
   bool fieldFocused = false;
   std::wstring fieldText;
   std::wstring errorText;
@@ -152,8 +163,8 @@ namespace launcher {
  one); otherwise shows the server list until one is picked. `onClose` adds a Close button.
  */
 void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs);
-/** Shows the server list with an error, as after a failed load. */
-void showWithError(const std::wstring& message, const std::string& attemptedURL, OpenHandler onOpen);
+/** Shows the server list with an error, as after a failed load. The server picked is loaded. */
+void showWithError(const std::wstring& message, const std::string& attemptedURL);
 /** Hides the server list (the launcher window closes when the root window shows the app). */
 void hide();
 bool visible();
@@ -171,8 +182,6 @@ bool hasReloadHandler();
 void callReloadHandler();
 void configure(const std::string& serverURL);
 void show(const std::string& message, const std::string& title);
-/** Shows a script that failed to run at once, as a full sheet. */
-void showLoadError(const std::string& message, const std::string& title);
 void showBuildError(const std::string& message, const std::string& title);
 void hideBuildError();
 void hide();

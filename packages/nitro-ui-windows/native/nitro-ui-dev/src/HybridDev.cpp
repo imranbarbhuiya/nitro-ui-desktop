@@ -14,10 +14,6 @@ namespace margelo::nitro::dev {
 
 namespace {
 
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
-}
-
 const Session& session(const char* method) {
   const auto& current = currentSession();
   if (!current.has_value()) {

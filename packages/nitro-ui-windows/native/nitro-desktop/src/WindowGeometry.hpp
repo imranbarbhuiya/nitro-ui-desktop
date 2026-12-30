@@ -1,13 +1,21 @@
 #pragma once
 
+#include <NitroDesktop/DisplayInfo.hpp>
 #include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroDesktop/WindowFrame.hpp>
 #include <windows.h>
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace margelo::nitro::desktop {
+
+/**
+ The scale of the display `x` and `y`, in points, are on. getScreens expresses each monitor's coordinates at its own DPI:
+ where point ranges overlap, the `current` display scale wins, so setFrame(getFrame()) does not jump to a different monitor.
+ */
+double targetScale(const std::vector<DisplayInfo>& screens, double x, double y, double current);
 
 /** Content sizes and outer top-left positions in points. The HWND belongs to the window. */
 class WindowGeometry {

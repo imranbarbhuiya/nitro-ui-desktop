@@ -15,6 +15,7 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 namespace primitives = mux::Controls::Primitives;
 namespace peers = mux::Automation::Peers;
+using renderer::templatePart;
 
 /** The XAML of one control. Subclasses add their parts and event revokers. */
 struct ControlParts {
@@ -106,9 +107,6 @@ ThemeColors subtleButton();
 ThemeColors accentButton();
 /** Makes a control look up its theme resources again, which WinUI does only when the theme changes. */
 void refreshThemeResources(const mux::FrameworkElement& element);
-
-/** The part of a control's template with this name, or nullptr before its template is applied. */
-mux::DependencyObject templatePart(const mux::DependencyObject& parent, std::wstring_view name);
 
 /** A JS number as an index below `count`, or nullopt. */
 std::optional<size_t> indexFrom(double value, size_t count);

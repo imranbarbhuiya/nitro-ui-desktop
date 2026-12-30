@@ -42,7 +42,7 @@ std::optional<std::string> serverURL(const std::string& input);
 std::string redactedServerURL(const std::string& input);
 /** `input` without what `redactedServerURL` hides: for the launcher's address box (its host and port, after a host). */
 std::string serverURLWithoutUserInfo(const std::string& input);
-/** `serverURL` + `/` + `path`, without doubling the slash. */
+/** `serverURL` + `/` + `path`, for an address `serverURL` returned (no trailing slash) and a path without a leading one. */
 std::string joinURL(const std::string& serverURL, const std::string& path);
 
 /** Ends the requests made with it: a newer load superseded the one they were for. Any thread. */
@@ -50,7 +50,7 @@ class Cancellation {
 public:
   void cancel();
   bool cancelled() const;
-  /** Runs `abort` when cancelled (at once if it already is). False then: the request must not start. */
+  /** Runs `abort` when cancelled. False, without running it, if it already is: the request must not start. */
   bool onCancel(std::function<void()> abort);
 
 private:

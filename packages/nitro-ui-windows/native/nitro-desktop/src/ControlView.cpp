@@ -96,11 +96,7 @@ void ControlView::proposeInEvent(const std::function<void()>& send, const std::f
   propose(send, [] {});
   _reporting = false;
   windows::enqueueOnUIThread([owner = _owner, show] {
-    try {
-      if (const auto self = owner->lock()) show(*self);
-    } catch (...) {
-      reportError();
-    }
+    if (const auto self = owner->lock()) show(*self);
   });
 }
 
@@ -337,16 +333,6 @@ mux::Style themeStyle(const wchar_t* targetType, std::initializer_list<std::pair
     xaml += std::wstring(L"<Setter Property=\"") + property + L"\" Value=\"{ThemeResource " + brush + L"}\"/>";
   }
   return mux::Markup::XamlReader::Load(xaml + L"</Style>").as<mux::Style>();
-}
-
-mux::DependencyObject templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto element = child.try_as<mux::FrameworkElement>(); element && element.Name() == name) return child;
-    if (const auto found = templatePart(child, name)) return found;
-  }
-  return nullptr;
 }
 
 std::optional<size_t> indexFrom(double value, size_t count) {

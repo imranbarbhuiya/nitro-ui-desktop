@@ -122,53 +122,20 @@ namespace detail {
     return text;
   }
 
-  /** The parts WinHTTP needs of an http or https URL; nullopt for anything else. */
+  /** `crackUrl` with the origin to compare a redirect with; nullopt for a URL with credentials too. */
   std::optional<ParsedUrl> parseUrl(const std::wstring& url) {
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof(parts);
-    parts.dwSchemeLength = static_cast<DWORD>(-1);
-    parts.dwHostNameLength = static_cast<DWORD>(-1);
-    parts.dwUrlPathLength = static_cast<DWORD>(-1);
-    parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-    parts.dwUserNameLength = static_cast<DWORD>(-1);
-    parts.dwPasswordLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts)) {
+    auto parts = crackUrl(url);
+    // Credentials in a URL are refused (see HybridNetworking::fetch).
+    if (!parts.has_value() || parts->hasCredentials) {
       return std::nullopt;
-    }
-    if (parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS) {
-      return std::nullopt;
-    }
-    if (parts.dwUserNameLength > 0 || parts.dwPasswordLength > 0) {
-      return std::nullopt;  // credentials in a URL are refused (see HybridNetworking::fetch)
     }
     ParsedUrl result;
-    result.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    result.secure = parts->secure;
     result.origin.scheme = result.secure ? L"https" : L"http";
-    result.origin.host = lowercaseWide(std::wstring(parts.lpszHostName, parts.dwHostNameLength));
-    result.origin.port = parts.nPort;
-    result.pathAndQuery = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    if (result.pathAndQuery.empty()) {
-      result.pathAndQuery = L"/";
-    }
-    // A fragment never goes to the server.
-    if (const auto hash = result.pathAndQuery.find(L'#'); hash != std::wstring::npos) {
-      result.pathAndQuery.resize(hash);
-    }
+    result.origin.host = lowercaseWide(std::move(parts->host));
+    result.origin.port = parts->port;
+    result.pathAndQuery = std::move(parts->pathAndQuery);
     return result;
-  }
-
-  std::optional<std::wstring> queryString(HINTERNET request, DWORD info) {
-    DWORD size = 0;
-    WinHttpQueryHeaders(request, info, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
-      return std::nullopt;
-    }
-    std::wstring value(size / sizeof(wchar_t), L'\0');
-    if (!WinHttpQueryHeaders(request, info, WINHTTP_HEADER_NAME_BY_INDEX, value.data(), &size, WINHTTP_NO_HEADER_INDEX)) {
-      return std::nullopt;
-    }
-    value.resize(size / sizeof(wchar_t));
-    return value;
   }
 
   /** The response's header fields in arrival order, names lowercased: each Set-Cookie line is its own entry. */
@@ -846,15 +813,7 @@ namespace detail {
     }
     size_t start = body.size() >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF ? 3 : 0;
     // Invalid UTF-8 becomes U+FFFD, as TextDecoder does.
-    const auto* bytes = reinterpret_cast<const char*>(body.data()) + start;
-    const int count = static_cast<int>(body.size() - start);
-    if (count == 0) {
-      return {};
-    }
-    const int length = MultiByteToWideChar(CP_UTF8, 0, bytes, count, nullptr, 0);
-    std::wstring wide(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, bytes, count, wide.data(), length);
-    return narrow(wide);
+    return narrow(widen({reinterpret_cast<const char*>(body.data()) + start, body.size() - start}));
   }
 
 } // namespace detail
@@ -866,17 +825,11 @@ Promise<std::shared_ptr<HybridResponseSpec>> HybridNetworking::fetch(const std::
                                                                      const std::optional<std::shared_ptr<HybridFetchCancellationSpec>>& cancellation) {
   using Result = Promise<std::shared_ptr<HybridResponseSpec>>;
   const auto normalized = detail::normalizeUrl(url);
-  const std::wstring wideUrl = detail::widen(normalized.value_or(std::string()));
-  URL_COMPONENTS components{};
-  components.dwStructSize = sizeof(components);
-  components.dwSchemeLength = static_cast<DWORD>(-1);
-  components.dwHostNameLength = static_cast<DWORD>(-1);
-  components.dwUserNameLength = static_cast<DWORD>(-1);
-  components.dwPasswordLength = static_cast<DWORD>(-1);
-  if (!normalized.has_value() || !WinHttpCrackUrl(wideUrl.c_str(), static_cast<DWORD>(wideUrl.size()), 0, &components)) {
+  const auto parts = normalized.has_value() ? detail::crackUrl(detail::widen(*normalized)) : std::nullopt;
+  if (!parts.has_value()) {
     return Result::rejected(detail::failure("Invalid URL: \"" + url + "\""));
   }
-  if (components.dwUserNameLength > 0 || components.dwPasswordLength > 0) {
+  if (parts->hasCredentials) {
     // As the fetch standard does: credentials go in an Authorization header, never in a URL (or Response.url).
     return Result::rejected(detail::failure("Invalid URL: URLs with credentials are not supported."));
   }
@@ -1043,75 +996,52 @@ bool HybridResponse::getBodyUsed() {
   return _task->bodyUsed();
 }
 
-Promise<ArrayBuffer> HybridResponse::arrayBuffer() {
-  auto promise = Promise<ArrayBuffer>::pending();
-  // The reader keeps this response alive: dropping it while a read is pending must not cancel the download.
-  auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
-  _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
+namespace {
+/** The whole body of `response`, as what `convert` makes of its bytes. */
+template <typename T, typename Convert>
+Promise<T> readAs(FetchTask& task, std::shared_ptr<HybridObject> response, Convert convert) {
+  auto promise = Promise<T>::pending();
+  // The reader keeps the response alive: dropping it while a read is pending must not cancel the download.
+  task.readWhole([promise, response = std::move(response), convert = std::move(convert)](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
       return;
     }
-    // The copy can fail (out of memory): the read rejects instead of staying pending, as `finish()` already handed it off.
-    std::optional<ArrayBuffer> buffer;
+    // The conversion can fail (out of memory): the read rejects instead of staying pending, as `finish()` already handed it off.
+    std::optional<T> value;
     try {
-      buffer = ArrayBuffer::copy(*body);
+      value = convert(*body);
     } catch (...) {
       promise.reject(std::current_exception());
       return;
     }
-    promise.resolve(std::move(*buffer));
+    promise.resolve(std::move(*value));
   });
   return promise;
 }
+} // namespace
+
+Promise<ArrayBuffer> HybridResponse::arrayBuffer() {
+  return readAs<ArrayBuffer>(*_task, shared_from_this(), [](const std::vector<uint8_t>& bytes) { return ArrayBuffer::copy(bytes); });
+}
 
 Promise<std::string> HybridResponse::text() {
-  auto promise = Promise<std::string>::pending();
-  auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
   std::string contentType;
   for (const auto& entry : _task->response.entries) {
     if (entry.name == "content-type") {
       contentType = entry.value;
     }
   }
-  _task->readWhole([promise, self, contentType](const std::exception_ptr& error, const FetchTask::Body& body) {
-    if (error != nullptr) {
-      promise.reject(std::exception_ptr(error));
-      return;
-    }
-    std::string text;
-    try {
-      text = detail::decodeText(*body, contentType);
-    } catch (...) {
-      promise.reject(std::current_exception());
-      return;
-    }
-    promise.resolve(std::move(text));
-  });
-  return promise;
+  return readAs<std::string>(*_task, shared_from_this(),
+                             [contentType](const std::vector<uint8_t>& bytes) { return detail::decodeText(bytes, contentType); });
 }
 
 Promise<AnyJSON> HybridResponse::json() {
-  auto promise = Promise<AnyJSON>::pending();
-  auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
-  _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
-    if (error != nullptr) {
-      promise.reject(std::exception_ptr(error));
-      return;
-    }
+  return readAs<AnyJSON>(*_task, shared_from_this(), [](const std::vector<uint8_t>& bytes) {
     // UTF-8, skipping a leading BOM; JSON.parse runs when the value reaches JS, and its error rejects there.
-    const auto& bytes = *body;
     const size_t start = bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-    std::optional<AnyJSON> json;
-    try {
-      json = AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())};
-    } catch (...) {
-      promise.reject(std::current_exception());
-      return;
-    }
-    promise.resolve(std::move(*json));
+    return AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())};
   });
-  return promise;
 }
 
 Promise<std::optional<ArrayBuffer>> HybridResponse::readBodyChunk() {

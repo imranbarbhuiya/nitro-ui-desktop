@@ -50,6 +50,19 @@ bool ancestorScrolls(const mux::DependencyObject& element, bool horizontal) {
   return false;
 }
 
+/** The scroll views and lists inside `element` follow again: whether `element` scrolls along an axis changed. */
+void followDescendants(const mux::DependencyObject& element) {
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(element);
+  for (int32_t index = 0; index < count; ++index) {
+    const auto child = mux::Media::VisualTreeHelper::GetChild(element, index);
+    if (const auto viewer = child.try_as<controls::ScrollViewer>(); viewer != nullptr && isScrollView(viewer)) {
+      followContent(viewer);  // follows its own descendants if it changed
+    } else {
+      followDescendants(child);
+    }
+  }
+}
+
 } // namespace
 
 void markListContent(const controls::Canvas& content) {
@@ -69,18 +82,6 @@ void focusScrollerOnPress(const controls::ScrollViewer& viewer, const mux::Input
     }
   }
   viewer.Focus(mux::FocusState::Pointer);
-}
-
-void followDescendants(const mux::DependencyObject& element) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(element);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(element, index);
-    if (const auto viewer = child.try_as<controls::ScrollViewer>(); viewer != nullptr && isScrollView(viewer)) {
-      followContent(viewer);  // follows its own descendants if it changed
-    } else {
-      followDescendants(child);
-    }
-  }
 }
 
 /**
@@ -131,7 +132,7 @@ HybridScrollView::HybridScrollView() : WinView(Kind::Scroll) {
     }
   });
   followContent(scroller);
-  // A tab stop, so the keyboard (arrows, Page Up/Down, Home/End, Space) scrolls it once it has focus.
+  // A tab stop, so the keyboard (arrows, Page Up/Down, Home/End) scrolls it once it has focus.
   scroller.IsTabStop(true);
   // Hit-testable everywhere, so the wheel and touch pan it over empty space between children too.
   scroller.Background(mux::Media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));

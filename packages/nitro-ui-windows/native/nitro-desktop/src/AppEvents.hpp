@@ -7,6 +7,7 @@
 #include <deque>
 #include <exception>
 #include <map>
+#include <memory>
 #include <utility>
 
 namespace margelo::nitro::desktop::app {
@@ -14,29 +15,33 @@ namespace margelo::nitro::desktop::app {
 void observeLifecycle();
 void observeActivations();
 
-// UI-thread only. Listener lists outlive individual runtimes, their callbacks do not.
-template <class Argument>
+// UI-thread only. The lists of the app outlive individual runtimes, their callbacks do not. A window's list can go before
+// a subscription to it does.
+template <class... Args>
 class Listeners {
-  using Listener = Callback<void(Argument)>;
-  std::map<uint64_t, Listener> callbacks;
+  using Listener = Callback<void(Args...)>;
+  using Entries = std::map<uint64_t, Listener>;
+  std::shared_ptr<Entries> callbacks = std::make_shared<Entries>();
   uint64_t nextId = 0;
 
 public:
   DesktopSubscription add(const Listener& callback) {
     const auto id = ++nextId;
-    callbacks.emplace(id, callback);
-    return DesktopSubscription(Callback<void()>::make([this, id] { callbacks.erase(id); }));
+    callbacks->emplace(id, callback);
+    return DesktopSubscription(Callback<void()>::make([weak = std::weak_ptr(callbacks), id] {
+      if (const auto listeners = weak.lock()) listeners->erase(id);
+    }));
   }
 
-  void clear() { callbacks.clear(); }
-  bool empty() const { return callbacks.empty(); }
+  void clear() { callbacks->clear(); }
+  bool empty() const { return callbacks->empty(); }
 
-  void emit(Argument value) const {
-    // A listener may remove itself or add another listener.
-    const auto snapshot = callbacks;
+  void emit(Args... args) const {
+    // Snapshot in registration order. A callback can remove itself, add another one or destroy the window.
+    const auto snapshot = *callbacks;
     for (const auto& [id, callback] : snapshot) {
       try {
-        callback.callSync(value);
+        callback.callSync(args...);
       } catch (...) {
         nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }

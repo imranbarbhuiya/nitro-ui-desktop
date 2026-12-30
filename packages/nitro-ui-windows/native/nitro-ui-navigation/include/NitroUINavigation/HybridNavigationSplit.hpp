@@ -128,7 +128,6 @@ protected:
   void themeChanged() override;
 
 private:
-  std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
   /** The routes, the sidebar first, without the ones popped natively that React has not removed yet. */
   std::vector<std::shared_ptr<HybridNavigationScreen>> routes() const;
   void scheduleUpdate();
@@ -156,7 +155,6 @@ private:
   void moveSidebarFocus(const SidebarFocus& before);
   void reportDisplayMode();
   void inspectorClosedByUser();
-  void notifyPop(size_t count);
   /** How the sidebar shows when it shows: beside the detail, over it, or beside it with the detail moved over (not narrowed). */
   enum class SidebarPlacement { Beside, Over, Displacing };
   SidebarPlacement sidebarPlacement() const;

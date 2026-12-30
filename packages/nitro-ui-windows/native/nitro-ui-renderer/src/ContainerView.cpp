@@ -4,7 +4,6 @@
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -212,10 +211,6 @@ namespace {
       uint32_t y = 0;
       for (size_t row = 0; row < heights.size(); ++row) {
         const uint32_t from = pieces->rows[row].pixels;
-        if (from == 0) {
-          y += heights[row];
-          continue;
-        }
         for (uint32_t line = 0; line < heights[row]; ++line, ++y) {
           // A stretch's rows (columns) are all the same: which one is copied does not matter.
           const uint32_t sourceLine = std::min(from - 1, static_cast<uint32_t>(static_cast<uint64_t>(line) * from / heights[row]));
@@ -522,13 +517,7 @@ void HybridContainerView::installShadowContent() {
   // before it adds its children. A focused descendant gets its focus back.
   const auto root = outer.XamlRoot();
   const auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::UIElement>();
-  bool focusInside = false;
-  for (mux::DependencyObject node = focused; node != nullptr; node = media::VisualTreeHelper::GetParent(node)) {
-    if (node == outer) {
-      focusInside = true;
-      break;
-    }
-  }
+  const bool focusInside = within(focused, outer);
   const auto focusState = focusInside ? focused.FocusState() : mux::FocusState::Unfocused;
   std::vector<mux::UIElement> children;
   for (const auto& child : outer.Children()) {
@@ -603,9 +592,6 @@ void HybridContainerView::transformChanged() {
 
 void HybridContainerView::drawShadows() {
   auto* state = shadowContent(native());
-  if (state == nullptr) {
-    return;
-  }
   const auto plan = shadowPlan();
   if (state->drawn && !_shadowsDirty && state->drawnFor == plan) {
     placeShadows();
@@ -671,9 +657,6 @@ void HybridContainerView::drawShadows() {
 
 void HybridContainerView::placeShadows() {
   auto* state = shadowContent(native());
-  if (state == nullptr) {
-    return;
-  }
   const double dw = state->drawnFor.has_value() ? frame().width - state->drawnFor->width : 0;
   const double dh = state->drawnFor.has_value() ? frame().height - state->drawnFor->height : 0;
   // Transformed, or until it has not been for kSettle, the shadow shows as one image; while the size keeps changing (a

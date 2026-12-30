@@ -1,26 +1,18 @@
 #include "MappedFileBuffer.hpp"
+#include <NitroWindows/Utf8.hpp>
 #include <system_error>
 #include <windows.h>
 
 namespace margelo::nitro::runtime {
 
 namespace {
-  std::wstring widen(const std::string& text) {
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
-    std::wstring result(static_cast<size_t>(length > 0 ? length - 1 : 0), L'\0');
-    if (length > 1) {
-      MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, result.data(), length);
-    }
-    return result;
-  }
-
   [[noreturn]] void fail(DWORD error, const char* what, const std::string& path) {
     throw std::system_error(static_cast<int>(error), std::system_category(), std::string(what) + " " + path);
   }
 } // namespace
 
 MappedFileBuffer::MappedFileBuffer(const std::string& utf8Path) {
-  HANDLE file = CreateFileW(widen(utf8Path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+  HANDLE file = CreateFileW(windows::widen(utf8Path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
     fail(GetLastError(), "Could not open", utf8Path);

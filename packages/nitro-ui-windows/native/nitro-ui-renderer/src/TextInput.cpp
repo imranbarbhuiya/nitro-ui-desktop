@@ -1,5 +1,5 @@
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridKeyboard.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
@@ -12,6 +12,20 @@
 namespace margelo::nitro::renderer {
 
 namespace controls = mux::Controls;
+
+mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
+  for (int32_t index = 0; index < count; ++index) {
+    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
+    if (const auto element = child.try_as<mux::FrameworkElement>(); element != nullptr && element.Name() == name) {
+      return element;
+    }
+    if (auto found = templatePart(child, name)) {
+      return found;
+    }
+  }
+  return nullptr;
+}
 
 namespace {
 
@@ -39,34 +53,12 @@ std::string normalized(std::string text) {
  Centers a single-line TextBox's text and placeholder in a field taller than one line, as UITextField does. The TextBox
  template ignores VerticalContentAlignment, so this sets the template parts themselves once they exist.
  */
-void centerTextParts(const mux::DependencyObject& parent) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto element = child.try_as<mux::FrameworkElement>()) {
-      const auto name = element.Name();
-      if (name == L"ContentElement" || name == L"PlaceholderTextContentPresenter") {
-        element.VerticalAlignment(mux::VerticalAlignment::Center);
-        continue;
-      }
-    }
-    centerTextParts(child);
-  }
-}
-
-/** The template part of a TextBox with this name, once its template is applied; null before. */
-mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto element = child.try_as<mux::FrameworkElement>(); element != nullptr && element.Name() == name) {
-      return element;
-    }
-    if (auto found = templatePart(child, name)) {
-      return found;
+void centerTextParts(const mux::DependencyObject& box) {
+  for (const wchar_t* name : {L"ContentElement", L"PlaceholderTextContentPresenter"}) {
+    if (const auto part = templatePart(box, name)) {
+      part.VerticalAlignment(mux::VerticalAlignment::Center);
     }
   }
-  return nullptr;
 }
 
 /**
@@ -84,21 +76,6 @@ void placeholderOnOneLine(const controls::TextBox& box) {
   }
 }
 
-/** The TextBox's scroll area (template part ContentElement), once its template is applied; null before. */
-controls::ScrollViewer contentElement(const mux::DependencyObject& parent) {
-  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
-  for (int32_t index = 0; index < count; ++index) {
-    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
-    if (const auto scroller = child.try_as<controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
-      return scroller;
-    }
-    if (auto found = contentElement(child)) {
-      return found;
-    }
-  }
-  return nullptr;
-}
-
 /** The TextBox's text as JS sees it: the TextBox stores each line break as `\r`. */
 std::string fromBox(const winrt::hstring& text) {
   auto utf8 = toUtf8(text);
@@ -108,10 +85,6 @@ std::string fromBox(const winrt::hstring& text) {
 
 int32_t utf16Length(const std::string& text) {
   return static_cast<int32_t>(toHString(text).size());
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 /** The TextBox's event registrations, released with the rest of the XAML on the UI thread. */
@@ -375,14 +348,7 @@ bool HybridTextInput::blur() {
 template <typename T>
 ListenerSubscription HybridTextInput::addListener(const Listeners<T>& listeners, const T& listener) {
   attachHandlers();
-  const int id = _nextListener++;
-  listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, T>> weak = listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto map = weak.lock()) {
-      map->erase(id);
-    }
-  }));
+  return subscribe(listeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridTextInput::addOnTextChangedListener(const ChangeListener& listener) {
@@ -399,15 +365,7 @@ void HybridTextInput::emitText() {
   const auto change = snapshot();
   _knownSelection = change.selectedTextRange;
   _knownMarked = change.markedTextRange;
-  // Copied: a listener may add or remove listeners, or drop this view.
-  auto listeners = *_textListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(change);
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_textListeners, change);
 }
 
 void HybridTextInput::emitSelection() {
@@ -420,27 +378,13 @@ void HybridTextInput::emitSelection() {
   }
   _knownSelection = change.selectedTextRange;
   _knownMarked = change.markedTextRange;
-  auto listeners = *_selectionListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync(change);
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_selectionListeners, change);
 }
 
 void HybridTextInput::contentSizeChanged() {
   // NitroUI 0.6 lays an input out from native code: JS no longer asks for a pass when its listeners fire.
   invalidateLayout();
-  auto listeners = *_layoutListeners;
-  for (auto& [id, listener] : listeners) {
-    try {
-      listener.callSync();
-    } catch (...) {
-      report();
-    }
-  }
+  notify(_layoutListeners);
 }
 
 // ------------------------------------------------------------------------------------------- native edits
@@ -503,7 +447,7 @@ void HybridTextInput::attachHandlers() {
       if (watched == nullptr || watched->content != nullptr) {
         return;
       }
-      watched->content = contentElement(box);
+      watched->content = templatePart(box, L"ContentElement").try_as<controls::ScrollViewer>();
       if (auto input = self(); input != nullptr && watched->content != nullptr) {
         input->holdHeightToFrame();
       }

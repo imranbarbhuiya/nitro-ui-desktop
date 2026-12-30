@@ -3,6 +3,7 @@
 #include "NativeElement.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/ThreadPool.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridImage.hpp>
 #include <NitroUIRenderer/HybridImageLoader.hpp>
@@ -34,14 +35,6 @@ std::atomic<size_t> abandonedCount{0};
 std::atomic<size_t> failPutsForTesting{0};
 
 using SharedBitmap = std::shared_ptr<const images::Bitmap>;
-
-bool onUIThread() {
-  return GetCurrentThreadId() == windows::uiThreadId();
-}
-
-double displayScale() {
-  return WinContext::scale() > 0 ? WinContext::scale() : 1.0;
-}
 
 void report(const std::exception_ptr& error) {
   nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, error);
@@ -81,7 +74,7 @@ LoadedSource loaded(const HybridImageLoader::Source& source) {
 SharedBitmap decodeSource(const std::shared_ptr<const std::vector<uint8_t>>& bytes, const std::string& resourceName,
                           const std::optional<images::DecodeTarget>& target, double scale, uint64_t generation) {
   decodeCount++;
-  if (onUIThread()) {
+  if (ThreadUtils::isUIThread()) {
     decodeOnUIThreadCount++;
   }
   if (bytes != nullptr) {
@@ -199,7 +192,7 @@ namespace {
  */
 struct Job {
   Promise<SharedBitmap> result;
-  std::function<void(const SharedBitmap&, const std::exception_ptr&)> settled;
+  std::function<void(const SharedBitmap&)> settled;
 };
 
 /** UI thread. */
@@ -236,7 +229,7 @@ void settle(uint64_t id, const SharedBitmap& bitmap, const std::exception_ptr& e
   }
   auto job = std::move(found->second);
   jobs().erase(found);
-  job.settled(bitmap, error);
+  job.settled(bitmap);
   if (bitmap != nullptr) {
     job.result.resolve(SharedBitmap(bitmap));
   } else {
@@ -333,16 +326,9 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
     const uint64_t token = ++cacheToken;
     auto result = Promise<SharedBitmap>::pending();
     std::weak_ptr<State> weak = weak_from_this();
-    auto fail = [weak, token, result](const std::exception_ptr& error) {
-      if (auto self = weak.lock(); self != nullptr && self->cacheToken == token) {
-        // Try again next time.
-        self->source.reset();
-        self->cached.reset();
-      }
-      result.reject(std::exception_ptr(error));
-    };
-    // Keeps the decoded image for the next view asking at this size, or forgets the source after a failure. UI thread.
-    auto settled = [weak, token](const SharedBitmap& bitmap, const std::exception_ptr&) {
+    // Keeps the decoded image for the next view asking at this size, or forgets the source after a failure (null). UI
+    // thread.
+    auto settled = [weak, token](const SharedBitmap& bitmap) {
       auto self = weak.lock();
       if (self == nullptr || self->cacheToken != token) {
         return;
@@ -357,7 +343,7 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
         self->cached.reset();
       }
     };
-    // Before the listeners, which run at once for a `load` that failed synchronously: `fail` then clears it again.
+    // Before the listeners, which run at once for a `load` that failed synchronously: `settled` then clears it again.
     if (allowCaching) {
       cached = Cached{target, scale, result, nullptr};
     }
@@ -369,7 +355,7 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
           self->source.reset();
         }
         auto bitmap = std::make_shared<const images::Bitmap>(images::Bitmap{value.image->pixels(), value.image->scale()});
-        settled(bitmap, nullptr);
+        settled(bitmap);
         result.resolve(SharedBitmap(bitmap));
         return;
       }
@@ -378,7 +364,10 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
       jobs().emplace(id, Job{result, settled});
       startDecode(id, value.bytes, value.resource, target, scale);
     });
-    input.addOnRejectedListener(fail);
+    input.addOnRejectedListener([settled, result](const std::exception_ptr& error) {
+      settled(nullptr);
+      result.reject(std::exception_ptr(error));
+    });
     return result;
   }
 };
@@ -401,7 +390,7 @@ void HybridImageLoader::dispose() {
 HybridImageLoader::Stats HybridImageLoader::stats() {
   const auto budget = images::budgetState();
   return {loadCount.load(),    decodeCount.load(),   decodeOnUIThreadCount.load(), failureCount.load(), runningCount.load(),
-          abandonedCount.load(), images::budgetWaits(), budget.reservedBytes,        budget.holding,       budget.waiting,
+          abandonedCount.load(), budget.waits,          budget.reservedBytes,        budget.holding,       budget.waiting,
           budget.abandoned,    budget.asked,         budget.made};
 }
 
@@ -422,7 +411,7 @@ HybridImageLoader::Resource HybridImageLoader::readResource(const std::string& n
 
 bool HybridImageLoader::hasResource(const std::string& name) {
   try {
-    return resourceFile(name, displayScale()).has_value();
+    return resourceFile(name, WinContext::scale()).has_value();
   } catch (const std::invalid_argument&) {
     return false;
   }
@@ -430,7 +419,7 @@ bool HybridImageLoader::hasResource(const std::string& name) {
 
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageLoader::loadImage() {
   auto promise = Promise<std::shared_ptr<HybridImageSpec>>::pending();
-  auto result = _state->image(std::nullopt, displayScale());
+  auto result = _state->image(std::nullopt, WinContext::scale());
   result.addOnResolvedListener([promise](const SharedBitmap& bitmap) {
     promise.resolve(std::static_pointer_cast<HybridImageSpec>(std::make_shared<HybridImage>(bitmap->pixels, bitmap->scale)));
   });

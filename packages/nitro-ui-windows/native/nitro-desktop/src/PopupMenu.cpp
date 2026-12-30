@@ -2,6 +2,7 @@
 #include "MenuModel.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include "WindowGeometry.hpp"
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -151,22 +152,12 @@ void HybridDesktopMenu::showContextMenu(const std::vector<FlatMenuItem>& items, 
     auto element = target->native().element;
     auto root = element.XamlRoot();
     hwnd = renderer::windowForRoot(root);
-    if (!hwnd || !inWindowTree(element)) throw std::invalid_argument("The context menu view is not in a window.");
+    if (!hwnd || !renderer::SheetHost::inWindow(element)) throw std::invalid_argument("The context menu view is not in a window.");
     const auto offset = element.TransformToVisual(nullptr).TransformPoint({static_cast<float>(x), static_cast<float>(y)});
     point = {menu::pixel(offset.X, root.RasterizationScale()), menu::pixel(offset.Y, root.RasterizationScale())};
     winrt::check_bool(ClientToScreen(hwnd, &point));
   } else {
-    auto scale = GetDpiForWindow(hwnd) / 96.0;
-    for (const auto& screen : HybridDesktopApp::getScreens()) {
-      const auto& rect = screen.frame;
-      if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
-        if (screen.scaleFactor == GetDpiForWindow(hwnd) / 96.0) {
-          scale = screen.scaleFactor;
-          break;
-        }
-        scale = screen.scaleFactor;
-      }
-    }
+    const auto scale = targetScale(HybridDesktopApp::getScreens(), x, y, GetDpiForWindow(hwnd) / 96.0);
     point = {menu::pixel(x, scale), menu::pixel(y, scale)};
   }
   menu::popup(model, hwnd, point);

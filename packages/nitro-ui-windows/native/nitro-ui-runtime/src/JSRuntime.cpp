@@ -4,7 +4,6 @@
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUILayout/InstallHermesBindings.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
-#include <jsi/instrumentation.h>
 #include <mutex>
 
 // Release builds compile the framework unit (shermes -emit-c) into the app. Its generated constructor

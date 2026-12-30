@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NativeElement.hpp"
+#include "SheetHost.hpp"
 #include <NitroDesktop/HybridDesktopViewAttachment.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 
@@ -9,8 +10,6 @@ namespace margelo::nitro::desktop {
 struct AttachmentFocus;
 struct AttachmentDrag;
 struct AttachmentPointer;
-
-bool inWindowTree(const winrt::Microsoft::UI::Xaml::FrameworkElement& element);
 
 // UI thread only. Event handlers hold this state weakly, and the view can go away independently.
 struct ViewAttachmentState : std::enable_shared_from_this<ViewAttachmentState> {

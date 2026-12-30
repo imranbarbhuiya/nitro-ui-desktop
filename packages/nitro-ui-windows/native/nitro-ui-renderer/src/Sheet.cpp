@@ -2,7 +2,6 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -47,14 +46,6 @@ constexpr double kSettleSeconds = 0.25;
 constexpr double kDismissFraction = 0.6;
 /** How far ahead a drag's speed carries it when let go of, in seconds of that speed. */
 constexpr double kProjectionSeconds = 0.15;
-
-double nowMs() {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
 
 void ensureTeardownHook() {
   static std::once_flag once;
@@ -105,14 +96,10 @@ T part(const controls::Grid& root, const wchar_t* name) {
   return root.FindName(name).as<T>();
 }
 
-/** Whether `ancestor` is `node` or one of its visual parents. */
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
+/** Which of `detents` is nearest `detent` (the first of two as near), or 0 without any. */
+size_t nearestDetent(const std::vector<double>& detents, double detent) {
+  const auto nearest = std::min_element(detents.begin(), detents.end(), [detent](double a, double b) { return std::abs(a - detent) < std::abs(b - detent); });
+  return static_cast<size_t>(nearest - detents.begin());
 }
 
 /** The content grid of the window `element` is shown in, or null. */
@@ -270,9 +257,6 @@ void SheetHost::build() {
 }
 
 void SheetHost::layout() {
-  if (_overlay == nullptr) {
-    return;
-  }
   // The window's content in points, scaled as the root view is (an emulated display scale in tests).
   const double scale = windowTestScale(_host);
   const double width = _host.ActualWidth() / scale;
@@ -365,43 +349,28 @@ void SheetHost::setOptions(const SheetOptions& options) {
   applyOptions();
 }
 
-bool SheetHost::stepDetent(int direction, bool wrap) {
+void SheetHost::stepDetent(int direction, bool wrap) {
   if (!draggable() || !_open || _closing || _timer != nullptr || _drag.has_value() || topmost(_host).get() != this) {
-    return false;
+    return;
   }
   const auto& detents = _options.detents;
-  // Where it is: the detent nearest its own.
-  size_t index = 0;
-  for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
-    if (std::abs(detents[candidate] - _detent.value_or(1.0)) < std::abs(detents[index] - _detent.value_or(1.0))) {
-      index = candidate;
-    }
-  }
+  const size_t index = nearestDetent(detents, _detent.value_or(1.0));
   const auto last = static_cast<ptrdiff_t>(detents.size()) - 1;
   ptrdiff_t next = static_cast<ptrdiff_t>(index) + direction;
   next = wrap && next > last ? 0 : std::clamp<ptrdiff_t>(next, 0, last);
   if (static_cast<size_t>(next) == index && _detent == detents[index]) {
-    return false;
+    return;
   }
   finishSettling();
   const double from = _sheet.Height();
   _detent = detents[static_cast<size_t>(next)];
   settle(from, *_detent);
   updateResizeStatus();
-  return true;
 }
 
 void SheetHost::updateResizeStatus() {
-  if (_resize == nullptr) {
-    return;
-  }
   const auto& detents = _options.detents;
-  size_t index = 0;
-  for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
-    if (std::abs(detents[candidate] - _detent.value_or(1.0)) < std::abs(detents[index] - _detent.value_or(1.0))) {
-      index = candidate;
-    }
-  }
+  const size_t index = nearestDetent(detents, _detent.value_or(1.0));
   const winrt::hstring status{detents.size() < 2 ? std::wstring() : L"Height " + std::to_wstring(index + 1) + L" of " + std::to_wstring(detents.size())};
   const auto previous = mux::Automation::AutomationProperties::GetItemStatus(_resize);
   if (previous == status) {
@@ -517,9 +486,6 @@ void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
 }
 
 void SheetHost::dragEnded(bool cancelled) {
-  if (!_drag.has_value()) {
-    return;
-  }
   const Drag drag = *_drag;
   _drag.reset();
   // Its capture goes too (the capture-lost event this raises finds no drag).
@@ -626,12 +592,7 @@ void SheetHost::show(const mux::FrameworkElement& content, SizeHandler onSize, b
   if (_open) {
     throw std::logic_error("The sheet is already open.");
   }
-  if (auto parent = mux::Media::VisualTreeHelper::GetParent(content).try_as<controls::Panel>()) {
-    uint32_t index = 0;
-    if (parent.Children().IndexOf(content, index)) {
-      parent.Children().RemoveAt(index);
-    }
-  }
+  detachFromPanel(content);
   _content = content;
   _onSize = std::move(onSize);
   _lastWidth = -1;
@@ -755,15 +716,6 @@ void SheetHost::requestDismiss() {
 }
 
 void SheetHost::startTransition(bool opening, bool animated, std::function<void()> done) {
-  // A transition still running ends first (its completion runs): an open that is closed at once completes, then closes.
-  finishTransition();
-  if (!_open) {
-    // The finished transition closed the sheet.
-    if (done) {
-      done();
-    }
-    return;
-  }
   const bool animate = animated && HybridAnimator::animationsEnabled() && _host.ActualHeight() > 0;
   const double seconds = animate ? (opening ? kOpenSeconds : kCloseSeconds) : 0;
   const float offscreen = static_cast<float>(std::max(_sheet.Height(), 0.0) + 1);
@@ -846,21 +798,9 @@ void SheetHost::removeOverlay() {
   const bool wasOpen = _open;
   _open = false;
   _closing = false;
-  if (_overlay == nullptr) {
-    return;
-  }
   // Focus back where it was before the sheet opened, if that is still in the window and the sheet had it.
-  bool hadFocus = false;
-  if (auto root = _host.XamlRoot()) {
-    if (auto focused = mux::Input::FocusManager::GetFocusedElement(root)) {
-      for (auto node = focused.try_as<mux::DependencyObject>(); node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-        if (node == _overlay) {
-          hadFocus = true;
-          break;
-        }
-      }
-    }
-  }
+  const auto root = _host.XamlRoot();
+  const bool hadFocus = root != nullptr && within(mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>(), _overlay);
   // The content may have moved elsewhere while the sheet closed: its size is then no longer the sheet's to reset.
   if (_content != nullptr && mux::Media::VisualTreeHelper::GetParent(_content) == _contentArea) {
     _content.Width(std::numeric_limits<double>::quiet_NaN());

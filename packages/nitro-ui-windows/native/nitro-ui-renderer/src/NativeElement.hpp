@@ -5,11 +5,15 @@
 #include "NitroPanel.h"
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <winrt/NitroWin.h>
 
 namespace margelo::nitro::renderer {
 
 struct GestureTracker;
+
+/** The part of a control's template with this name, or nullptr before its template is applied. */
+mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name);
 
 /**
  The XAML side of a `WinView`. Lives on the UI thread: `~WinView` moves it into a UI-thread task, so everything that

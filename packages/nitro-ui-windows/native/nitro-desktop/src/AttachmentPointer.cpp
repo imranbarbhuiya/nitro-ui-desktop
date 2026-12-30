@@ -251,7 +251,7 @@ void ViewAttachmentState::installPointer() {
     }
   };
   pointerState->unloaded = element.Unloaded(winrt::auto_revoke, [clear](const wf::IInspectable& sender, auto&&) {
-    if (!inWindowTree(sender.as<mux::FrameworkElement>())) clear();
+    if (!renderer::SheetHost::inWindow(sender.as<mux::FrameworkElement>())) clear();
   });
   const auto changed = [weak = weak_from_this(), clear](const mux::DependencyObject&, auto&&) {
     // setHidden and interaction changes can run during a React commit. Wait for it to finish.

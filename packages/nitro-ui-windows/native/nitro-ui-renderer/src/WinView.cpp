@@ -1,7 +1,9 @@
 #include "Gestures.hpp"
 #include "LayoutRequests.hpp"
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
@@ -44,10 +46,6 @@ namespace {
   std::atomic<size_t> hoppedCount{0};
   std::atomic<size_t> wrongThreadCount{0};
   std::atomic<size_t> leakedCount{0};
-
-  bool onUIThread() {
-    return GetCurrentThreadId() == nitro::windows::uiThreadId();
-  }
 
   /** Windows 11's solid window background (SolidBackgroundFillColorBase) for the light and dark themes. */
   double systemBackgroundColor(bool dark) {
@@ -240,9 +238,9 @@ WinView::~WinView() {
   // Hermes destroys HybridObjects on its finalizer thread. XAML objects, and Starlight (not thread-safe), may only be
   // touched on the UI thread, so hand both over. A finalized view is already detached from its parent, so nothing lays
   // it out in the meantime.
-  const bool hopped = !onUIThread();
+  const bool hopped = !ThreadUtils::isUIThread();
   auto release = [native = std::shared_ptr<NativeElement>(std::move(_native)), node = _node, hopped]() mutable {
-    WinContext::noteRelease(hopped, onUIThread());
+    WinContext::noteRelease(hopped, ThreadUtils::isUIThread());
     NLSetFrameCallback(node, nullptr, nullptr);
     NLSetMeasureCallback(node, nullptr, nullptr);
     // Removes the pointer handlers and stops the long-press timer.
@@ -276,14 +274,7 @@ ListenerSubscription WinView::addSizeListener(const Callback<void(const Size&)>&
     _reportedWidth = _frame.width;
     _reportedHeight = _frame.height;
   }
-  const int id = _nextSizeListener++;
-  _sizeListeners->emplace(id, listener);
-  std::weak_ptr<std::map<int, Callback<void(const Size&)>>> weak = _sizeListeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_sizeListeners, _nextSizeListener++, listener);
 }
 
 void WinView::reportSize() {
@@ -433,9 +424,6 @@ void WinView::releaseHitTestSurface() {
 }
 
 void WinView::updateBackground(bool replaceGradient) {
-  if (_native->surface == nullptr) {
-    return;
-  }
   // A container applies its gradient directly. Changing input handlers must leave that brush in place.
   if (!replaceGradient) {
     if (auto fill = _native->surface.Background(); fill && fill.try_as<media::LinearGradientBrush>()) {
@@ -470,7 +458,7 @@ void WinView::setBorderWidth(const std::optional<double>& borderWidth) {
   const auto thickness = mux::ThicknessHelper::FromUniformLength(borderWidth.value_or(0));
   if (_native->overlay != nullptr) {
     _native->overlay.BorderThickness(thickness);
-  } else if (_native->surface != nullptr) {
+  } else {
     _native->surface.BorderThickness(thickness);
   }
   applyCornerRadius();
@@ -484,7 +472,7 @@ void WinView::setBorderColor(const std::optional<double>& color) {
   const auto brush = color.has_value() ? toBrush(*color) : nullptr;
   if (_native->overlay != nullptr) {
     _native->overlay.BorderBrush(brush);
-  } else if (_native->surface != nullptr) {
+  } else {
     _native->surface.BorderBrush(brush);
   }
 }
@@ -512,9 +500,7 @@ double WinView::effectiveCornerRadius() const {
 
 void WinView::applyCornerRadius() {
   const auto radius = cornerRadiusFor(effectiveCornerRadius(), _maskedCorners);
-  if (_native->surface != nullptr) {
-    _native->surface.CornerRadius(radius);
-  }
+  _native->surface.CornerRadius(radius);
   if (_native->overlay != nullptr) {
     _native->overlay.CornerRadius(radius);
   }

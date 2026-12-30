@@ -1,10 +1,12 @@
 #include "EscapeScope.hpp"
 #include "Gestures.hpp"
+#include "Listeners.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridScreenStub.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
@@ -82,10 +84,6 @@ void applyTheme(NativeWindow& native) {
   native.host.RequestedTheme(dark ? mux::ElementTheme::Dark : mux::ElementTheme::Light);
   // A window that opens in the system's theme raises no ActualThemeChanged.
   paintTheme(native, dark);
-}
-
-bool onUIThread() {
-  return GetCurrentThreadId() == nitro::windows::uiThreadId();
 }
 
 /**
@@ -420,7 +418,7 @@ static void useAppIcon(HWND hwnd) {
 HybridWindow::HybridWindow(const std::shared_ptr<HybridViewControllerSpec>& rootViewController) : HybridWindow(nullptr, rootViewController) {}
 
 HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, const std::shared_ptr<HybridViewControllerSpec>& rootViewController)
-    : _native(std::make_shared<NativeWindow>()), _scene(scene) {
+    : _native(std::make_shared<NativeWindow>()) {
   _native->auxiliary = scene == nullptr;
   _controller = std::dynamic_pointer_cast<HybridViewController>(rootViewController);
   if (_controller == nullptr) {
@@ -601,7 +599,7 @@ HybridWindow::~HybridWindow() {
       GestureTracker::forgetPresses();
     }
   };
-  if (onUIThread()) {
+  if (ThreadUtils::isUIThread()) {
     release();
   } else {
     releaseOnUIThread(std::move(release));
@@ -733,14 +731,7 @@ void HybridWindow::makeKeyAndVisible() {
 }
 
 ListenerSubscription HybridWindow::addOnClosedListener(const Callback<void()>& listener) {
-  const int id = _nextClosedListener++;
-  _closedListeners->emplace(id, listener);
-  std::weak_ptr<std::map<int, Callback<void()>>> weak = _closedListeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_closedListeners, _nextClosedListener++, listener);
 }
 
 void HybridWindow::notifyClosed() {

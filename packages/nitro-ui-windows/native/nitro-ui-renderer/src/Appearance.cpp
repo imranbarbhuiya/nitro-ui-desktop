@@ -1,5 +1,5 @@
+#include "Listeners.hpp"
 #include "NativeWindow.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAppearance.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
@@ -15,14 +15,7 @@ HybridAppearance::HybridAppearance() : _listeners(std::make_shared<Listeners>())
       return;
     }
     const auto scheme = dark ? ColorSchemeName::DARK : ColorSchemeName::LIGHT;
-    auto snapshot = *listeners;
-    for (auto& [id, listener] : snapshot) {
-      try {
-        listener.callSync(scheme);
-      } catch (...) {
-        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-      }
-    }
+    notify(listeners, scheme);
   });
 }
 
@@ -41,14 +34,7 @@ ColorSchemeName HybridAppearance::getColorScheme() {
 }
 
 ListenerSubscription HybridAppearance::addOnColorSchemeChangedListener(const Callback<void(ColorSchemeName)>& listener) {
-  const int id = _nextListener++;
-  _listeners->insert_or_assign(id, listener);
-  std::weak_ptr<Listeners> weak = _listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto listeners = weak.lock()) {
-      listeners->erase(id);
-    }
-  }));
+  return subscribe(_listeners, _nextListener++, listener);
 }
 
 void HybridAppearance::setColorScheme(ColorSchemeOverride colorScheme) {

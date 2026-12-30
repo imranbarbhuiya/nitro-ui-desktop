@@ -17,16 +17,15 @@ std::shared_ptr<HybridImageSpec> made(images::SharedPixels pixels, double scale)
   return std::make_shared<HybridImage>(std::move(pixels), scale);
 }
 
-uint32_t pixelSide(double points, double scale, const char* what) {
-  const double pixels = points * scale;
+uint32_t pixelSide(double pixels, const char* what) {
   if (!std::isfinite(pixels) || pixels <= 0) {
-    throw std::invalid_argument(std::string("Invalid ") + what + " " + std::to_string(points) + ": expected a positive number.");
+    throw std::invalid_argument(std::string("Invalid ") + what + " " + std::to_string(pixels) + ": expected a positive number.");
   }
   // Clamped before the conversion (a double past uint32_t's range has no defined conversion): one past the limit is
   // refused by the size check with the size asked for.
   const double side = std::min(std::max(1.0, std::ceil(pixels - 0.001)), static_cast<double>(images::kMaxSide) + 1);
   if (side > images::kMaxSide) {
-    throw std::invalid_argument(std::string("Invalid ") + what + " " + std::to_string(points) + ": an image is at most " + std::to_string(images::kMaxSide) +
+    throw std::invalid_argument(std::string("Invalid ") + what + " " + std::to_string(pixels) + ": an image is at most " + std::to_string(images::kMaxSide) +
                                 " pixels a side.");
   }
   return static_cast<uint32_t>(side);
@@ -67,11 +66,6 @@ std::string uniqueName() {
   std::snprintf(text, sizeof(text), "%08lx%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x", guid.Data1, guid.Data2, guid.Data3, guid.Data4[0], guid.Data4[1],
                 guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]);
   return text;
-}
-
-/** The display scale for an SVG resource rendered without a view: read on the UI thread, where it is kept. */
-double displayScale() {
-  return WinContext::scale() > 0 ? WinContext::scale() : 1.0;
 }
 
 std::shared_ptr<HybridImageSpec> resourceImage(const std::string& name, double scale, uint64_t generation) {
@@ -134,11 +128,11 @@ Promise<std::string> HybridImage::toBase64Async(ImageFormat format, const std::o
 
 std::shared_ptr<HybridImageSpec> HybridImage::resize(double width, double height) {
   // As on iOS: the new image is `width` by `height` pixels, at density 1.
-  return made(images::scaled(*_pixels, pixelSide(width, 1, "width"), pixelSide(height, 1, "height")), 1);
+  return made(images::scaled(*_pixels, pixelSide(width, "width"), pixelSide(height, "height")), 1);
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImage::resizeAsync(double width, double height) {
-  const uint32_t pixelWidth = pixelSide(width, 1, "width");
-  const uint32_t pixelHeight = pixelSide(height, 1, "height");
+  const uint32_t pixelWidth = pixelSide(width, "width");
+  const uint32_t pixelHeight = pixelSide(height, "height");
   auto pixels = _pixels;
   return Promise<std::shared_ptr<HybridImageSpec>>::async([pixels, pixelWidth, pixelHeight] { return made(images::scaled(*pixels, pixelWidth, pixelHeight), 1); });
 }
@@ -221,8 +215,8 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImage::renderIntoAsync(const std
 // ------------------------------------------------------------------------------------------- ImageFactory
 namespace {
 images::SharedPixels blankPixels(double width, double height, bool enableAlpha, const std::optional<Color>& fill) {
-  const uint32_t pixelWidth = pixelSide(width, 1, "width");
-  const uint32_t pixelHeight = pixelSide(height, 1, "height");
+  const uint32_t pixelWidth = pixelSide(width, "width");
+  const uint32_t pixelHeight = pixelSide(height, "height");
   if (!fill.has_value()) {
     // Transparent, or black without an alpha channel.
     return images::blank(pixelWidth, pixelHeight, enableAlpha, 0, 0, 0, 0);
@@ -254,19 +248,19 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::createBlankImageAs
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromFile(const std::string& filePath) {
-  return decoded(images::readFile(filePath), displayScale(), images::generation());
+  return decoded(images::readFile(filePath), WinContext::scale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromFileAsync(const std::string& filePath) {
-  const double scale = displayScale();
+  const double scale = WinContext::scale();
   const uint64_t generation = images::generation();
   return Promise<std::shared_ptr<HybridImageSpec>>::async([filePath, scale, generation] { return decoded(images::readFile(filePath), scale, generation); });
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromResources(const std::string& name) {
-  return resourceImage(name, displayScale(), images::generation());
+  return resourceImage(name, WinContext::scale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromResourcesAsync(const std::string& name) {
-  const double scale = displayScale();
+  const double scale = WinContext::scale();
   const uint64_t generation = images::generation();
   return Promise<std::shared_ptr<HybridImageSpec>>::async([name, scale, generation] { return resourceImage(name, scale, generation); });
 }
@@ -294,11 +288,11 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromRawPixelDa
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromEncodedImageData(const ArrayBuffer& data) {
-  return decoded(copyBytes(data), displayScale(), images::generation());
+  return decoded(copyBytes(data), WinContext::scale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromEncodedImageDataAsync(const ArrayBuffer& data) {
   auto bytes = std::make_shared<std::vector<uint8_t>>(copyBytes(data));
-  const double scale = displayScale();
+  const double scale = WinContext::scale();
   const uint64_t generation = images::generation();
   return Promise<std::shared_ptr<HybridImageSpec>>::async([bytes, scale, generation] { return decoded(*bytes, scale, generation); });
 }

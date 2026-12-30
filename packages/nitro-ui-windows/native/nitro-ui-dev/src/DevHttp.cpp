@@ -62,60 +62,10 @@ bool isUnreachable(DWORD error) {
   }
 }
 
-/** A response header, or empty when it is missing. */
-std::wstring header(HINTERNET request, DWORD query) {
-  DWORD size = 0;
-  WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &size, WINHTTP_NO_HEADER_INDEX);
-  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
-    return {};
-  }
-  std::wstring value(size / sizeof(wchar_t), L'\0');
-  if (!WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, value.data(), &size, WINHTTP_NO_HEADER_INDEX)) {
-    return {};
-  }
-  value.resize(size / sizeof(wchar_t));
-  return value;
-}
-
-struct ParsedURL {
-  std::wstring host;
-  INTERNET_PORT port = 0;
-  std::wstring pathAndQuery;
-  bool secure = false;
-};
-
-std::optional<ParsedURL> parse(const std::string& url) {
+std::optional<net::CrackedUrl> parse(const std::string& url) {
   const auto normalized = net::normalizeUrl(url);
-  if (!normalized.has_value()) {
-    return std::nullopt;
-  }
-  const std::wstring wide = net::widen(*normalized);
-  URL_COMPONENTS parts{};
-  parts.dwStructSize = sizeof(parts);
-  parts.dwSchemeLength = static_cast<DWORD>(-1);
-  parts.dwHostNameLength = static_cast<DWORD>(-1);
-  parts.dwUrlPathLength = static_cast<DWORD>(-1);
-  parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-  if (!WinHttpCrackUrl(wide.c_str(), static_cast<DWORD>(wide.size()), 0, &parts)) {
-    return std::nullopt;
-  }
-  if (parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS) {
-    return std::nullopt;
-  }
-  ParsedURL parsed;
-  parsed.host.assign(parts.lpszHostName, parts.dwHostNameLength);
-  parsed.port = parts.nPort;
-  parsed.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
-  parsed.pathAndQuery.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
-  if (parts.lpszExtraInfo != nullptr) {
-    // The query, without a fragment.
-    std::wstring extra(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    parsed.pathAndQuery += extra.substr(0, extra.find(L'#'));
-  }
-  if (parsed.pathAndQuery.empty()) {
-    parsed.pathAndQuery = L"/";
-  }
-  if (parsed.host.empty()) {
+  auto parsed = normalized.has_value() ? net::crackUrl(net::widen(*normalized)) : std::nullopt;
+  if (parsed.has_value() && parsed->host.empty()) {
     return std::nullopt;
   }
   return parsed;
@@ -199,7 +149,7 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
   DWORD statusSize = sizeof(status);
   WinHttpQueryHeaders(request->get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
                       WINHTTP_NO_HEADER_INDEX);
-  result.etag = winrt::to_string(header(request->get(), WINHTTP_QUERY_ETAG));
+  result.etag = winrt::to_string(net::queryString(request->get(), WINHTTP_QUERY_ETAG).value_or(L""));
   if (result.etag.starts_with("W/")) {
     result.etag.erase(0, 2);
   }
@@ -296,9 +246,8 @@ bool plainAuthority(std::string_view text) {
 
 /**
  What redactedServerURL hides of `input`: [from, to) becomes `***`. `afterHost` when the last `@` follows a plain host and
- port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around. A
- `%40` counts as an `@` (`marker` is its length): serverURL stores an `@` in the path as one, and in
- `http://admin:1234/secret@host` the path is a password.
+ port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around.
+ `marker` is the length of that `@`, or of the `%40` that counts as one.
  */
 struct Hidden {
   size_t from = 0;
@@ -402,9 +351,8 @@ std::optional<std::string> serverURL(const std::string& input) {
   while (trimmed.size() > scheme.size() + 3 && trimmed.back() == '/') {
     trimmed.pop_back();
   }
-  // An `@` in the path as `%40`, which a server reads the same: the address is stored, passed and copied in one form.
-  // redactedServerURL takes a `%40` for an `@`, so messages still hide what follows the host when the path may be a
-  // password (`http://admin:1234/secret@host:7000`).
+  // An `@` in the path as `%40`, which a server reads the same: the address is stored, passed and copied in one form,
+  // and redactedServerURL still hides what is around it.
   if (authorityEnd != std::string::npos) {
     std::string path;
     for (const char c : std::string_view(trimmed).substr(authorityEnd)) {
@@ -416,11 +364,7 @@ std::optional<std::string> serverURL(const std::string& input) {
 }
 
 std::string joinURL(const std::string& serverURL, const std::string& path) {
-  std::string base = serverURL;
-  while (!base.empty() && base.back() == '/') {
-    base.pop_back();
-  }
-  return base + (path.starts_with('/') ? path : "/" + path);
+  return serverURL + "/" + path;
 }
 
 HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes, Cancellation* cancellation) {

@@ -34,6 +34,9 @@
 
 #include <microsoft.ui.xaml.window.h> // IWindowNative
 
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
+
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -65,6 +68,37 @@ inline HWND windowHandle(const mux::Window& window) {
   HWND hwnd = nullptr;
   winrt::check_hresult(window.as<IWindowNative>()->get_WindowHandle(&hwnd));
   return hwnd;
+}
+
+/** Milliseconds on a clock that never goes back. */
+inline double nowMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+/** Gives the error being handled to the app's error handler. */
+inline void report() {
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
+}
+
+/** Whether `ancestor` is `node` or one of its visual parents. */
+inline bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
+  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Takes `element` out of the panel it is in; false when it is in none. */
+inline bool detachFromPanel(const mux::FrameworkElement& element) {
+  const auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<mux::Controls::Panel>();
+  uint32_t index = 0;
+  if (parent == nullptr || !parent.Children().IndexOf(element, index)) {
+    return false;
+  }
+  parent.Children().RemoveAt(index);
+  return true;
 }
 
 } // namespace margelo::nitro::renderer

@@ -98,7 +98,10 @@ public:
    the only part of the window the user can reach.
    */
   static bool covered(const mux::UIElement& element);
-  /** Whether `element` is in the visual tree of a window's content (an element taken out may keep its XamlRoot). */
+  /**
+   Whether `element` is in the visual tree of a window's content. An element taken out may keep its XamlRoot, and
+   IsLoaded() can be false for one that is mounted and laid out.
+   */
   static bool inWindow(const mux::UIElement& element);
   /** `inWindow`, and neither the element nor an ancestor is collapsed. */
   static bool isShown(const mux::UIElement& element);
@@ -128,10 +131,10 @@ private:
   bool draggable() const;
   void listenForDrags(const mux::UIElement& element, DragEvents& events);
   /**
-   Moves the sheet a detent up (`direction` 1) or down (-1), animated; from the highest up to the lowest if `wrap`.
-   Returns whether it moved. For the keyboard and UI Automation.
+   Moves the sheet a detent up (`direction` 1) or down (-1), animated; from the highest up to the lowest if `wrap`. For
+   the keyboard and UI Automation.
    */
-  bool stepDetent(int direction, bool wrap);
+  void stepDetent(int direction, bool wrap);
   /** The Resize button's UI Automation status: which of the detents the sheet is at. */
   void updateResizeStatus();
   void dragStarted(const mux::UIElement& source, const mux::Input::PointerRoutedEventArgs& args);

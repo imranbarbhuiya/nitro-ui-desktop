@@ -10,6 +10,7 @@
 #undef DELETE
 #undef ERROR
 #undef OPAQUE
+#include <NitroWindows/Utf8.hpp>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -19,8 +20,8 @@
 
 namespace margelo::nitro::networking::detail {
 
-std::wstring widen(const std::string& text);
-std::string narrow(const std::wstring& text);
+using windows::narrow;
+using windows::widen;
 std::string lowercase(std::string text);
 
 /**
@@ -29,6 +30,23 @@ std::string lowercase(std::string text);
  characters, non-ASCII and the other characters URLs may not contain percent-encoded, as URLSession and browsers do.
  */
 std::optional<std::string> normalizeUrl(const std::string& url);
+
+/** What WinHTTP connects to and asks for. */
+struct CrackedUrl {
+  std::wstring host;
+  INTERNET_PORT port = 0;
+  bool secure = false;
+  /** Without the fragment, which never goes to the server; "/" when the URL has neither. */
+  std::wstring pathAndQuery;
+  /** A user name or password in the URL, which the caller refuses. */
+  bool hasCredentials = false;
+};
+
+/** The parts of an http or https URL (see `normalizeUrl`); nullopt for anything else. */
+std::optional<CrackedUrl> crackUrl(const std::wstring& url);
+
+/** A response header (`WINHTTP_QUERY_*`), or nullopt when it is missing. */
+std::optional<std::wstring> queryString(HINTERNET request, DWORD info);
 
 /** The message a WinHTTP or Win32 error code rejects with: the wording URLSession uses for the same failure, where one exists. */
 std::string errorMessage(DWORD code);

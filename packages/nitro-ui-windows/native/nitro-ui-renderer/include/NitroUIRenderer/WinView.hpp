@@ -249,7 +249,7 @@ private:
 
 /** Process-wide WinUI state of the renderer. UI thread only, except where noted. */
 struct WinContext {
-  /** Default for unattached views and image factories: pixels per point in the host window. */
+  /** Default for unattached views and image factories: pixels per point in the host window. Always above 0. */
   static double scale();
   static void setScale(double scale);
   /** An extra content scale that emulates another display scale in tests (`scale` test step). */

@@ -1,14 +1,13 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
 #include "EscapeScope.hpp"
+#include "Listeners.hpp"
 #include "SidebarToggles.hpp"
 #include "SheetHost.hpp"
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
-#include <atomic>
 #include <limits>
 
 namespace margelo::nitro::navigation {
@@ -17,20 +16,20 @@ namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
 using renderer::SheetHost;
 using renderer::WinView;
+using renderer::notify;
+using renderer::report;
+using renderer::subscribe;
+using renderer::within;
 
 namespace {
 
-// As the macOS port: the sidebar between 180 and 360 points (224 by default), the detail at least 320, the inspector
-// between 240 and 360 (or the width asked for, at least 180).
+// As the macOS port: the sidebar between 180 and 360 points (224 by default), the detail at least 320. The inspector is
+// 300, or the width asked for, at least 180 (macOS lets it range from 240 to 360).
 constexpr double kDefaultSidebarWidth = 224;
 constexpr double kMinimumSidebarWidth = 180;
 constexpr double kMaximumSidebarWidth = 360;
 constexpr double kMinimumDetailWidth = 320;
 constexpr double kDefaultInspectorWidth = 300;
-
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
 
 constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -97,12 +96,7 @@ void detach(const mux::FrameworkElement& element) {
   if (element == nullptr) {
     return;
   }
-  if (auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<controls::Panel>()) {
-    uint32_t index = 0;
-    if (parent.Children().IndexOf(element, index)) {
-      parent.Children().RemoveAt(index);
-    }
-  }
+  renderer::detachFromPanel(element);
   element.Width(std::numeric_limits<double>::quiet_NaN());
   element.Height(std::numeric_limits<double>::quiet_NaN());
 }
@@ -214,45 +208,10 @@ mux::Media::RectangleGeometry clipTo(double width, double height) {
 SplitNative& splitNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<SplitNative>(native.extension);
 }
-const SplitNative& splitNative(const renderer::NativeElement& native) {
-  return *std::static_pointer_cast<SplitNative>(native.extension);
-}
 
 template <typename Element>
 Element named(const controls::Grid& root, const wchar_t* name) {
   return root.FindName(name).as<Element>();
-}
-
-template <typename Listener, typename... Args>
-void notify(const std::shared_ptr<std::map<int, Listener>>& listeners, Args... args) {
-  auto copy = *listeners;
-  for (auto& [id, listener] : copy) {
-    try {
-      listener.callSync(args...);
-    } catch (...) {
-      report();
-    }
-  }
-}
-
-template <typename Listener>
-ListenerSubscription subscribe(const std::shared_ptr<std::map<int, Listener>>& listeners, int id, const Listener& listener) {
-  listeners->insert_or_assign(id, listener);
-  std::weak_ptr<std::map<int, Listener>> weak = listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto alive = weak.lock()) {
-      alive->erase(id);
-    }
-  }));
-}
-
-bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
-  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** The element with keyboard focus, if it is inside `outer`. */
@@ -508,19 +467,13 @@ void HybridNavigationSplit::setPrefersCollapsed(bool prefersCollapsed) {
 
 void HybridNavigationSplit::setPreferredDisplayMode(SplitDisplayMode mode) {
   _preferredDisplayMode = mode;
-  if (!_collapsed) {
-    // Also where the sidebar shows: beside the detail or over it.
-    setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
-  }
+  // Also where the sidebar shows: beside the detail or over it.
+  setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
 }
 
 void HybridNavigationSplit::setPreferredSplitBehavior(SplitBehavior behavior) {
   _preferredSplitBehavior = behavior;
-  const auto focus = sidebarFocus();
-  updateColumns();
-  moveSidebarFocus(focus);
-  reportDisplayMode();
-  replaceInspector();
+  setSidebarHidden(_sidebarHidden);
 }
 
 HybridNavigationSplit::SidebarPlacement HybridNavigationSplit::sidebarPlacement() const {
@@ -600,19 +553,19 @@ void HybridNavigationSplit::removeFromParent() {
 }
 
 ListenerSubscription HybridNavigationSplit::addOnCollapsedChangedListener(const Callback<void(bool)>& listener) {
-  return subscribe(_collapsedListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_collapsedListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridNavigationSplit::addOnPopListener(const Callback<void(double)>& listener) {
-  return subscribe(_popListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_popListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridNavigationSplit::addOnDisplayModeChangedListener(const Callback<void(SplitDisplayMode)>& listener) {
-  return subscribe(_displayModeListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_displayModeListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridNavigationSplit::addOnInspectorHiddenListener(const Callback<void()>& listener) {
-  return subscribe(_inspectorHiddenListeners, _nextListener++, listener);
+  return subscribe<ListenerSubscription>(_inspectorHiddenListeners, _nextListener++, listener);
 }
 
 void HybridNavigationSplit::restoreScreens() {
@@ -621,30 +574,16 @@ void HybridNavigationSplit::restoreScreens() {
 }
 
 void HybridNavigationSplit::showSidebar() {
-  if (!_collapsed) {
-    setSidebarHidden(false);
-  }
+  setSidebarHidden(false);
 }
 
 void HybridNavigationSplit::hideSidebar() {
-  if (!_collapsed) {
-    setSidebarHidden(true);
-  }
+  setSidebarHidden(true);
 }
 
 // ------------------------------------------------------------------------------------------- Screens
-std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::screens() const {
-  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
-  for (const auto& child : children()) {
-    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
-      result.push_back(screen);
-    }
-  }
-  return result;
-}
-
 std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::routes() const {
-  const auto all = screens();
+  const auto all = screensIn(*this);
   std::vector<std::shared_ptr<HybridNavigationScreen>> result;
   for (size_t index = 2; index < all.size(); ++index) {
     const bool popped = std::any_of(_popped.begin(), _popped.end(), [&](const auto& weak) { return weak.lock() == all[index]; });
@@ -667,7 +606,7 @@ std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::deta
   }
   if (all.empty()) {
     // Nothing opened from the sidebar: the placeholder shows in its place.
-    const auto children = screens();
+    const auto children = screensIn(*this);
     if (!children.empty()) {
       all.push_back(children.front());
     }
@@ -715,7 +654,7 @@ void HybridNavigationSplit::childrenChanged() {
   // React's list is the truth again: a screen popped natively is gone from it.
   std::erase_if(_popped, [this](const auto& weak) {
     auto screen = weak.lock();
-    const auto all = screens();
+    const auto all = screensIn(*this);
     return screen == nullptr || std::find(all.begin(), all.end(), screen) == all.end();
   });
   scheduleUpdate();
@@ -774,8 +713,6 @@ void HybridNavigationSplit::update() {
   const auto sidebarFocused = sidebarFocus();
   const auto sidebar = sidebarScreen();
   const auto details = detailScreens();
-  const auto all = screens();
-  const auto inspector = all.size() > 1 ? all[1] : nullptr;
   // As iOS (and UIKit's showDetailViewController): a screen newly shown in the detail column, one opened from the sidebar
   // or pushed in the detail, takes the place of a sidebar over the detail. Not one a pop shows (UIKit's pop leaves the
   // primary column alone), not the placeholder, and not the ones there when the split was first placed in the window
@@ -816,16 +753,6 @@ void HybridNavigationSplit::update() {
     screen->controller()->setSize(panel.ActualWidth(), panel.ActualHeight());
     ++position;
   }
-  // The screens that are nowhere now (the inspector while hidden) keep no stale place.
-  for (const auto& screen : all) {
-    const bool placed = screen == sidebar || screen == inspector || std::find(details.begin(), details.end(), screen) != details.end();
-    if (!placed) {
-      const auto element = screen->native().element;
-      if (mux::Media::VisualTreeHelper::GetParent(element) != nullptr && SheetHost::sheetLayer(element) == 0) {
-        detach(element);
-      }
-    }
-  }
   updateInspector();
   updateColumns();
   updateBar();
@@ -857,7 +784,7 @@ void HybridNavigationSplit::closeInspectorSheet() {
 
 void HybridNavigationSplit::updateInspector() {
   auto& state = splitNative(*_native);
-  const auto all = screens();
+  const auto all = screensIn(*this);
   const auto inspector = all.size() > 1 ? all[1] : nullptr;
   if (!_inspectorVisible || inspector == nullptr) {
     state.inspectorPane.clear();
@@ -1113,7 +1040,7 @@ bool HybridNavigationSplit::goBack() {
   // under it is shown already, as UIKit's pop leaves it: going back hides no sidebar.
   _popped.push_back(details.back());
   update();
-  notifyPop(1);
+  notify(_popListeners, 1.0);
   return true;
 }
 
@@ -1121,12 +1048,6 @@ void HybridNavigationSplit::inspectorClosedByUser() {
   _inspectorVisible = false;
   updateInspector();
   notify(_inspectorHiddenListeners);
-}
-
-void HybridNavigationSplit::notifyPop(size_t count) {
-  if (count > 0) {
-    notify(_popListeners, static_cast<double>(count));
-  }
 }
 
 } // namespace margelo::nitro::navigation

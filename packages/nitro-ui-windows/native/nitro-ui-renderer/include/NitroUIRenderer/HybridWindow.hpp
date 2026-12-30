@@ -92,7 +92,6 @@ private:
 
   std::shared_ptr<NativeWindow> _native;
   std::shared_ptr<HybridViewController> _controller;
-  std::weak_ptr<HybridWindowSceneSpec> _scene;
   std::shared_ptr<std::map<int, Callback<void()>>> _closedListeners = std::make_shared<std::map<int, Callback<void()>>>();
   int _nextClosedListener = 1;
 };

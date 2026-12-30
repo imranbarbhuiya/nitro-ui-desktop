@@ -55,8 +55,8 @@ bool contains(const WindowFrame& bounds, double x, double y) {
   return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
 }
 
-// getScreens expresses each monitor's coordinates at its own DPI. Where point ranges overlap, prefer
-// the current display scale so setFrame(getFrame()) does not jump to a different monitor.
+} // namespace
+
 double targetScale(const std::vector<DisplayInfo>& screens, double x, double y, double current) {
   double scale = current;
   for (const auto& screen : screens) {
@@ -67,8 +67,6 @@ double targetScale(const std::vector<DisplayInfo>& screens, double x, double y, 
   }
   return scale;
 }
-
-} // namespace
 
 void WindowGeometry::initialize(HWND hwnd, const DesktopWindowOptions& options) {
   _hwnd = hwnd;

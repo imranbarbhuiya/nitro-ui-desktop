@@ -30,14 +30,10 @@ void ControlledText::attach(const controls::TextBox& box) {
     self._composing = false;
     // Once the input method is done with the text box.
     windows::enqueueOnUIThread([weak] {
-      try {
-        const auto text = weak.lock();
-        if (!text || text->_composing) return;
-        if (std::exchange(text->_deferred, false)) text->showValue();
-        else text->textChanged();
-      } catch (...) {
-        reportError();
-      }
+      const auto text = weak.lock();
+      if (!text || text->_composing) return;
+      if (std::exchange(text->_deferred, false)) text->showValue();
+      else text->textChanged();
     });
   }));
   _lost = box.LostFocus(winrt::auto_revoke, on(weak, [](ControlledText& self, auto&&) {

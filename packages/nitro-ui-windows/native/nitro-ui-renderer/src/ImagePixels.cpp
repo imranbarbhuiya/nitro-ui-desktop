@@ -1,6 +1,7 @@
 #include "WinUI.hpp"
 #include "ImagePixels.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -565,22 +566,13 @@ void nextGeneration() {
   shared.changed.notify_all();
 }
 
-size_t budgetWaits() {
-  auto* shared = madeBudget.load();
-  if (shared == nullptr) {
-    return 0;
-  }
-  std::scoped_lock lock(shared->mutex);
-  return shared->waits;
-}
-
 BudgetState budgetState() {
   auto* shared = madeBudget.load();
   if (shared == nullptr) {
     return {};
   }
   std::scoped_lock lock(shared->mutex);
-  return {shared->used, shared->holding, shared->queue.size() + shared->waitingAhead, shared->abandoned, shared->asked, true};
+  return {shared->used, shared->holding, shared->queue.size() + shared->waitingAhead, shared->abandoned, shared->asked, shared->waits, true};
 }
 
 uint16_t exifOrientation(const uint8_t* bytes, size_t size) {
@@ -731,14 +723,6 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
   return {orientation == 1 ? decoded : oriented(*decoded, orientation), 1};
 }
 
-Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target) {
-  const double factor = limitedFactor(bitmap.pixels->width, bitmap.pixels->height, fitFactor(bitmap.pixels->width, bitmap.pixels->height, target));
-  if (factor >= 1) {
-    return bitmap;
-  }
-  return {scaled(*bitmap.pixels, ceilSide(bitmap.pixels->width * factor), ceilSide(bitmap.pixels->height * factor)), bitmap.scale * factor};
-}
-
 // ------------------------------------------------------------------------------------------- Encoding
 double checkedQuality(const std::optional<double>& quality) {
   const double value = quality.value_or(100);
@@ -840,25 +824,17 @@ SharedPixels rotated(const Pixels& pixels, double degrees) {
   const double radians = degrees * 3.14159265358979323846 / 180;
   const double width = std::abs(pixels.width * std::cos(radians)) + std::abs(pixels.height * std::sin(radians));
   const double height = std::abs(pixels.width * std::sin(radians)) + std::abs(pixels.height * std::cos(radians));
-  ComScope com;
-  auto factory = wic();
-  auto source = wicBitmap(*factory, pixels);
-  auto target = emptyWicBitmap(*factory, ceilSide(width), ceilSide(height));
-  UINT targetWidth = 0;
-  UINT targetHeight = 0;
-  target->GetSize(&targetWidth, &targetHeight);
-  auto context = drawingInto(*target);
-  winrt::com_ptr<ID2D1Bitmap> bitmap;
-  check(context->CreateBitmapFromWicBitmap(source.get(), bitmap.put()), "Preparing the image");
-  context->BeginDraw();
-  context->Clear(D2D1::ColorF(0, 0, 0, 0));
-  // Around the centre: clockwise in a y-down space, as upstream rotates.
-  context->SetTransform(D2D1::Matrix3x2F::Translation(-(pixels.width / 2.0f), -(pixels.height / 2.0f)) *
-                        D2D1::Matrix3x2F::Rotation(static_cast<float>(degrees)) * D2D1::Matrix3x2F::Translation(targetWidth / 2.0f, targetHeight / 2.0f));
-  context->DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, static_cast<float>(pixels.width), static_cast<float>(pixels.height)), 1,
-                      D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-  endDraw(*context);
-  return copyPixels(*factory, *target);
+  const uint32_t targetWidth = ceilSide(width);
+  const uint32_t targetHeight = ceilSide(height);
+  return drawn(targetWidth, targetHeight, [&](ID2D1DeviceContext5& context) {
+    winrt::com_ptr<ID2D1Bitmap> bitmap;
+    check(context.CreateBitmapFromWicBitmap(wicBitmap(*wic(), pixels).get(), bitmap.put()), "Preparing the image");
+    // Around the centre: clockwise in a y-down space, as upstream rotates.
+    context.SetTransform(D2D1::Matrix3x2F::Translation(-(pixels.width / 2.0f), -(pixels.height / 2.0f)) *
+                         D2D1::Matrix3x2F::Rotation(static_cast<float>(degrees)) * D2D1::Matrix3x2F::Translation(targetWidth / 2.0f, targetHeight / 2.0f));
+    context.DrawBitmap(bitmap.get(), D2D1::RectF(0, 0, static_cast<float>(pixels.width), static_cast<float>(pixels.height)), 1,
+                       D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+  });
 }
 
 SharedPixels cropped(const Pixels& pixels, uint32_t left, uint32_t top, uint32_t right, uint32_t bottom) {
@@ -876,15 +852,7 @@ SharedPixels cropped(const Pixels& pixels, uint32_t left, uint32_t top, uint32_t
 }
 
 SharedPixels mirrored(const Pixels& pixels) {
-  auto result = allocate(pixels.width, pixels.height);
-  for (uint32_t row = 0; row < pixels.height; row++) {
-    const auto* from = pixels.data.data() + static_cast<size_t>(row) * stride(pixels.width);
-    auto* to = result->data.data() + static_cast<size_t>(row) * stride(pixels.width);
-    for (uint32_t column = 0; column < pixels.width; column++) {
-      std::copy(from + static_cast<size_t>(column) * 4, from + static_cast<size_t>(column) * 4 + 4, to + static_cast<size_t>(pixels.width - 1 - column) * 4);
-    }
-  }
-  return result;
+  return oriented(pixels, 2);
 }
 
 SharedPixels composited(const Pixels& base, const Pixels& top, double x, double y, double width, double height) {
@@ -970,34 +938,6 @@ SharedPixels fromRaw(const uint8_t* bytes, size_t size, double width, double hei
 // ------------------------------------------------------------------------------------------- Files
 namespace {
 
-std::filesystem::path executableDirectory() {
-  std::wstring path(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (length < path.size()) {
-      path.resize(length);
-      break;
-    }
-    path.resize(path.size() * 2);
-  }
-  return std::filesystem::path(path).parent_path();
-}
-
-struct Handle {
-  HANDLE value = INVALID_HANDLE_VALUE;
-  explicit Handle(HANDLE handle) : value(handle) {}
-  ~Handle() {
-    if (value != INVALID_HANDLE_VALUE) {
-      CloseHandle(value);
-    }
-  }
-  Handle(const Handle&) = delete;
-  Handle& operator=(const Handle&) = delete;
-  bool valid() const {
-    return value != INVALID_HANDLE_VALUE;
-  }
-};
-
 /** The final path of an open file or folder (links and junctions resolved), without the `\\?\` prefix. */
 std::wstring finalPath(HANDLE handle) {
   std::wstring path(MAX_PATH, L'\0');
@@ -1022,12 +962,12 @@ std::wstring finalPath(HANDLE handle) {
 }
 
 std::wstring finalFolderPath(const std::filesystem::path& folder) {
-  Handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                            FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!handle.valid()) {
+  winrt::file_handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!handle) {
     throw std::runtime_error("Cannot open the folder " + folder.string() + " (error " + std::to_string(GetLastError()) + ").");
   }
-  return finalPath(handle.value);
+  return finalPath(handle.get());
 }
 
 /** Whether `path` is `folder` or inside it, comparing case-insensitively as NTFS does. */
@@ -1041,7 +981,7 @@ bool isInside(const std::wstring& path, std::wstring folder) {
 }
 
 std::vector<std::filesystem::path> allowedFolders() {
-  return {executableDirectory(), temporaryDirectory()};
+  return {appDirectory(), temporaryDirectory()};
 }
 
 /** The user's temporary folder (`GetTempPath2W`) and the three folders of the app's own in it. */
@@ -1058,34 +998,26 @@ const TemporaryLayout& temporaryLayout() {
     using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
     static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
     const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
-    std::wstring executable(MAX_PATH, L'\0');
-    for (;;) {
-      const DWORD written = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-      if (written < executable.size()) {
-        executable.resize(written);
-        break;
-      }
-      executable.resize(executable.size() * 2);
-    }
+    const auto executable = windows::executablePath();
     // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
     uint32_t hash = 2166136261u;
-    for (const wchar_t character : executable) {
+    for (const wchar_t character : executable.native()) {
       hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
     }
     wchar_t suffix[16];
     std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
-    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
-    return TemporaryLayout{base, {L"NitroUI", std::filesystem::path(executable).stem().native() + suffix, L"images"}};
+    const std::filesystem::path base = length == 0 || length > MAX_PATH ? appDirectory() : std::filesystem::path(std::wstring(buffer, length));
+    return TemporaryLayout{base, {L"NitroUI", executable.stem().native() + suffix, L"images"}};
   }();
   return layout;
 }
 
 /** Whether `folder` is a folder itself, not a link or junction to one (or to anything else). */
 bool isPlainFolder(const std::filesystem::path& folder) {
-  Handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  winrt::file_handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   BY_HANDLE_FILE_INFORMATION information{};
-  return handle.valid() && GetFileInformationByHandle(handle.value, &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+  return handle && GetFileInformationByHandle(handle.get(), &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
          (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 }
 
@@ -1187,7 +1119,7 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
       throw refused(path, "a name ending in a dot or space names another file.");
     }
   }
-  const auto absolute = (drive ? std::filesystem::path(text) : executableDirectory() / text).lexically_normal();
+  const auto absolute = (drive ? std::filesystem::path(text) : appDirectory() / text).lexically_normal();
   for (const auto& folder : allowedFolders()) {
     if (isInside(absolute.native(), folder.lexically_normal().native())) {
       return {absolute, folder};
@@ -1203,7 +1135,7 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
 bool finalPathAllowed(HANDLE handle, bool temporaryAllowed = true) {
   const std::wstring path = finalPath(handle);
   std::error_code error;
-  if (std::filesystem::is_directory(executableDirectory(), error) && isInside(path, finalFolderPath(executableDirectory()))) {
+  if (std::filesystem::is_directory(appDirectory(), error) && isInside(path, finalFolderPath(appDirectory()))) {
     return true;
   }
   if (!temporaryAllowed) {
@@ -1234,7 +1166,7 @@ void makeTemporaryDirectory(const std::string& path) {
 } // namespace
 
 std::filesystem::path appDirectory() {
-  return executableDirectory();
+  return windows::executablePath().parent_path();
 }
 
 std::filesystem::path temporaryDirectory() {
@@ -1247,20 +1179,20 @@ std::filesystem::path temporaryDirectory() {
 
 std::vector<uint8_t> readFile(const std::string& path, Folders folders) {
   const auto [absolute, folder] = lexicalPath(path);
-  Handle file(CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!file.valid()) {
+  winrt::file_handle file(CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (!file) {
     const DWORD error = GetLastError();
     throw std::invalid_argument("Cannot open the image file \"" + path + "\" (error " + std::to_string(error) + ").");
   }
-  if (!finalPathAllowed(file.value, folders == Folders::AppAndTemporary)) {
+  if (!finalPathAllowed(file.get(), folders == Folders::AppAndTemporary)) {
     throw refused(path, folders == Folders::AppAndTemporary ? "it leads outside the app's folders through a link or junction."
                                                              : "it leads outside the app's own folder through a link or junction.");
   }
-  if (GetFileType(file.value) != FILE_TYPE_DISK) {
+  if (GetFileType(file.get()) != FILE_TYPE_DISK) {
     throw refused(path, "it is not a file on a disk.");
   }
   LARGE_INTEGER size{};
-  if (!GetFileSizeEx(file.value, &size)) {
+  if (!GetFileSizeEx(file.get(), &size)) {
     throw std::runtime_error("Cannot read the size of the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   if (static_cast<uint64_t>(size.QuadPart) > kMaxEncodedBytes) {
@@ -1269,7 +1201,7 @@ std::vector<uint8_t> readFile(const std::string& path, Folders folders) {
   }
   std::vector<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
   DWORD read = 0;
-  if (!bytes.empty() && (!ReadFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())) {
+  if (!bytes.empty() && (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) || read != bytes.size())) {
     throw std::runtime_error("Cannot read the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   return bytes;
@@ -1290,9 +1222,9 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   std::filesystem::path folderSoFar = folder.lexically_normal();
   const auto relative = absolute.parent_path().lexically_relative(folderSoFar);
   auto checkFolder = [&](const std::filesystem::path& candidate) {
-    Handle handle(CreateFileW(candidate.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-    if (!handle.valid() || !finalPathAllowed(handle.value)) {
+    winrt::file_handle handle(CreateFileW(candidate.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                          FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!handle || !finalPathAllowed(handle.get())) {
       throw refused(path, "its folder leads outside the app's folders through a link or junction.");
     }
   };
@@ -1310,8 +1242,8 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   // Opened without truncating it (and without following a link at its name), then checked by the handle: only a file
   // whose final path is inside the folders is emptied and written. One this call made elsewhere (a folder swapped for a
   // junction after its check) is deleted again.
-  Handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!file.valid()) {
+  winrt::file_handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  if (!file) {
     const DWORD code = GetLastError();
     if (code == ERROR_ACCESS_DENIED && (GetFileAttributesW(absolute.c_str()) & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
         GetFileAttributesW(absolute.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -1330,20 +1262,20 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
         SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
       }
     }
-  } deleteOnFailure{file.value, GetLastError() != ERROR_ALREADY_EXISTS};
+  } deleteOnFailure{file.get(), GetLastError() != ERROR_ALREADY_EXISTS};
   BY_HANDLE_FILE_INFORMATION information{};
-  const bool plainFile = GetFileInformationByHandle(file.value, &information) &&
+  const bool plainFile = GetFileInformationByHandle(file.get(), &information) &&
                          (information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
-  const bool allowed = plainFile && finalPathAllowed(file.value);
+  const bool allowed = plainFile && finalPathAllowed(file.get());
   if (!allowed) {
     throw refused(path, !plainFile ? "it is a link or junction." : "it leads outside the app's folders through a link or junction.");
   }
   LARGE_INTEGER start{};
-  if (!SetFilePointerEx(file.value, start, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) {
+  if (!SetFilePointerEx(file.get(), start, nullptr, FILE_BEGIN) || !SetEndOfFile(file.get())) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   DWORD written = 0;
-  if (!bytes.empty() && (!WriteFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())) {
+  if (!bytes.empty() && (!WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   deleteOnFailure.armed = false;

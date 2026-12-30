@@ -1,3 +1,4 @@
+#include "Listeners.hpp"
 #include "NativeWindow.hpp"
 #include <NitroUICore/AppActivity.hpp>
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
@@ -10,19 +11,8 @@ namespace margelo::nitro::renderer {
 namespace {
 
 template <typename Listeners, typename Argument>
-ListenerSubscription addListener(const std::shared_ptr<Listeners>& listeners, int id, const Callback<void(Argument)>& listener) {
-  listeners->emplace(id, listener);
-  std::weak_ptr<Listeners> weak = listeners;
-  return ListenerSubscription(Callback<void()>::make([weak, id] {
-    if (auto current = weak.lock()) {
-      current->erase(id);
-    }
-  }));
-}
-
-template <typename Listeners, typename Argument>
 void emit(const std::shared_ptr<Listeners>& listeners, const Argument& argument) {
-  // A listener may remove itself or add another one.
+  // As notify, except that a listener an earlier one removed is not called.
   const auto snapshot = *listeners;
   for (const auto& [id, listener] : snapshot) {
     if (!listeners->contains(id)) {
@@ -53,11 +43,11 @@ std::vector<std::shared_ptr<HybridWindowSpec>> HybridWindowScene::getWindows() {
 }
 
 ListenerSubscription HybridWindowScene::addOnOpenURLListener(const Callback<void(const std::string&)>& listener) {
-  return addListener(_urlListeners, _nextListener++, listener);
+  return subscribe(_urlListeners, _nextListener++, listener);
 }
 
 ListenerSubscription HybridWindowScene::addOnActivationStateChangedListener(const Callback<void(SceneActivationState)>& listener) {
-  return addListener(_stateListeners, _nextListener++, listener);
+  return subscribe(_stateListeners, _nextListener++, listener);
 }
 
 void HybridWindowScene::addWindow(const std::shared_ptr<HybridWindowSpec>& window) {

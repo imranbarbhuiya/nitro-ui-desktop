@@ -3,8 +3,8 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroWindows/ExecutablePath.hpp>
 #include <shellapi.h>
 #include <winrt/Windows.Data.Json.h>
 
@@ -66,7 +66,6 @@ struct Downloaded {
 
 struct SessionState {
   DevHostDelegate delegate;
-  bool started = false;
   bool shutDown = false;
   std::optional<Session> session;
   std::optional<std::string> pending;
@@ -74,9 +73,8 @@ struct SessionState {
   std::optional<std::string> loading;
   /** Ends the load in flight's requests when a newer load supersedes it. */
   std::shared_ptr<Cancellation> download;
-  uint64_t generation = 0;
   /** Loads started; the dev loop test checks a held Ctrl+R starts one. */
-  uint64_t loads = 0;
+  uint64_t generation = 0;
   /** The host has a runtime (the dev client ran in it). */
   bool runtimeRunning = false;
   /** The launcher's activations when a run found the app exiting: test runs print how many came after (shutdown). */
@@ -112,12 +110,6 @@ std::optional<std::wstring> argument(const wchar_t* name) {
   return value;
 }
 
-std::wstring executableStem() {
-  wchar_t path[MAX_PATH];
-  const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-  return fs::path(std::wstring(path, length)).stem().wstring();
-}
-
 /**
  `%LOCALAPPDATA%\NitroUI\<exe name>\Dev`: the remembered server and the saved bundles. Without LOCALAPPDATA, under
  %TEMP% instead, beside the scripts' folder (`temporaryDirectory`, named apart from it).
@@ -127,12 +119,12 @@ fs::path dataDirectory() {
   if (base.empty()) {
     base = fs::temp_directory_path().wstring();
   }
-  return fs::path(base) / L"NitroUI" / executableStem() / L"Dev";
+  return fs::path(base) / L"NitroUI" / windows::executablePath().stem() / L"Dev";
 }
 
 /** `%TEMP%\NitroUI\<exe name>\DevScripts`: scripts while a runtime maps them. */
 fs::path temporaryDirectory() {
-  return fs::temp_directory_path() / L"NitroUI" / executableStem() / L"DevScripts";
+  return fs::temp_directory_path() / L"NitroUI" / windows::executablePath().stem() / L"DevScripts";
 }
 
 /** The names `temporaryScript` gives: `<hex>-client.js` and `<hex>-app.js`. */
@@ -212,7 +204,12 @@ std::string readFile(const fs::path& path, size_t limit = 1024 * 1024) {
 void writeFile(const fs::path& path, const std::string& contents) {
   std::error_code ignored;
   fs::create_directories(path.parent_path(), ignored);
-  std::ofstream(path, std::ios::binary | std::ios::trunc) << contents;
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file << contents;
+  file.close();
+  if (!file) {
+    throw std::runtime_error("Could not write " + winrt::to_string(path.native()) + ".");
+  }
 }
 
 void removeScripts(std::vector<fs::path> paths) {
@@ -313,14 +310,6 @@ void saveBundle(const Downloaded& loaded, const std::string& url) {
   }
 }
 
-void reportError() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
-}
-
 /** The sourceURL the dev server gave the bundle (`//# sourceURL=nitro:///<hash>.js`), which /symbolicate maps. */
 std::string sourceURLOf(const fs::path& script, const std::string& fallback) {
   std::ifstream in(script, std::ios::binary | std::ios::ate);
@@ -395,7 +384,7 @@ void failLoad(const std::string& url, const std::wstring& message) {
   if (endLoadForExit()) {
     return;
   }
-  launcher::showWithError(message, url, [](const std::string& next) { loadFrom(next); });
+  launcher::showWithError(message, url);
 }
 
 /** What the exception being handled says. */
@@ -414,11 +403,11 @@ std::string exceptionMessage() {
 /** A load threw on the UI thread (running the scripts, the host's window and launch hooks): reported, and the launcher shows it. */
 void failLoadAfterException(const std::string& url) {
   const std::string message = exceptionMessage();
-  reportError();
+  report();
   try {
     failLoad(url, L"Loading from " + wide(redactedServerURL(url)) + L" failed: " + wide(message));
   } catch (...) {
-    reportError();
+    report();
   }
 }
 
@@ -438,17 +427,13 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   }
   // `DevBundles.hasAppBundle()` holds from the moment the app runs: the host shows the window (and runs its launch
   // hooks) inside `run`.
-  if (s.session.has_value()) {
-    s.session->appLoaded = !scripts.app.empty();
-  }
+  s.session->appLoaded = !scripts.app.empty();
   bool ran = false;
   try {
     s.runtimeRunning = true;
     ran = s.delegate.run(scripts);
   } catch (const DevScriptError& error) {
-    if (s.session.has_value()) {
-      s.session->appLoaded = false;
-    }
+    s.session->appLoaded = false;
     if (!error.app) {
       // The host tore the runtime down again.
       s.runtimeRunning = false;
@@ -458,14 +443,13 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
       if (endLoadForExit()) {
         return;
       }
-      launcher::showWithError(L"The dev client failed to start: " + wide(error.what()), url,
-                              [](const std::string& next) { loadFrom(next); });
+      launcher::showWithError(L"The dev client failed to start: " + wide(error.what()), url);
       return;
     }
     // The client runs and stays connected: fixing the app reloads it.
     ui::hideLoading();
     launcher::setStatus(L"The app bundle from " + wide(redactedServerURL(url)) + L" failed to run.");
-    errors::showLoadError(error.what(), "Bundle Error");
+    errors::show(error.what(), "Bundle Error");
     return;
   }
   if (!ran) {
@@ -733,7 +717,6 @@ void loadFrom(const std::string& url) {
     return;
   }
   const uint64_t generation = ++s.generation;
-  ++s.loads;
   // The load in flight is superseded: its requests end now, and its result is dropped (`deliver`).
   if (s.download != nullptr) {
     s.download->cancel();
@@ -747,7 +730,7 @@ void loadFrom(const std::string& url) {
 }
 
 uint64_t loadsStarted() {
-  return state().loads;
+  return state().generation;
 }
 
 bool loadInFlight() {
@@ -756,10 +739,6 @@ bool loadInFlight() {
 
 std::wstring appName() {
   return nitroWindowsAppDisplayName();
-}
-
-bool hasRuntime() {
-  return state().runtimeRunning;
 }
 
 void quitApp() {
@@ -808,18 +787,13 @@ bool DevSession::enabled() {
 }
 
 void DevSession::start(DevHostDelegate delegate) {
-  auto& s = state();
-  if (s.started) {
-    return;
-  }
-  s.started = true;
-  s.delegate = std::move(delegate);
+  state().delegate = std::move(delegate);
   sweepTemporaryScripts();
   registerUIRedraws();
   registerErrorRedraws();
   // JS callbacks the dev UI holds go before the runtime that owns them (a reload, the exit).
   windows::addRuntimeTeardownHook([] { releaseJsCallbacks(); });
-  launcher::show([](const std::string& url) { loadFrom(url); }, nullptr, false);
+  launcher::show(loadFrom, nullptr, false);
 }
 
 void DevSession::reload() {
@@ -836,7 +810,7 @@ void DevSession::reload() {
     choice = s.session->serverURL;
   }
   if (!choice.has_value()) {
-    launcher::show([](const std::string& url) { loadFrom(url); }, nullptr, false);
+    launcher::show(loadFrom, nullptr, false);
     return;
   }
   loadFrom(*choice);
@@ -848,11 +822,7 @@ void DevSession::windowShown(mux::Controls::Grid host) {
 
 void DevSession::shutdown() {
   auto& s = state();
-  if (s.shutDown) {
-    return;
-  }
   s.shutDown = true;
-  ++s.generation;
   if (s.download != nullptr) {
     s.download->cancel();
   }

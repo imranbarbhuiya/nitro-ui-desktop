@@ -1,5 +1,6 @@
 #include "WinHttp.hpp"
 #include <NitroUIErrors/UncaughtErrorReporter.hpp>
+#include <NitroModules/ThreadUtils.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINetworking/HybridWebSocket.hpp>
 #include <chrono>
@@ -36,10 +37,6 @@ namespace detail {
   constexpr int kHandshakeTimeoutMilliseconds = 60'000;
   /** How long a local close waits for the server's close frame before dropping the connection. */
   constexpr auto kCloseHandshakeWait = std::chrono::seconds(2);
-
-  bool onUIThread() {
-    return GetCurrentThreadId() == nitro::windows::uiThreadId();
-  }
 
   /** A message on its way to the server, copied off the JS heap. */
   struct Outgoing {
@@ -133,6 +130,8 @@ namespace detail {
     void receiveLoop();
     void sendLoop();
     void sendUntilClosed();
+    /** Ends the socket with `error`, unless it was closed or torn down locally: its state is settled already then. */
+    void fail(const std::exception_ptr& error);
     /** An unexpected exception on a worker: JS hears about it (unless closed locally) and the connection drops. */
     void failUnexpectedly(const std::exception_ptr& error);
     void endConnection();
@@ -336,7 +335,7 @@ namespace detail {
   void Transport::abortForTeardown() {
     // The host runs teardown hooks on the JS thread while the runtime still exists: settle the socket there,
     // without calling into a runtime that is going away.
-    if (auto socket = state.lock(); socket != nullptr && onUIThread()) {
+    if (auto socket = state.lock(); socket != nullptr && ThreadUtils::isUIThread()) {
       socket->finish(nullptr, false, kTeardownMessage);
     }
     abort(kTeardownMessage);
@@ -350,15 +349,18 @@ namespace detail {
     });
   }
 
-  void Transport::failUnexpectedly(const std::exception_ptr& error) {
-    bool local = false;
+  void Transport::fail(const std::exception_ptr& error) {
     {
       std::scoped_lock lock(_mutex);
-      local = _aborted || _closing;
+      if (_aborted || _closing) {
+        return;
+      }
     }
-    if (!local) {
-      post([error](SocketState& socket) { socket.finish(error); });
-    }
+    post([error](SocketState& socket) { socket.finish(error); });
+  }
+
+  void Transport::failUnexpectedly(const std::exception_ptr& error) {
+    fail(error);
     abort(kClosedMessage);
   }
 
@@ -381,16 +383,6 @@ namespace detail {
       }
     } connect;
 
-    const auto fail = [this](const std::exception_ptr& error) {
-      {
-        std::scoped_lock lock(_mutex);
-        if (_aborted || _closing) {
-          return;  // closed or torn down locally: the state is settled already
-        }
-      }
-      post([error](SocketState& socket) { socket.finish(error); });
-    };
-
     connect.handle = WinHttpConnect(session(), _host.c_str(), _port, 0);
     if (connect.handle == nullptr) {
       fail(networkError(GetLastError()));
@@ -399,7 +391,7 @@ namespace detail {
     }
     _request.reset(openRequest(connect.handle, L"GET", _path.c_str(), _secure ? WINHTTP_FLAG_SECURE : 0));
     if (_request.get() == nullptr) {
-      fail(_request.aborted() ? failure(kClosedMessage) : networkError(GetLastError()));
+      fail(networkError(GetLastError()));
       endConnection();
       return;
     }
@@ -425,7 +417,7 @@ namespace detail {
     });
     const bool answered = sent && _request.run([](HINTERNET request) { return WinHttpReceiveResponse(request, nullptr); });
     if (!answered) {
-      fail(networkError(_request.aborted() ? ERROR_WINHTTP_OPERATION_CANCELLED : GetLastError()));
+      fail(networkError(GetLastError()));
       _request.close();
       endConnection();
       return;
@@ -484,15 +476,8 @@ namespace detail {
         return;
       }
       discarding = true;
-      bool local = false;
-      {
-        std::scoped_lock lock(_mutex);
-        local = _aborted || _closing;
-      }
-      if (!local) {
-        post([](SocketState& socket) { socket.finish(failure(kMessageTooBig)); });
-        close(WINHTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS);
-      }
+      fail(failure(kMessageTooBig));
+      close(WINHTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS);
     };
     for (;;) {
       const size_t offset = message.size();
@@ -508,15 +493,8 @@ namespace detail {
         continue;
       }
       if (error != ERROR_SUCCESS) {
-        bool local = false;
-        {
-          std::scoped_lock lock(_mutex);
-          local = _aborted || _closing;
-        }
-        if (!local) {
-          // The connection dropped without a close frame, or a receive failed: a terminal error, then closed.
-          post([failed = networkError(error)](SocketState& socket) { socket.finish(failed); });
-        }
+        // The connection dropped without a close frame, or a receive failed: a terminal error, then closed.
+        fail(networkError(error));
         return;
       }
       switch (type) {
@@ -657,47 +635,21 @@ namespace detail {
   }
 
   /** The parts of a `ws://` or `wss://` URL WinHTTP connects to. Throws for anything else. */
-  struct SocketUrl {
-    std::wstring host;
-    INTERNET_PORT port = 0;
-    bool secure = false;
-    std::wstring path;
-  };
-
-  SocketUrl parseSocketUrl(const std::string& url) {
+  CrackedUrl parseSocketUrl(const std::string& url) {
     const std::string scheme = lowercase(url.substr(0, url.find("://")));
     const auto normalized = normalizeUrl(url);
     if ((scheme != "ws" && scheme != "wss") || !normalized.has_value()) {
       throw std::invalid_argument("Expected an absolute ws:// or wss:// URL.");
     }
-    const bool secure = scheme == "wss";
     // WinHTTP cracks http and https: the same URL with that scheme has the same host, port and path.
-    const std::wstring httpUrl = widen((secure ? "https" : "http") + normalized->substr(scheme.size()));
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof(parts);
-    parts.dwHostNameLength = static_cast<DWORD>(-1);
-    parts.dwUrlPathLength = static_cast<DWORD>(-1);
-    parts.dwExtraInfoLength = static_cast<DWORD>(-1);
-    parts.dwUserNameLength = static_cast<DWORD>(-1);
-    parts.dwPasswordLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(httpUrl.c_str(), static_cast<DWORD>(httpUrl.size()), 0, &parts) || parts.dwHostNameLength == 0) {
+    auto result = crackUrl(widen((scheme == "wss" ? "https" : "http") + normalized->substr(scheme.size())));
+    if (!result.has_value() || result->host.empty()) {
       throw std::invalid_argument("Expected an absolute ws:// or wss:// URL.");
     }
-    if (parts.dwUserNameLength > 0 || parts.dwPasswordLength > 0) {
+    if (result->hasCredentials) {
       throw std::invalid_argument("WebSocket URLs with credentials are not supported.");
     }
-    SocketUrl result;
-    result.secure = secure;
-    result.host.assign(parts.lpszHostName, parts.dwHostNameLength);
-    result.port = parts.nPort;
-    result.path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) + std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    if (const auto hash = result.path.find(L'#'); hash != std::wstring::npos) {
-      result.path.resize(hash);
-    }
-    if (result.path.empty()) {
-      result.path = L"/";
-    }
-    return result;
+    return *std::move(result);
   }
 
 } // namespace detail
@@ -707,7 +659,7 @@ using detail::SocketState;
 HybridWebSocket::HybridWebSocket(const std::string& url) {
   auto target = detail::parseSocketUrl(url);
   _state = std::make_shared<SocketState>();
-  _state->transport = std::make_shared<detail::Transport>(std::move(target.host), target.port, target.secure, std::move(target.path));
+  _state->transport = std::make_shared<detail::Transport>(std::move(target.host), target.port, target.secure, std::move(target.pathAndQuery));
   _state->transport->state = _state;
   if (!_state->transport->start()) {
     // Created while the runtime is being torn down: closed from the start, without calling into JS.
@@ -720,7 +672,7 @@ HybridWebSocket::~HybridWebSocket() {
   if (state == nullptr) {
     return;
   }
-  if (detail::onUIThread()) {
+  if (ThreadUtils::isUIThread()) {
     state->shutdown(false);
     return;
   }

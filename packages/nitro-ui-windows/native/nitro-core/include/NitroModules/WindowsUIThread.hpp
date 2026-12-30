@@ -19,7 +19,10 @@ void registerUIThread(UIThreadEnqueue enqueue);
 /** The thread that called `registerUIThread`, or 0 before that. */
 uint32_t uiThreadId() noexcept;
 
-/** Posts `task` to the UI thread. Returns false if no UI thread is registered or its queue is shutting down. */
+/**
+ Posts `task` to the UI thread, whose queue reports what it throws. Returns false if no UI thread is registered or its
+ queue is shutting down.
+ */
 bool enqueueOnUIThread(std::function<void()>&& task);
 
 /**

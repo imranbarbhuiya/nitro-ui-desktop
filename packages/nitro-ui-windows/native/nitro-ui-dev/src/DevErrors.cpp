@@ -4,7 +4,6 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
-#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
@@ -13,7 +12,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <map>
 #include <sstream>
 
 namespace margelo::nitro::dev {
@@ -113,19 +111,6 @@ ErrorState& state() {
   return *shared;
 }
 
-void report() {
-  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-}
-
-template <typename Function>
-void guarded(Function&& function) {
-  try {
-    function();
-  } catch (...) {
-    report();
-  }
-}
-
 Report* shownReport() {
   auto& s = state();
   if (s.buildError.has_value()) {
@@ -148,10 +133,6 @@ Report* findReport(uint64_t id) {
 }
 
 using ui::removeElement;
-
-std::wstring wide(const std::string& text) {
-  return std::wstring(winrt::to_hstring(text));
-}
 
 // The dev server's answer is read leniently: a missing field or one of another type (a color that came out as null)
 // gives the default, rather than losing the whole answer.
@@ -178,14 +159,8 @@ int jsonInt(const json::JsonObject& object, const wchar_t* key) {
 }
 
 std::optional<std::string> jsonOptionalString(const json::JsonObject& object, const wchar_t* key) {
-  if (!object.HasKey(key)) {
-    return std::nullopt;
-  }
-  const auto value = object.Lookup(key);
-  if (value.ValueType() != json::JsonValueType::String) {
-    return std::nullopt;
-  }
-  return winrt::to_string(value.GetString());
+  const auto value = jsonField(object, key, json::JsonValueType::String);
+  return value.has_value() ? std::optional(winrt::to_string(value->GetString())) : std::nullopt;
 }
 
 uint32_t rgb(double value) {
@@ -330,17 +305,14 @@ void logSymbolication(const std::string& message, const HttpResult& result, cons
   std::fflush(stdout);
 }
 
-void symbolicate(uint64_t id, const std::string& message, std::function<void()> then = nullptr) {
+void symbolicate(uint64_t id, const std::string& message) {
   auto& s = state();
   auto* report = findReport(id);
   if (!s.serverURL.has_value() || report == nullptr || report->symbolication != Report::Symbolication::NotAsked) {
-    if (then) {
-      then();
-    }
     return;
   }
   report->symbolication = Report::Symbolication::Pending;
-  const bool started = runWorker([id, message, url = joinURL(*s.serverURL, "symbolicate"), then] {
+  const bool started = runWorker([id, message, url = joinURL(*s.serverURL, "symbolicate")] {
     std::string response;
     const auto result = post(url, "text/plain; charset=utf-8", message, response, 10000, 8 * 1024 * 1024);
     logSymbolication(message, result, response);
@@ -348,19 +320,13 @@ void symbolicate(uint64_t id, const std::string& message, std::function<void()> 
     if (result.status != 200) {
       error = result.error.empty() ? "the dev server answered HTTP " + std::to_string(result.status) : result.error;
     }
-    windows::enqueueOnUIThread([id, error = std::move(error), response = std::move(response), then] {
+    windows::enqueueOnUIThread([id, error = std::move(error), response = std::move(response)] {
       guarded([&] { applySymbolication(id, response, error); });
-      if (then) {
-        guarded(then);
-      }
     });
   });
   if (!started) {
     report->symbolication = Report::Symbolication::Failed;
     report->symbolicationError = "the app is exiting";
-    if (then) {
-      then();
-    }
   }
 }
 
@@ -773,15 +739,6 @@ void show(const std::string& message, const std::string& title) {
   render();
 }
 
-void showLoadError(const std::string& message, const std::string& title) {
-  if (dropped(message, title)) {
-    return;
-  }
-  show(message, title);
-  state().sheetRequested = true;
-  present();
-}
-
 void showBuildError(const std::string& message, const std::string& title) {
   auto& s = state();
   if (dropped(message, title)) {
@@ -794,7 +751,7 @@ void showBuildError(const std::string& message, const std::string& title) {
   report.title = title;
   const uint64_t id = report.id;
   s.buildError = std::move(report);
-  symbolicate(id, message, [] { present(); });
+  symbolicate(id, message);
   render();
 }
 

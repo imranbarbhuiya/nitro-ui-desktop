@@ -76,7 +76,6 @@ protected:
 private:
   friend struct TabItems;
 
-  std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
   void rebuildItems();
   void applySelection();
   void contentSizeChanged(double width, double height);

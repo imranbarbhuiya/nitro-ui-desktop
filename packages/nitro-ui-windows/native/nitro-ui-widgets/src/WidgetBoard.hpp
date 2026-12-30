@@ -4,7 +4,6 @@
 #include <NitroUISwiftUI/TreePicture.hpp>
 #include <NitroWidgets/WidgetContext.hpp>
 #include <NitroWidgets/WidgetFamily.hpp>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>

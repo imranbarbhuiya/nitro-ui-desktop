@@ -1,3 +1,4 @@
+#include "AppEvents.hpp"
 #include "DesktopWindows.hpp"
 #include "Dialogs.hpp"
 #include "Menu.hpp"
@@ -34,35 +35,6 @@ uint64_t nextId = 0;
 DesktopSubscription inertSubscription() {
   return DesktopSubscription(Callback<void()>::make([] {}));
 }
-
-template <class... Args>
-struct Event {
-  using Listener = Callback<void(Args...)>;
-  using Entries = std::map<uint64_t, Listener>;
-  std::shared_ptr<Entries> entries;
-
-  DesktopSubscription add(const Listener& listener) {
-    if (!entries) entries = std::make_shared<Entries>();
-    const auto id = ++nextId;
-    entries->emplace(id, listener);
-    return DesktopSubscription(Callback<void()>::make([weak = std::weak_ptr(entries), id] {
-      if (const auto listeners = weak.lock()) listeners->erase(id);
-    }));
-  }
-
-  void emit(Args... args) const {
-    if (!entries) return;
-    // Snapshot in registration order. A callback can remove itself, destroy the window or open another one.
-    const auto snapshot = *entries;
-    for (const auto& [id, listener] : snapshot) {
-      try {
-        listener.callSync(args...);
-      } catch (...) {
-        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
-      }
-    }
-  }
-};
 
 struct DragRegion {
   std::weak_ptr<renderer::WinView> view;
@@ -112,10 +84,10 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
   bool pendingFrame = false;
   WindowFrame lastFrame{0, 0, 0, 0};
   std::optional<Callback<bool()>> shouldClose;
-  Event<> focused, blurred, closing;
-  Event<const WindowPosition&> moved;
-  Event<const WindowSize&> resized;
-  Event<bool> fullscreenChanged;
+  app::Listeners<> focused, blurred, closing;
+  app::Listeners<const WindowPosition&> moved;
+  app::Listeners<const WindowSize&> resized;
+  app::Listeners<bool> fullscreenChanged;
   DragRegions regions;
 
   explicit DesktopWindowState(const std::shared_ptr<renderer::HybridViewControllerSpec>& controller)
