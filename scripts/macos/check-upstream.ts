@@ -11,7 +11,7 @@ import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/v
 const repoRoot = resolve(import.meta.dir, '../..')
 const macNativeRoot = join(repoRoot, 'packages/nitro-ui-macos/native')
 
-const UPSTREAM_PACKAGES = [
+export const UPSTREAM_PACKAGES = [
   'nitro-ui-core',
   'nitro-links',
   'nitro-ui-runtime',
@@ -25,6 +25,7 @@ const UPSTREAM_PACKAGES = [
   'nitro-hermes',
   'nitro-ui-layout',
   'nitro-ui-layout-starlight',
+  'nitro-ui-layout-yoga',
   'nitro-ui-harness',
   'nitro-ui-swiftui',
   'nitro-ui-widgets',
@@ -39,7 +40,9 @@ const HARNESS_FILES = [
   'src/runner.ts',
 ] as const
 
-const OVERRIDDEN_BUNDLER_FILES = [
+/** The bundler files the desktop CLIs replace, or call with their own options. */
+export const BUNDLER_FILES = [
+  'src/bundle.ts',
   'src/inlinePlatform.ts',
   'src/dev.ts',
   'src/release.ts',
@@ -309,7 +312,12 @@ function isInTarget(relFile: string, targets: readonly string[]): boolean {
   return targets.some((target) => relFile.startsWith(`Sources/${target}/`))
 }
 
-function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
+/** Whether the Mac overlay has its own version of the file, at the same path. */
+function isReplacedByOverlay(pkgName: string, relFile: string): boolean {
+  return existsSync(join(macNativeRoot, pkgName, relFile))
+}
+
+export function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
   if (relFile === 'Package.swift') return false
   if (relFile.includes('/android/') || relFile.startsWith('nitrogen/generated/android/')) return false
 
@@ -342,6 +350,10 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
       )
     case 'nitro-ui-layout-starlight':
       return relFile.startsWith('Sources/') || relFile.startsWith('include/')
+    case 'nitro-ui-layout-yoga':
+      return relFile.startsWith('Sources/') || relFile.startsWith('include/') || relFile.startsWith('yoga/')
+    case 'nitro-mmkv':
+      return relFile.startsWith('cpp/') || relFile.startsWith('nitrogen/generated/')
     case 'nitro-links':
     case 'nitro-ui-renderer':
     case 'nitro-ui-navigation':
@@ -352,13 +364,16 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
     case 'nitro-ui-swiftui':
     case 'nitro-ui-widgets':
       // prepare links all of these, except the files the Mac overlay replaces.
-      return relFile.startsWith('nitrogen/generated/') || relFile.startsWith('ios/') || relFile.startsWith('extension/')
+      if (relFile.startsWith('nitrogen/generated/')) return true
+      return (relFile.startsWith('ios/') || relFile.startsWith('extension/')) && !isReplacedByOverlay(pkgName, relFile)
     default:
       return false
   }
 }
 
-function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
+export function isUpstreamIOSFile(pkgName: string, relFile: string): boolean {
+  // Objective-C++, which the overlay replaces as a whole directory.
+  if (pkgName === 'nitro-mmkv') return relFile.startsWith('ios/')
   if (!relFile.endsWith('.swift')) return false
   if (relFile.startsWith('nitrogen/generated/')) return false
 
@@ -375,19 +390,22 @@ function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
     case 'nitro-ui-navigation':
     case 'nitro-ui-glass':
       return relFile.startsWith('Sources/') || relFile.startsWith('ios/')
+    case 'nitro-ui-swiftui':
+    case 'nitro-ui-widgets':
+      return isReplacedByOverlay(pkgName, relFile)
     default:
       return false
   }
 }
 
-async function buildMacCounterpartIndex(): Promise<Map<string, Map<string, string[]>>> {
+export async function buildMacCounterpartIndex(): Promise<Map<string, Map<string, string[]>>> {
   const index = new Map<string, Map<string, string[]>>()
-  for (const pkgName of ['nitro-ui-core', 'nitro-links', 'nitro-ui-runtime', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-ui-dev', 'nitro-ui-glass', 'nitro-ui-swiftui', 'nitro-ui-widgets']) {
+  for (const pkgName of ['nitro-ui-core', 'nitro-links', 'nitro-mmkv', 'nitro-ui-runtime', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-ui-dev', 'nitro-ui-glass', 'nitro-ui-swiftui', 'nitro-ui-widgets']) {
     const dir = join(macNativeRoot, pkgName)
     const files = await listAllFiles(dir)
     const byBase = new Map<string, string[]>()
     for (const file of files) {
-      if (!file.endsWith('.swift')) continue
+      if (!/\.(swift|mm)$/.test(file)) continue
       const base = basename(file)
       const relFromRepo = `packages/nitro-ui-macos/native/${pkgName}/${file}`
       const existing = byBase.get(base)
@@ -469,7 +487,7 @@ async function main(): Promise<void> {
     const sharedNativeChanges: string[] = []
     const iosCounterpartChanges: string[] = []
     const packageSwiftChanges: string[] = []
-    const bundlerOverrideChanges: string[] = []
+    const bundlerChanges: string[] = []
     const harnessChanges: string[] = []
 
     for (let i = 0; i < UPSTREAM_PACKAGES.length; i += 1) {
@@ -517,9 +535,9 @@ async function main(): Promise<void> {
       )
       sharedNativeChanges.push(...formatDiff(pkgName, sharedDiff))
 
-      // 4. Upstream iOS Swift files + Mac counterpart mapping
+      // 4. Upstream iOS files + Mac counterpart mapping
       const iosDiff = await diffFilteredFiles(basePkg.directory, targetPkg.directory, (file) =>
-        isUpstreamIOSSwiftFile(pkgName, file),
+        isUpstreamIOSFile(pkgName, file),
       )
       const counterpartMap = macCounterparts.get(pkgName)
       const formatCounterpart = (file: string): string => {
@@ -539,15 +557,15 @@ async function main(): Promise<void> {
       )
       packageSwiftChanges.push(...formatDiff(pkgName, manifestDiff))
 
-      // 6. Bundler files overridden by nitro-ui-macos
+      // 6. Bundler files the CLIs replace or call
       if (pkgName === 'nitro-ui-bundler') {
-        const overrideSet = new Set<string>(OVERRIDDEN_BUNDLER_FILES)
+        const bundlerSet = new Set<string>(BUNDLER_FILES)
         const bundlerDiff = await diffFilteredFiles(
           basePkg.directory,
           targetPkg.directory,
-          (file) => overrideSet.has(file),
+          (file) => bundlerSet.has(file),
         )
-        bundlerOverrideChanges.push(...formatDiff(pkgName, bundlerDiff))
+        bundlerChanges.push(...formatDiff(pkgName, bundlerDiff))
       }
 
       // 7. Harness files the test command depends on
@@ -573,9 +591,9 @@ async function main(): Promise<void> {
     printSection('nitro-core version changes', nitroCoreChanges)
     printSection('Spec member changes (.nitro.ts)', specChanges)
     printSection('Linked shared Swift/C++ file changes', sharedNativeChanges)
-    printSection('Upstream iOS Swift changes (with Mac counterparts)', iosCounterpartChanges)
+    printSection('Upstream iOS file changes (with Mac counterparts)', iosCounterpartChanges)
     printSection('Package.swift manifest changes', packageSwiftChanges)
-    printSection('Overridden bundler file changes (inlinePlatform.ts, dev.ts, release.ts)', bundlerOverrideChanges)
+    printSection('Changes to bundler files we replace or call', bundlerChanges)
     printSection('Harness file changes (host and runner used by `nitro-ui-macos test`)', harnessChanges)
 
     const totalChanges =
@@ -585,7 +603,7 @@ async function main(): Promise<void> {
       sharedNativeChanges.length +
       iosCounterpartChanges.length +
       packageSwiftChanges.length +
-      bundlerOverrideChanges.length +
+      bundlerChanges.length +
       harnessChanges.length
 
     console.log(`\nSummary: ${totalChanges} relevant upstream change(s) between ${baseVersion} and ${targetVersion}.`)
@@ -597,4 +615,4 @@ async function main(): Promise<void> {
   }
 }
 
-await main()
+if (import.meta.main) await main()

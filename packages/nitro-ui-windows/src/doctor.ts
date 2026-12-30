@@ -299,7 +299,8 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
   const other = WINDOWS_ARCHES.find((arch) => arch !== host) ?? 'arm64'
   checks.push({ name: 'Windows', status: 'pass', detail: `${release()} ${host}` })
 
-  const visualStudio = await findVisualStudio([vsCppComponent(host)])
+  // The one `build` uses, else one that only lacks Clang, to say so.
+  const visualStudio = (await findVisualStudio([vsCppComponent(host), VS_CLANG_COMPONENT])) ?? (await findVisualStudio([vsCppComponent(host)]))
   if (visualStudio === undefined) {
     checks.push({
       name: 'Visual Studio Build Tools',

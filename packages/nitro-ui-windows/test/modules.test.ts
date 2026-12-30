@@ -66,6 +66,20 @@ describe('discoverModules', () => {
     }
   })
 
+  test('says when an included package has no nitro.json, also when the app depends on it', async () => {
+    const app = await mkdtemp(join(tmpdir(), 'windows-include-'))
+    try {
+      const directory = join(app, 'node_modules', 'plain')
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'plain', version: '1.0.0' }))
+      await writeFile(join(app, 'package.json'), JSON.stringify({ dependencies: { plain: '1.0.0' } }))
+      expect((await discover(app)).modules.some((module) => module.packageName === 'plain')).toBe(false)
+      await expect(discover(app, ['plain'])).rejects.toThrow('nativeModules.include lists "plain", which has no nitro.json')
+    } finally {
+      await rm(app, { recursive: true, force: true })
+    }
+  })
+
   test('adds the dev tools once, as a Debug-only framework module before the app modules', async () => {
     const { modules } = await discover()
     const dev = modules.filter((module) => module.packageName === 'nitro-ui-dev')

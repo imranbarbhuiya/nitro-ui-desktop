@@ -1,6 +1,6 @@
 # Desktop API parity
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus, tray icons, dialogs, local notifications and view interactions, with the exceptions below. Use `isMacOS()` for macOS-only calls and AppKit controls.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus, tray icons, dialogs, local notifications, view interactions and native controls, with the exceptions below. Use `isMacOS()` for macOS-only calls.
 
 The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. `Windows equivalent` uses the corresponding Windows feature, and `partial` has the limits described below. An `unsupported` member or a generated `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
 

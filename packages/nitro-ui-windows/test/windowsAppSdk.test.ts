@@ -1,7 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import * as fs from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runCapture } from '#tooling/run'
 import {
   cppwinrtCommand,
   nugetDownloadUrl,
@@ -71,6 +74,86 @@ describe('restorePackages', () => {
       },
     })
     expect(restored.get(pin.id)).toBe(directory)
+  })
+
+  test('leaves nothing in the cache when extracting fails', async () => {
+    const cacheRoot = join(root, 'cache')
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // The pin's bytes are no archive.
+      await expect(restorePackages([pin], { cacheRoot: cacheRoot, nugetFolder: join(root, 'nuget'), download: async () => bytes })).rejects.toThrow('tar')
+    } finally {
+      log.mockRestore()
+    }
+    expect(await readdir(join(cacheRoot, 'example.package'))).toEqual([])
+  })
+
+  /** An archive tar can extract, and its pin. */
+  async function packedFile(): Promise<{ archive: Uint8Array; packed: PinnedPackage }> {
+    await writeFile(join(root, 'file.txt'), 'content')
+    await runCapture([tarExecutable(), '-cf', 'package.tar', 'file.txt'], { cwd: root })
+    const archive = new Uint8Array(await readFile(join(root, 'package.tar')))
+    return { archive: archive, packed: { ...pin, sha512: sha512Base64(archive) } }
+  }
+
+  test('keeps the package another command puts in place just before this one does', async () => {
+    const { archive, packed } = await packedFile()
+    const cacheRoot = join(root, 'cache')
+    const directory = join(cacheRoot, 'example.package', '1.2.3')
+    let placed = false
+    const placeOther = () => {
+      if (placed) return
+      placed = true
+      mkdirSync(directory, { recursive: true })
+      writeFileSync(join(directory, '.nitro-ui-windows.sha512'), `${packed.sha512}\n`)
+      writeFileSync(join(directory, 'in use'), '')
+    }
+    // The other command's folder appears at this one's first change to it, after every check it could make before.
+    const { rm: remove, rename } = fs
+    const removing = spyOn(fs, 'rm').mockImplementation((path, options) => {
+      if (path === directory) placeOther()
+      return remove(path, options)
+    })
+    const renaming = spyOn(fs, 'rename').mockImplementation((from, to) => {
+      if (to === directory) placeOther()
+      return rename(from, to)
+    })
+    try {
+      await restorePackages([packed], { cacheRoot: cacheRoot, nugetFolder: join(root, 'nuget'), download: async () => archive })
+    } finally {
+      removing.mockRestore()
+      renaming.mockRestore()
+    }
+    expect(placed).toBe(true)
+    expect((await readdir(directory)).toSorted()).toEqual(['.nitro-ui-windows.sha512', 'in use'])
+  })
+
+  test('replaces a folder that is not the pinned package', async () => {
+    const { archive, packed } = await packedFile()
+    const cacheRoot = join(root, 'cache')
+    const directory = join(cacheRoot, 'example.package', '1.2.3')
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'left over'), '')
+    await restorePackages([packed], { cacheRoot: cacheRoot, nugetFolder: join(root, 'nuget'), download: async () => archive })
+    expect((await readdir(directory)).toSorted()).toEqual(['.nitro-ui-windows.sha512', 'file.txt'])
+  })
+
+  test('keeps the package another command restored while this one was downloading', async () => {
+    const { archive, packed } = await packedFile()
+    const cacheRoot = join(root, 'cache')
+    const options = { cacheRoot: cacheRoot, nugetFolder: join(root, 'nuget'), download: async () => archive }
+    const directory = join(cacheRoot, 'example.package', '1.2.3')
+    const restored = await restorePackages([packed], {
+      ...options,
+      download: async () => {
+        await restorePackages([packed], options)
+        await writeFile(join(directory, 'in use'), '')
+        return archive
+      },
+    })
+    expect(restored.get(pin.id)).toBe(directory)
+    expect((await readdir(directory)).toSorted()).toEqual(['.nitro-ui-windows.sha512', 'file.txt', 'in use'])
+    expect(await readdir(join(cacheRoot, 'example.package'))).toEqual(['1.2.3'])
   })
 })
 

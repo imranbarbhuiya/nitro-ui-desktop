@@ -1,0 +1,69 @@
+name: Deploy site
+
+# Called when website changes reach main (site.yml) and by a release (continuous-delivery.yml). The website is main's.
+# The guides, PARITY.md and the API types come from the latest release, so the docs never describe changes that aren't
+# on npm yet.
+on:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: website-deploy
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Not the caller's commit: a release's tag can be behind main, and would put back an older website.
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Use the latest release's guides
+        working-directory: .
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v*')
+          # Read the release's version without changing the workspace lockfile inputs.
+          git show "$tag:packages/nitro-ui-desktop/package.json" > "$RUNNER_TEMP/nitro-ui-desktop.json"
+          echo "NITRO_DESKTOP_MANIFEST=$RUNNER_TEMP/nitro-ui-desktop.json" >> "$GITHUB_ENV"
+          paths=(packages/nitro-ui-macos/docs packages/nitro-ui-macos/PARITY.md packages/nitro-ui-macos/src/config.ts packages/nitro-ui-desktop/src)
+          # The NitroUI pin moved from nitro-ui-macos to desktop-tooling after 0.0.6; take whichever the release has.
+          pins=(packages/desktop-tooling/src/versions.ts packages/nitro-ui-macos/src/versions.ts)
+          rm -rf "${paths[@]}" "${pins[@]}"
+          git checkout "$tag" -- "${paths[@]}"
+          found=0
+          for pin in "${pins[@]}"; do
+            if git cat-file -e "$tag:$pin" 2>/dev/null; then git checkout "$tag" -- "$pin"; found=1; fi
+          done
+          if [ "$found" -eq 0 ]; then echo "::error::$tag has no versions.ts with the NitroUI pin"; exit 1; fi
+          echo "Guides and types from $tag"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install the workspace
+        run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: .
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Build and deploy
+        run: bun run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

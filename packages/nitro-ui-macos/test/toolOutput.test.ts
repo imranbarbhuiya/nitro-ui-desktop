@@ -211,6 +211,39 @@ describe('swift build output', () => {
     ])
   })
 
+  test("keeps clang's fatal errors, each with its own include chain", () => {
+    const missingHeader = ['In file included from A.cpp:1:', "./A.hpp:1:10: fatal error: 'gone.h' file not found", '    1 | #include "gone.h"', '      |          ^~~~~~~~']
+    const typeError = ["B.cpp:1:17: error: cannot initialize return object of type 'int' with an lvalue of type 'const char[2]'", '    1 | int f(){ return "x"; }']
+    const moduleError = [
+      "While building module 'M' imported from ./h.h:1:",
+      'In file included from <module-includes>:1:',
+      "In module 'N' imported from m.h:1:",
+      "n.h:2:10: fatal error: 'nope.h' file not found",
+    ]
+    const output = [...missingHeader, '1 error generated.', ...typeError, ...moduleError, '1 error generated.'].join('\n')
+    expect(compilerDiagnostics(output)).toEqual([
+      { severity: 'error', file: './A.hpp', text: missingHeader.join('\n') },
+      { severity: 'error', file: 'B.cpp', text: typeError.join('\n') },
+      { severity: 'error', file: 'n.h', text: moduleError.join('\n') },
+    ])
+  })
+
+  test('keeps errors without a place in the source, and an include chain only for the header it leads to', () => {
+    const output = [
+      "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macosx14.0'",
+      '',
+      'In file included from A.cpp:1:',
+      'something the parser does not know',
+      'B.cpp:1:1: error: unknown type name',
+      'fatal error: too many errors emitted, stopping now [-ferror-limit=]',
+    ].join('\n')
+    expect(compilerDiagnostics(output).map(({ severity, text }) => [severity, text])).toEqual([
+      ['error', "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macosx14.0'"],
+      ['error', 'B.cpp:1:1: error: unknown type name'],
+      ['error', 'fatal error: too many errors emitted, stopping now [-ferror-limit=]'],
+    ])
+  })
+
   test('drops terminal link markers around diagnostic group names', () => {
     const line = `/pkg/A.swift:1:29: warning: never used [#${esc}]8;;https://docs.swift.org/x${esc}\\NoUsage${esc}]8;;${esc}\\]`
     expect(compilerDiagnostics(line)[0]?.text).toBe('/pkg/A.swift:1:29: warning: never used [#NoUsage]')

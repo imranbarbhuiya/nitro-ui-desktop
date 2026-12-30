@@ -151,23 +151,23 @@ export async function discoverModules(options: {
     seen.add(name)
   }
 
-  const candidates: { packageName: string; directory: string; forced: boolean }[] = []
+  const candidates: { packageName: string; directory: string }[] = []
   const manifestPath = join(root, 'package.json')
   if (await fileExists(manifestPath)) {
     const manifest = appManifestSchema.parse(await readPackageManifest(manifestPath))
     for (const name of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies }).sort()) {
       const directory = tryPackageDirectory(name, [root])
-      if (directory !== undefined) candidates.push({ packageName: name, directory: directory, forced: false })
+      if (directory !== undefined) candidates.push({ packageName: name, directory: directory })
     }
   }
   for (const directory of await localModuleDirectories(root, options.modulePatterns)) {
     const name = z.object({ name: z.string() }).safeParse(await readPackageManifest(join(directory, 'package.json')))
-    candidates.push({ packageName: name.success ? name.data.name : basename(directory), directory: directory, forced: false })
+    candidates.push({ packageName: name.success ? name.data.name : basename(directory), directory: directory })
   }
   for (const name of options.include) {
     const directory = tryPackageDirectory(name, [root])
     if (directory === undefined) throw new Error(`windows/config.json nativeModules.include lists "${name}", which isn't installed.`)
-    candidates.push({ packageName: name, directory: directory, forced: true })
+    candidates.push({ packageName: name, directory: directory })
   }
 
   for (const candidate of candidates) {
@@ -180,10 +180,11 @@ export async function discoverModules(options: {
       }
       continue
     }
-    if (NEVER_LINKED.has(candidate.packageName) && candidate.forced === false) continue
+    const forced = options.include.includes(candidate.packageName)
+    if (NEVER_LINKED.has(candidate.packageName) && forced === false) continue
     const module = await toModule(candidate.packageName, candidate.directory, false)
     if (module === undefined) {
-      if (candidate.forced) throw new Error(`windows/config.json nativeModules.include lists "${candidate.packageName}", which has no ${nitroConfigName(candidate.packageName)}.`)
+      if (forced) throw new Error(`windows/config.json nativeModules.include lists "${candidate.packageName}", which has no ${nitroConfigName(candidate.packageName)}.`)
       continue
     }
     if (module.nitroJson.environment !== 'bare') {

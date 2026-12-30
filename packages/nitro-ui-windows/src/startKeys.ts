@@ -9,8 +9,6 @@ export const START_ENV_FILE_VARIABLE = 'NITRO_UI_WINDOWS_START_ENV_FILE'
 /** The address `start` listens on and `run` connects to. The app runs on this PC, so nothing else needs to reach it. */
 export const DEV_SERVER_HOST = '127.0.0.1'
 
-export const DEFAULT_DEV_SERVER_PORT = 8081
-
 /** The dev server URL for `port` on this PC. */
 export function devServerURL(port: number | string): string {
   return `http://${DEV_SERVER_HOST}:${port}`

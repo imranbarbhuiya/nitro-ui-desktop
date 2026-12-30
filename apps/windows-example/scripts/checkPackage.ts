@@ -160,7 +160,8 @@ function removeUnpacked(): void {
 }
 
 const manifest = join(dist, `${base}-msix`, 'AppxManifest.xml')
-if (existsSync(join(dist, `${base}.msix`))) {
+const hasMsix = existsSync(join(dist, `${base}.msix`))
+if (hasMsix) {
   const xml = existsSync(manifest) ? readFileSync(manifest, 'utf8') : ''
   if (xml === '') errors.push(`${manifest} is missing`)
   else {
@@ -180,5 +181,5 @@ if (errors.length > 0) {
 }
 console.log(
   `Packaged app OK: ${base}.zip, unpacked, ran self-contained (${modules.length} modules; the Windows App Runtime, WinUI and the C++ runtime from its folder, ` +
-  `none from an installed Windows App Runtime)${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
+  `none from an installed Windows App Runtime)${hasMsix ? '; its MSIX registers the runtime itself' : ''}.`,
 )

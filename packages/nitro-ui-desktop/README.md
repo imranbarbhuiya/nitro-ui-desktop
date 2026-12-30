@@ -1,6 +1,6 @@
 # nitro-ui-desktop
 
-Desktop APIs for NitroUI apps on [macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/README.md) and [Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md), plus native AppKit controls on macOS.
+Desktop APIs and native controls for NitroUI apps on [macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/README.md) and [Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md).
 
 ## Requirements
 

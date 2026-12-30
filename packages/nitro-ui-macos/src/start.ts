@@ -1,12 +1,14 @@
 import { join, resolve } from 'node:path'
+import { assertPortAvailable, requestedPort } from '#tooling/devServerPort'
 import { writeEnvTypes } from '#tooling/envTypes'
-import { fileExists } from '#tooling/files'
+import { displayPath, fileExists } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { stopOnSignals } from '#tooling/run'
 import { appExecutablePath, appOutputPath, followAppOutput, streamAppLogs } from './appLogs'
-import { writeDevServerMarker } from './devServerMarker'
+import { devServerMarkerPath, writeDevServerMarker } from './devServerMarker'
 import { readMacOSConfig, readOptionalAppConfig, type ResolvedMacOSConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
+import { parseServerURL } from './runApp'
 import { START_ENV_FILE_VARIABLE, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
 import { verifyInstalledVersions } from './versions'
 
@@ -15,55 +17,6 @@ interface StartOptions {
   port?: number
   /** Replaces the app's `.env` files. */
   envFile?: string
-}
-
-function resolveRequestedPort(explicitPort: number | undefined): number {
-  if (explicitPort !== undefined) return explicitPort
-  const envURL = process.env.NITRO_DEV_SERVER_URL
-  if (envURL !== undefined && envURL !== '') {
-    try {
-      const parsed = new URL(envURL)
-      if (parsed.port !== '') {
-        const numeric = Number(parsed.port)
-        if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535) {
-          return numeric
-        }
-      }
-    } catch {
-      // Ignore malformed env URL and fall back to default port.
-    }
-  }
-  return 8081
-}
-
-export async function assertPortAvailable(port: number): Promise<void> {
-  const hosts = ['127.0.0.1', '0.0.0.0']
-  for (const hostname of hosts) {
-    let listener: { stop(closeActiveConnections?: boolean): void } | undefined
-    try {
-      listener = Bun.listen({
-        hostname: hostname,
-        port: port,
-        socket: {
-          data() {},
-        },
-      })
-    } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
-      const message = error instanceof Error ? error.message : String(error)
-      if (
-        code === 'EADDRINUSE' ||
-        message.includes('EADDRINUSE') ||
-        message.toLowerCase().includes('in use') ||
-        message.includes('Failed to listen')
-      ) {
-        throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
-      }
-      throw error
-    } finally {
-      listener?.stop(true)
-    }
-  }
 }
 
 /**
@@ -91,8 +44,9 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   const appConfig = await readOptionalAppConfig(root)
   const entryRelative = macConfig?.entry ?? appConfig.entry
 
-  const effectivePort = resolveRequestedPort(port)
-  await assertPortAvailable(effectivePort)
+  const effectivePort = requestedPort(port, process.env.NITRO_DEV_SERVER_URL, parseServerURL)
+  // The dev server listens on every interface.
+  await assertPortAvailable(effectivePort, { hosts: ['127.0.0.1', '0.0.0.0'] })
 
   const roots = resolutionRoots(root)
   await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })
@@ -105,9 +59,8 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   const env: Record<string, string | undefined> = {
     ...process.env,
     NITRO_UI_MACOS_BUNDLER_DIRECTORY: bundlerDir,
-  }
-  if (port !== undefined) {
-    env.NITRO_DEV_SERVER_URL = `http://localhost:${port}`
+    // The dev server takes its port from this URL, and prints it.
+    NITRO_DEV_SERVER_URL: `http://localhost:${effectivePort}`,
   }
   // The preload adds `d` and `shift+d` to the dev server's keys when there is a macOS project to build.
   if (macConfig !== undefined) {
@@ -148,10 +101,18 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   })
 
   const removeSignalHandlers = stopOnSignals(server)
-  const removeMarker = await writeDevServerMarker(root, effectivePort)
-  const stopAppLogs = macConfig === undefined ? () => {} : await showDebugAppLogs(root, macConfig)
-
+  let removeMarker = () => {}
+  let stopAppLogs = () => {}
   try {
+    try {
+      removeMarker = await writeDevServerMarker(root, effectivePort)
+    } catch (error) {
+      // Without the marker `run` would take this server for someone else's: stop it rather than leave it serving.
+      server.kill()
+      await server.exited
+      throw new Error(`Can't record the dev server in ${displayPath(devServerMarkerPath(root))}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (macConfig !== undefined) stopAppLogs = await showDebugAppLogs(root, macConfig)
     const exitCode = await server.exited
     if (exitCode !== 0) {
       process.exitCode = exitCode

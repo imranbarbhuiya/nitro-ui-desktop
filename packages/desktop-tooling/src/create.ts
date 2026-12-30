@@ -9,7 +9,7 @@ import { SUPPORTED_NITRO_UI_VERSION } from './versions'
 
 const appPackageSchema = z.object({
   dependencies: z.record(z.string(), z.string()).optional(),
-}).passthrough()
+})
 
 export interface CreateCommandOptions {
   cwd: string
@@ -116,9 +116,10 @@ export async function createApp(options: CreateAppOptions, target: CreateTarget)
   await runCommand(['bun', 'x', scaffolder, directory, '--no-install'], { cwd: cwd, verbose: verbose, quiet: true })
 
   const manifestPath = join(directory, 'package.json')
-  const manifest = appPackageSchema.parse(await readPackageManifest(manifestPath))
+  // Written back as read: a manifest parsed with the schema would move `dependencies` to the top.
+  const manifest = z.record(z.string(), z.unknown()).parse(await readPackageManifest(manifestPath))
   const dependencies = {
-    ...manifest.dependencies,
+    ...appPackageSchema.parse(manifest).dependencies,
     [target.packageName]: packageSpec === undefined ? target.packageVersion : packageSpecFor(packageSpec, cwd),
   }
   await writeFile(manifestPath, `${JSON.stringify({ ...manifest, dependencies: dependencies }, undefined, 2)}\n`)

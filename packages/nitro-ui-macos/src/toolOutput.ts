@@ -53,8 +53,10 @@ export interface CompilerDiagnostic {
   text: string
 }
 
-const locatedHeader = /^(.+?):\d+:\d+: (error|warning|note|remark): /
-const toolHeader = /^(?:[\w.+-]+: )?(error|warning): /
+const locatedHeader = /^(.+?):\d+:\d+: (?:fatal )?(error|warning|note|remark): /
+// `<unknown>:0:` is what the Swift compiler prints for an error with no place in the source.
+const toolHeader = /^(?:<unknown>:0: |[\w.+-]+: )?(?:fatal )?(error|warning): /
+const includeChainStart = /^(?:In file included|While building module '.+' imported) from /
 const swiftBuildNoise = [
   /^\[\d+ ?\/ ?\d+\]/,
   /^\[Planning /,
@@ -69,7 +71,7 @@ const swiftBuildNoise = [
 /**
  * Splits `swift build` output into its diagnostics, dropping progress lines and the build system's own summaries.
  * A diagnostic is its header line plus the lines after it up to a blank line or the next header; `In file included from`
- * lines join the diagnostic they lead to, and located notes join the diagnostic before them.
+ * and module import lines join the diagnostic they lead to, and located notes join the diagnostic before them.
  */
 export function compilerDiagnostics(output: string): CompilerDiagnostic[] {
   const diagnostics: CompilerDiagnostic[] = []
@@ -102,7 +104,7 @@ export function compilerDiagnostics(output: string): CompilerDiagnostic[] {
       finish()
       continue
     }
-    if (line.startsWith('In file included from ')) {
+    if (includeChainStart.test(line) || (includeChain.length > 0 && line.startsWith("In module '"))) {
       if (includeChain.length === 0) finish()
       includeChain.push(line)
       continue
@@ -126,6 +128,7 @@ export function compilerDiagnostics(output: string): CompilerDiagnostic[] {
       includeChain = []
       continue
     }
+    includeChain = []
     current?.lines.push(line)
   }
   finish()

@@ -3,6 +3,7 @@ import { closeSync, writeSync } from 'node:fs'
 import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { requestedPort } from '#tooling/devServerPort'
 import { runCapture } from '#tooling/run'
 import { serveOnHost } from '../src/loopbackServer'
 import {
@@ -16,7 +17,7 @@ import {
   redactServerURL,
   serverFileURL,
 } from '../src/runApp'
-import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
+import { followAppLog, portDeniedMessage } from '../src/start'
 import { devServerURL, launchCommand, launchKeys, REFUSED_KEYS, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
 
 async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
@@ -28,74 +29,23 @@ async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
 }
 
 describe('start', () => {
-  test('uses --port, else the port of NITRO_DEV_SERVER_URL, else 8081', () => {
-    // The warnings for the refused values are the next test's.
-    const quiet = () => {}
-    expect(requestedPort(9000, 'http://127.0.0.1:7000', quiet)).toBe(9000)
-    expect(requestedPort(undefined, 'http://127.0.0.1:7000', quiet)).toBe(7000)
-    expect(requestedPort(undefined, 'http://127.0.0.1', quiet)).toBe(8081)
-    // Without a scheme, as run and the app read it.
-    expect(requestedPort(undefined, '127.0.0.1:7000', quiet)).toBe(7000)
-    expect(requestedPort(undefined, 'localhost:7000/', quiet)).toBe(7000)
-    expect(requestedPort(undefined, 'http://user@127.0.0.1:7000', quiet)).toBe(8081)
-    expect(requestedPort(undefined, 'not a url', quiet)).toBe(8081)
-    expect(requestedPort(undefined, undefined, quiet)).toBe(8081)
-  })
-
-  test('warns, naming the value, when NITRO_DEV_SERVER_URL is one run refuses', () => {
+  test('reads the port of NITRO_DEV_SERVER_URL as run and the app read the address', () => {
     const warnings: string[] = []
-    const warn = (message: string) => warnings.push(message)
-    expect(requestedPort(undefined, 'not a url', warn)).toBe(8081)
-    expect(requestedPort(undefined, 'http://user@127.0.0.1:7000', warn)).toBe(8081)
-    expect(warnings).toHaveLength(2)
-    expect(warnings[0]).toContain('NITRO_DEV_SERVER_URL is "not a url"')
-    expect(warnings[0]).toContain('port 8081')
-    // The value without its user info, which may hold a password.
-    expect(warnings[1]).toContain('"http://***@127.0.0.1:7000"')
-    expect(warnings[1]).not.toContain('user@')
-    // Nothing to say for an address run takes, for none, or with --port.
-    expect(requestedPort(undefined, '127.0.0.1:7000', warn)).toBe(7000)
-    expect(requestedPort(undefined, undefined, warn)).toBe(8081)
-    expect(requestedPort(9000, 'not a url', warn)).toBe(9000)
-    expect(warnings).toHaveLength(2)
+    const port = (url: string) => requestedPort(undefined, url, parseServerURL, (message) => warnings.push(message))
+    // Without a scheme too.
+    expect(port('127.0.0.1:7000')).toBe(7000)
+    expect(port('localhost:7000/')).toBe(7000)
+    expect(warnings).toEqual([])
+    expect(port('http://user:secret@127.0.0.1:7000')).toBe(8081)
+    // Named without its user info, which may hold a password.
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('"http://***@127.0.0.1:7000"')
+    expect(warnings[0]).not.toContain('secret')
   })
 
-  test('refuses a port another server holds on 127.0.0.1 or on ::1, where localhost goes first', async () => {
-    for (const hostname of ['127.0.0.1', '::1']) {
-      const other = Bun.listen({ hostname: hostname, port: 0, socket: { data() {} } })
-      try {
-        // Refused, whatever Bun's own message for the held port is on this PC.
-        await expect(assertPortAvailable(other.port)).rejects.toThrow()
-      } finally {
-        other.stop(true)
-      }
-    }
-    const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
-    const port = free.port
-    free.stop(true)
-    await expect(assertPortAvailable(port)).resolves.toBeUndefined()
-  })
-
-  test('refuses a port held on ::1 when Bun says only "Failed to listen", and allows it on a PC without IPv6', async () => {
-    const stopped = { stop() {} }
-    // ::1 there, the port held on it: the message names no cause.
-    const held = (hostname: string, port: number) => {
-      if (hostname === '::1' && port === 9000) throw new Error('Failed to listen at ::1')
-      return stopped
-    }
-    await expect(assertPortAvailable(9000, held)).rejects.toThrow('Port 9000 is already in use')
-    // No ::1 at all: every port fails there the same way.
-    const noIPv6 = (hostname: string) => {
-      if (hostname === '::1') throw new Error('Failed to listen at ::1')
-      return stopped
-    }
-    await expect(assertPortAvailable(9000, noIPv6)).resolves.toBeUndefined()
-    // On 127.0.0.1, "Failed to listen" is the held port too.
-    const heldOnV4 = (hostname: string) => {
-      if (hostname === '127.0.0.1') throw new Error('Failed to listen at 127.0.0.1')
-      return stopped
-    }
-    await expect(assertPortAvailable(9000, heldOnV4)).rejects.toThrow('Port 9000 is already in use')
+  test('calls a port Windows denies in use or reserved', () => {
+    expect(portDeniedMessage(8081, 'win32')).toBe('Port 8081 is already in use, or reserved by Windows. Stop the process using it or pass `--port <port>`.')
+    expect(portDeniedMessage(81, 'darwin')).toBeUndefined()
   })
 
   test('d builds and opens the app against its own loopback server, shift+d only opens it', () => {

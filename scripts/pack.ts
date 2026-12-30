@@ -62,7 +62,7 @@ async function bundleTooling(stage: string, manifest: Manifest): Promise<Record<
 
   const target = join(stage, STAGED_TOOLING_DIRECTORY)
   await assertEmptyOrMissing(target)
-  await cp(join(toolingDirectory, 'src'), target, { recursive: true })
+  await copyTracked(join(toolingDirectory, 'src'), target)
 
   const stagedDevDependencies = { ...devDependencies }
   delete stagedDevDependencies[TOOLING_PACKAGE]
@@ -104,12 +104,10 @@ function trackedPaths(directory: string): Set<string> | undefined {
   return paths
 }
 
-/** Copies `packageDirectory` into `stage` and makes it self-contained. */
-export async function stagePackage(packageDirectory: string, stage: string): Promise<void> {
-  const source = resolve(packageDirectory)
-  await assertEmptyOrMissing(stage)
+/** Copies `source` to `target` without untracked files and `node_modules`. */
+async function copyTracked(source: string, target: string): Promise<void> {
   const tracked = trackedPaths(source)
-  await cp(source, stage, {
+  await cp(source, target, {
     recursive: true,
     filter: (path) => {
       const relativePath = relative(source, path)
@@ -117,6 +115,12 @@ export async function stagePackage(packageDirectory: string, stage: string): Pro
       return tracked === undefined || relativePath === '' || tracked.has(relativePath)
     },
   })
+}
+
+/** Copies `packageDirectory` into `stage` and makes it self-contained. */
+export async function stagePackage(packageDirectory: string, stage: string): Promise<void> {
+  await assertEmptyOrMissing(stage)
+  await copyTracked(resolve(packageDirectory), stage)
 
   const manifest = await readManifest(stage)
   if (manifest.fields.imports?.[TOOLING_ALIAS] === undefined) {

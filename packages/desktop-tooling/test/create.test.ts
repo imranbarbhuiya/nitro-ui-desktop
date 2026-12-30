@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { packageSpecFor, shellPath } from '../src/create'
+import { createApp, packageSpecFor, shellPath } from '../src/create'
 import { runCapture } from '../src/run'
+import { openCreateSandbox, printedBy } from './createSandbox'
 
 describe('packageSpecFor', () => {
   const cwd = join(tmpdir(), 'projects', 'here')
@@ -39,6 +41,18 @@ test('shellPath quotes a path only when a shell would split or expand it', () =>
   expect(shellPath('a$b"c`d\\e', 'darwin')).toBe('"a\\$b\\"c\\`d\\\\e"')
   expect(shellPath('C:\\apps\\Rel', 'win32')).toBe('C:\\apps\\Rel')
   expect(shellPath('My Apps\\Rel', 'win32')).toBe('"My Apps\\Rel"')
+})
+
+test("createApp keeps the order of the new app's package.json", async () => {
+  const sandbox = await openCreateSandbox()
+  try {
+    const target = { platform: 'Desktop', packageName: 'nitro-ui-test', packageVersion: '1.2.3', init: async () => {}, prepare: sandbox.prepare, nextSteps: [] }
+    await printedBy(() => createApp({ destination: 'MyApp', noInstall: true, run: sandbox.run }, target))
+    const manifest: unknown = JSON.parse(await readFile(join(sandbox.directory, 'MyApp', 'package.json'), 'utf8'))
+    expect(JSON.stringify(manifest)).toBe('{"name":"scaffold","dependencies":{"react":"19.3.0","nitro-ui-test":"1.2.3"}}')
+  } finally {
+    await sandbox.close()
+  }
 })
 
 describe('runCreateCommand', () => {

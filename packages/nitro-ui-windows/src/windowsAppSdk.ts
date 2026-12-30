@@ -123,6 +123,15 @@ async function fetchPackage(pin: PinnedPackage, options: RestoreOptions): Promis
   return { data: await (options.download ?? defaultDownload)(url), source: url }
 }
 
+/** Whether `directory` holds the pinned package, extracted. */
+async function isRestored(pin: PinnedPackage, directory: string): Promise<boolean> {
+  const marker = await readFile(join(directory, MARKER), 'utf8').catch((error: unknown) => {
+    if (isMissingFile(error)) return undefined
+    throw error
+  })
+  return marker?.trim() === pin.sha512
+}
+
 /**
  * Makes each pinned package available, extracted, under the cache root, and returns each package's directory by id.
  * A package is only extracted from a .nupkg whose SHA-512 matches its pin, and reused while its marker says so.
@@ -132,11 +141,7 @@ export async function restorePackages(pins: readonly PinnedPackage[], options: R
   const restored = new Map<string, string>()
   for (const pin of pins) {
     const directory = join(cacheRoot, pin.id.toLowerCase(), pin.version.toLowerCase())
-    const marker = await readFile(join(directory, MARKER), 'utf8').catch((error: unknown) => {
-      if (isMissingFile(error)) return undefined
-      throw error
-    })
-    if (marker?.trim() === pin.sha512) {
+    if (await isRestored(pin, directory)) {
       restored.set(pin.id, directory)
       continue
     }
@@ -150,13 +155,24 @@ export async function restorePackages(pins: readonly PinnedPackage[], options: R
     try {
       await writeFile(archive, data)
       await runQuiet([tarExecutable(), '-xf', archive, '-C', partial], { cwd: partial })
+      await writeFile(join(partial, MARKER), `${pin.sha512}\n`)
+      try {
+        await rename(partial, directory)
+      } catch {
+        // The folder is already there. Only one that isn't the package may go: another command may have restored it
+        // meanwhile, and be using it.
+        if ((await isRestored(pin, directory)) === false) {
+          await rm(directory, { recursive: true, force: true })
+          await rename(partial, directory)
+        }
+      }
+    } catch (error) {
+      if ((await isRestored(pin, directory)) === false) throw error
     } finally {
       await rm(archive, { force: true })
+      // Best effort: what stopped the extraction, such as a file lock, can stop this too, and is the error to report.
+      await rm(partial, { recursive: true, force: true }).catch(() => {})
     }
-    await writeFile(join(partial, MARKER), `${pin.sha512}\n`)
-    await rm(directory, { recursive: true, force: true })
-    await mkdir(join(directory, '..'), { recursive: true })
-    await rename(partial, directory)
     restored.set(pin.id, directory)
   }
   return restored

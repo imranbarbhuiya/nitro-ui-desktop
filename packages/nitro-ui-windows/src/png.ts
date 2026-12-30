@@ -69,6 +69,8 @@ export function decodePng(file: Buffer): Pixels {
     offset += length + 12
   }
   const bytes = depth / 8
+  // The one color a gray or RGB picture shows as transparent. tRNS gives each sample two bytes, whatever the depth.
+  const clear = (type === 0 || type === 2) && transparency.length === channels * 2 ? transparency.filter((_, index) => bytes === 2 || index % 2 === 1) : undefined
   const pixel = channels * bytes
   const stride = width * pixel
   const raw = inflateSync(Buffer.concat(compressed), { maxOutputLength: height * (stride + 1) })
@@ -84,12 +86,13 @@ export function decodePng(file: Buffer): Pixels {
       // The high byte of a 16-bit sample.
       const sample = (channel: number) => row[x * pixel + channel * bytes] ?? 0
       const first = sample(0)
+      const alpha = clear?.every((byte, index) => row[x * pixel + index] === byte) === true ? 0 : 255
       const rgba =
         type === 3
           ? [palette[first * 3] ?? 0, palette[first * 3 + 1] ?? 0, palette[first * 3 + 2] ?? 0, transparency[first] ?? 255]
           : channels <= 2
-            ? [first, first, first, channels === 2 ? sample(1) : 255]
-            : [first, sample(1), sample(2), channels === 4 ? sample(3) : 255]
+            ? [first, first, first, channels === 2 ? sample(1) : alpha]
+            : [first, sample(1), sample(2), channels === 4 ? sample(3) : alpha]
       data.set(rgba, (y * width + x) * 4)
     }
     previous = row

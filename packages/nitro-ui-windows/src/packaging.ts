@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { widgetDeclarationSchema, type WidgetDeclaration } from '#tooling/widgetSource'
-import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
+import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runsOn, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readAppIcon } from './appIcon'
 import { comClassId } from './comClassId'
@@ -173,14 +173,15 @@ function widgetPicture(kind: string, theme: WidgetTheme): string {
 }
 
 /**
- * Has the app draw its widgets, and puts the picture Windows shows when adding each one into `assets`. Only this PC's own
- * architecture can run here, with the Windows App Runtime installed, so a failure costs the pictures and not the package.
+ * Has the app draw its widgets, and puts the picture Windows shows when adding each one into `assets`. An ARM64 build
+ * can't run on an x64 PC, and any build needs its architecture's Windows App Runtime installed, so a failure costs the
+ * pictures and not the package.
  */
-async function drawWidgetPictures(options: { executable: string; assets: string; arch: WindowsArch; widgets: readonly WidgetDeclaration[] }): Promise<ReadonlySet<string>> {
+export async function drawWidgetPictures(options: { executable: string; assets: string; arch: WindowsArch; widgets: readonly WidgetDeclaration[] }): Promise<ReadonlySet<string>> {
   if (options.widgets.length === 0) return new Set()
   const drawn = join(options.assets, '..', '..', 'widget-pictures')
   try {
-    if (options.arch !== (await hostArch())) throw new Error(`this PC cannot run the ${options.arch} build`)
+    if (runsOn(options.arch, await hostArch()) === false) throw new Error(`this PC cannot run the ${options.arch} build`)
     await rm(drawn, { recursive: true, force: true })
     const app = Bun.spawn([options.executable, WIDGET_PREVIEW_ARGUMENT, drawn], { stdout: 'ignore', stderr: 'pipe', timeout: 30_000 })
     const [problem, code] = await Promise.all([new Response(app.stderr).text(), app.exited])

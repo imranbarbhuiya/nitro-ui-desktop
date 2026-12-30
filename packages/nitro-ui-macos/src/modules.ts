@@ -343,14 +343,6 @@ export async function discoverMacModules(
     }
     const config = parseConfigContents(configPath, contents, moduleSchema)
     const name = config.apple.moduleName
-    const namespace = config.cxxNamespace.join('::')
-    const wrapper = `app-${name.toLowerCase()}`
-    if (name.startsWith('NitroUI') || name.startsWith('NitroModules') || names.has(wrapper) || namespaces.has(namespace)) {
-      throw new Error(`Native module ${configPath} must have a unique module name and C++ namespace, distinct from the framework.`)
-    }
-    names.add(wrapper)
-    namespaces.add(namespace)
-
     if (overrides.exclude.includes(entry.packageName)) {
       skipped.push({
         packageName: entry.packageName,
@@ -360,6 +352,14 @@ export async function discoverMacModules(
       })
       continue
     }
+    const namespace = config.cxxNamespace.join('::')
+    const wrapper = `app-${name.toLowerCase()}`
+    if (name.startsWith('NitroUI') || name.startsWith('NitroModules') || names.has(wrapper) || namespaces.has(namespace)) {
+      throw new Error(`Native module ${configPath} must have a unique module name and C++ namespace, distinct from the framework.`)
+    }
+    names.add(wrapper)
+    namespaces.add(namespace)
+
     const forced = overrides.include.includes(entry.packageName)
 
     const isOverlay = OVERLAY_MODULES.has(entry.packageName)

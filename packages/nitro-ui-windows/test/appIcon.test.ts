@@ -51,6 +51,18 @@ describe('decodePng', () => {
     expect([...image.data]).toEqual([1, 2, 3, 128, 4, 5, 6, 255])
   })
 
+  test('makes the transparent color of a gray or RGB picture transparent', () => {
+    // Two bytes a sample in tRNS, whatever the picture's depth.
+    const transparent = (samples: number[]) =>
+      Buffer.concat([Buffer.from([0, 0, 0, samples.length * 2]), Buffer.from('tRNS'), Buffer.from(samples.flatMap((sample) => [sample >> 8, sample & 0xff])), Buffer.alloc(4)])
+    const decode = (header: Record<number, number>, row: number[], samples: number[]) =>
+      [...decodePng(patched({ width: 2, height: 1, data: new Uint8Array(8) }, header, new Uint8Array([0, ...row]), transparent(samples))).data]
+    expect(decode({ 25: 2 }, [255, 0, 255, 255, 0, 254], [255, 0, 255])).toEqual([255, 0, 255, 0, 255, 0, 254, 255])
+    expect(decode({ 25: 0 }, [7, 8], [7])).toEqual([7, 7, 7, 0, 8, 8, 8, 255])
+    // 16 bits: a sample that differs only in its low byte is another color.
+    expect(decode({ 24: 16, 25: 0 }, [7, 1, 7, 2], [0x0701])).toEqual([7, 7, 7, 0, 7, 7, 7, 255])
+  })
+
   test('says what it cannot read', () => {
     const image = halves(2)
     expect(() => decodePng(Buffer.from('GIF89a'))).toThrow('not a PNG')

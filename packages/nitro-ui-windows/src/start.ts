@@ -2,6 +2,7 @@ import { open, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { devServerMarkerPath, writeDevServerMarker } from '#tooling/devServerMarker'
+import { assertPortAvailable, requestedPort } from '#tooling/devServerPort'
 import { writeEnvTypes } from '#tooling/envTypes'
 import { displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
@@ -9,8 +10,8 @@ import { runCapture, stopOnSignals } from '#tooling/run'
 import { readOptionalAppConfig, readWindowsConfig, WINDOWS_CONFIG_PATH } from './config'
 import { SERVE_HOST_VARIABLE } from './loopbackServer'
 import { resolutionRoots } from './packageDirectory'
-import { appLogPath, awaitConsoleStop, parseServerURL, redactServerURL } from './runApp'
-import { DEFAULT_DEV_SERVER_PORT, DEV_SERVER_HOST, devServerURL, START_ENV_FILE_VARIABLE, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
+import { appLogPath, awaitConsoleStop, parseServerURL } from './runApp'
+import { DEV_SERVER_HOST, devServerURL, START_ENV_FILE_VARIABLE, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
 import { verifyInstalledVersions } from './versions'
 
 interface StartOptions {
@@ -21,70 +22,12 @@ interface StartOptions {
 }
 
 /**
- * `--port`, else the port of `NITRO_DEV_SERVER_URL` as `run` and the app read it (parseServerURL: `127.0.0.1:7000`
- * is port 7000), else 8081. A variable `run` refuses is named in a warning (`warn`, for the tests): start serves on
- * 8081 anyway, and `run` fails on it until it is fixed or unset.
+ * What EACCES means for a port on Windows: a server holds it on every address and shares it with nobody, as
+ * `nitro-ui start` does, or Windows reserved it. Undefined elsewhere, where it is a missing permission.
  */
-export function requestedPort(explicitPort: number | undefined, envURL: string | undefined, warn: (message: string) => void = (message) => console.warn(message)): number {
-  if (explicitPort !== undefined) return explicitPort
-  if (envURL !== undefined && envURL !== '') {
-    let parsed: URL
-    try {
-      parsed = parseServerURL(envURL)
-    } catch (error) {
-      // An address run refuses too: start's own default, said out loud (without a password the value may hold: the
-      // reason, parseServerURL's message, leaves it out too).
-      const reason = error instanceof Error ? error.message : String(error)
-      warn(
-        `NITRO_DEV_SERVER_URL is "${redactServerURL(envURL)}", which \`run\` refuses (${reason}). ` +
-          `\`start\` serves on port ${DEFAULT_DEV_SERVER_PORT}; fix or unset the variable, or pass --port and --server.`,
-      )
-      return DEFAULT_DEV_SERVER_PORT
-    }
-    const numeric = Number(parsed.port)
-    if (parsed.port !== '' && Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535) return numeric
-  }
-  return DEFAULT_DEV_SERVER_PORT
-}
-
-type Listen = (hostname: string, port: number) => { stop(closeActiveConnections?: boolean): void }
-
-const listenOn: Listen = (hostname, port) => Bun.listen({ hostname: hostname, port: port, socket: { data() {} } })
-
-/**
- * Fails when something on this PC already listens on `port` on a loopback address: 127.0.0.1, which `start` uses, or
- * ::1, where `localhost` goes first, so `--server http://localhost:<port>` would reach the other server. `listen` is
- * for the tests.
- */
-export async function assertPortAvailable(port: number, listen: Listen = listenOn): Promise<void> {
-  const inUse = () => new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
-  for (const hostname of [DEV_SERVER_HOST, '::1']) {
-    let listener: ReturnType<Listen> | undefined
-    try {
-      listener = listen(hostname, port)
-    } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
-      const message = error instanceof Error ? error.message : String(error)
-      if (code === 'EADDRINUSE' || message.includes('EADDRINUSE') || message.toLowerCase().includes('in use')) throw inUse()
-      // Bun may say no more than "Failed to listen", whatever the cause. On ::1 the other cause is a PC without IPv6:
-      // told apart by whether ::1 takes any port at all.
-      if (hostname === '::1') {
-        let any: ReturnType<Listen> | undefined
-        try {
-          any = listen(hostname, 0)
-        } catch {
-          continue
-        } finally {
-          any?.stop(true)
-        }
-        throw inUse()
-      }
-      if (message.includes('Failed to listen')) throw inUse()
-      throw error
-    } finally {
-      listener?.stop(true)
-    }
-  }
+export function portDeniedMessage(port: number, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (platform !== 'win32') return undefined
+  return `Port ${port} is already in use, or reserved by Windows. Stop the process using it or pass \`--port <port>\`.`
 }
 
 type StatFile = (path: string) => Promise<{ size: bigint; ino: bigint }>
@@ -159,8 +102,8 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
   const appConfig = await readOptionalAppConfig(root)
   const entry = windowsConfig?.entry ?? appConfig.entry
 
-  const effectivePort = requestedPort(port, process.env.NITRO_DEV_SERVER_URL)
-  await assertPortAvailable(effectivePort)
+  const effectivePort = requestedPort(port, process.env.NITRO_DEV_SERVER_URL, parseServerURL)
+  await assertPortAvailable(effectivePort, { hosts: [DEV_SERVER_HOST], deniedMessage: portDeniedMessage(effectivePort) })
 
   const roots = resolutionRoots(root)
   await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })
