@@ -9,6 +9,19 @@ import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-rendere
 import { TextButton } from '../TextButton'
 import { useExampleTheme } from '../theme'
 
+/** Child windows stay open while another tab shows, so they outlive the screen that opened them. */
+let openWindows: DesktopWindow[] = []
+/** Set by the mounted screen. */
+let onWindowClosed: ((status: string) => void) | undefined
+
+function trackWindow(win: DesktopWindow, closedStatus: string): void {
+  openWindows.push(win)
+  win.onClose(() => {
+    openWindows = openWindows.filter((item) => item !== win)
+    onWindowClosed?.(closedStatus)
+  })
+}
+
 function ChildWindowContent({
   windowTitle,
   desktopWindow,
@@ -92,21 +105,28 @@ function ChildWindowContent({
 
 export function DesktopWindowsScreen() {
   const theme = useExampleTheme()
-  const [openCount, setOpenCount] = useState(() => DesktopWindowManager.getOpenWindowCount())
+  const [openCount, setOpenCount] = useState(() => openWindows.length)
   const [policy, setPolicy] = useState<LastWindowClosePolicy>(() =>
     DesktopWindowManager.getLastWindowClosePolicy(),
   )
   const [status, setStatus] = useState('Ready')
-  const openWindowsRef = useRef<DesktopWindow[]>([])
 
-  const refreshCount = () => {
-    setOpenCount(DesktopWindowManager.getOpenWindowCount())
+  const report = (nextStatus: string) => {
+    setStatus(nextStatus)
+    setOpenCount(openWindows.length)
   }
+
+  useEffect(() => {
+    onWindowClosed = report
+    return () => {
+      onWindowClosed = undefined
+    }
+  }, [])
 
   const openStandardTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      const idx = openWindowsRef.current.length + 1
+      const idx = openWindows.length + 1
       const win = createDesktopWindow(
         {
           title: `Secondary Window #${idx}`,
@@ -124,14 +144,8 @@ export function DesktopWindowsScreen() {
           />
         ),
       )
-      win.onClose(() => {
-        openWindowsRef.current = openWindowsRef.current.filter((item) => item.id !== win.id)
-        setStatus(`Closed Secondary Window #${idx}`)
-        refreshCount()
-      })
-      openWindowsRef.current.push(win)
-      setStatus(`Opened Secondary Window #${idx}`)
-      refreshCount()
+      trackWindow(win, `Closed Secondary Window #${idx}`)
+      report(`Opened Secondary Window #${idx}`)
     }
     return [g]
   }, [])
@@ -156,14 +170,8 @@ export function DesktopWindowsScreen() {
           />
         ),
       )
-      win.onClose(() => {
-        openWindowsRef.current = openWindowsRef.current.filter((item) => item.id !== win.id)
-        setStatus('Closed Vibrant Window')
-        refreshCount()
-      })
-      openWindowsRef.current.push(win)
-      setStatus('Opened Vibrant Always-on-Top Window')
-      refreshCount()
+      trackWindow(win, 'Closed Vibrant Window')
+      report('Opened Vibrant Always-on-Top Window')
     }
     return [g]
   }, [])
@@ -171,13 +179,11 @@ export function DesktopWindowsScreen() {
   const closeAllTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      const copy = [...openWindowsRef.current]
-      openWindowsRef.current = []
-      for (const win of copy) {
+      const windows = openWindows
+      for (const win of windows) {
         win.destroy()
       }
-      setStatus(`Destroyed ${copy.length} child window(s)`)
-      refreshCount()
+      report(`Destroyed ${windows.length} child window(s)`)
     }
     return [g]
   }, [])

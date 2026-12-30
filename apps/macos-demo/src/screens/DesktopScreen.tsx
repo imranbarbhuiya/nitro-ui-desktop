@@ -10,11 +10,11 @@ import {
   type DesktopInteractionOptions,
   type DesktopWindow,
 } from 'nitro-ui-desktop'
-import { ScrollView, ScrollViewContent, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, Text, useColorScheme, View, type ViewRef } from 'nitro-ui-renderer'
 import { Card, SectionHeading } from '../components/DemoPrimitives'
 import { Button, PopUpButton, Switch, type SelectOption } from '../controls'
 import { glassScreenTitle } from './LiquidGlassScreen'
-import type { DemoTheme } from '../theme'
+import { getDemoTheme, type DemoTheme } from '../theme'
 
 /** What each system calls the same thing. */
 const names = isMacOS()
@@ -28,14 +28,13 @@ const badgeOptions: SelectOption[] = [
 ]
 
 function CompanionWindowView({
-  theme,
   onPingMain,
   onCloseSelf,
 }: {
-  theme: DemoTheme
   onPingMain: () => void
   onCloseSelf: () => void
 }) {
+  const theme = getDemoTheme(useColorScheme())
   const [localClicks, setLocalClicks] = useState(0)
   return (
     <View
@@ -105,7 +104,7 @@ export function DesktopScreen({
   }, [])
 
   const openCompanionWindow = useCallback(() => {
-    if (companionRef.current !== null && companionRef.current.isVisible) {
+    if (companionRef.current !== null) {
       companionRef.current.focus()
       return
     }
@@ -121,7 +120,6 @@ export function DesktopScreen({
       },
       (desktopWin) => (
         <CompanionWindowView
-          theme={theme}
           onPingMain={() => {
             setCompanionPings((value) => value + 1)
           }}
@@ -134,12 +132,12 @@ export function DesktopScreen({
     win.onClose(() => {
       if (companionRef.current === win) {
         companionRef.current = null
+        setCompanionOpen(false)
       }
-      setCompanionOpen(false)
     })
     companionRef.current = win
     setCompanionOpen(true)
-  }, [theme])
+  }, [])
 
   const closeCompanionWindow = useCallback(() => {
     if (companionRef.current !== null) {

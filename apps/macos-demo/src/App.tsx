@@ -22,14 +22,14 @@ import {
   View,
   type ColorSchemeOverride,
 } from 'nitro-ui-renderer'
-import { isCaptureRun } from './host'
+import { isCaptureRun, showNativeAboutPanel } from './host'
 import { CaptureStageScreen } from './screens/CaptureStageScreen'
 import { ControlsScreen } from './screens/ControlsScreen'
 import { DesktopScreen } from './screens/DesktopScreen'
 import { HomeScreen } from './screens/HomeScreen'
 import { InputScreen } from './screens/InputScreen'
 import { LiquidGlassScreen } from './screens/LiquidGlassScreen'
-import { ListScreen } from './screens/ListScreen'
+import { formatMatchCount, ListScreen } from './screens/ListScreen'
 import { getDemoTheme, type DemoTheme } from './theme'
 
 /** `'captures'` is the capture run's control stage. It has no sidebar item, menu item or shortcut in a normal run. */
@@ -187,8 +187,8 @@ function InspectorPanel({
         </Text>
         <Text fontSize={12} color={theme.textSecondary}>
           {searchQuery.trim() === ''
-            ? `Inbox messages: ${matchCount.toLocaleString()}`
-            : `Filtered matches: ${matchCount.toLocaleString()}`}
+            ? `Inbox rows: ${matchCount.toLocaleString()}`
+            : `Filtered matches: ${formatMatchCount(matchCount)}`}
         </Text>
       </View>
       <Text fontSize={11} color={theme.textTertiary}>
@@ -287,6 +287,19 @@ export function App() {
     DesktopMenu.setApplicationMenu(
       [
         {
+          id: 'app-menu',
+          label: 'Desktop Lab',
+          submenu: [
+            { id: 'app-about', label: 'About Desktop Lab', onClick: showNativeAboutPanel },
+            { id: 'app-sep-1', type: 'separator' },
+            { id: 'app-hide', role: 'hide' },
+            { id: 'app-hide-others', role: 'hideOthers' },
+            { id: 'app-unhide', role: 'unhide' },
+            { id: 'app-sep-2', type: 'separator' },
+            { id: 'app-quit', role: 'quit' },
+          ],
+        },
+        {
           id: 'view-menu',
           label: 'View',
           submenu: [
@@ -377,6 +390,20 @@ export function App() {
                 applyAppearance('auto')
               },
             },
+            { id: 'view-sep-3', type: 'separator' },
+            { id: 'view-fullscreen', role: 'toggleFullscreen' },
+          ],
+        },
+        {
+          id: 'window-menu',
+          label: 'Window',
+          submenu: [
+            { id: 'window-minimize', role: 'minimize' },
+            { id: 'window-zoom', role: 'zoom' },
+            { id: 'window-sep-1', type: 'separator' },
+            { id: 'window-close', role: 'close' },
+            { id: 'window-sep-2', type: 'separator' },
+            { id: 'window-front', role: 'front' },
           ],
         },
       ],
@@ -460,12 +487,12 @@ export function App() {
   if (activeScreen === 'list') {
     toolbarSubtitle =
       searchQuery.trim() === ''
-        ? '100,000 messages'
-        : `${inboxMatchCount.toLocaleString()} matches`
+        ? '100,000 rows'
+        : `${formatMatchCount(inboxMatchCount)} matches`
   }
 
   const inboxBadge =
-    searchQuery.trim() === '' ? '100k' : String(inboxMatchCount)
+    searchQuery.trim() === '' ? '100k' : formatMatchCount(inboxMatchCount)
 
   return (
     <View layout={{ flex: 1 }}>
@@ -536,6 +563,8 @@ export function App() {
           </Split.Screen>
           <Split.Screen
             name="Detail"
+            // `DetailHost` switches screens itself, so every screen shares one route. A second route would remount it.
+            getId={() => 'detail'}
             initialParams={{ screen: 'home' }}
             options={{
               title: screenTitles[activeScreen],

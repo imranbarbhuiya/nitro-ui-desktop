@@ -119,7 +119,7 @@ final class DemoAutopilot {
     await sleepUntil(targetSeconds: 7.0 * scale)
 
     // SECTION 2: Inbox (100k List) & Toolbar Search (00:08.5 -> 00:17.5)
-    logSection("Inbox (100,000 Messages): Toolbar Search Filter & Live Scroll")
+    logSection("Inbox (100,000 Rows): Toolbar Search Filter & Live Scroll")
     sendKeyDown(in: window, characters: "2", keyCode: 19, modifiers: [.command])
     for _ in 0 ..< 80 {
       await sleepMs(30)
