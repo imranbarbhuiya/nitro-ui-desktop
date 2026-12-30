@@ -34,10 +34,14 @@ bool isScrollView(const controls::ScrollViewer& viewer) {
   return canvas != nullptr && winrt::unbox_value_or<winrt::hstring>(canvas.Tag(), L"") == kListContentTag;
 }
 
+bool scrollDisabled(const controls::ScrollViewer& viewer) {
+  return winrt::unbox_value_or<winrt::hstring>(viewer.Tag(), L"") == kScrollDisabledTag;
+}
+
 /** Whether a ScrollViewer around `element` scrolls along that axis. */
 bool ancestorScrolls(const mux::DependencyObject& element, bool horizontal) {
   for (auto node = mux::Media::VisualTreeHelper::GetParent(element); node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
-    if (const auto viewer = node.try_as<controls::ScrollViewer>()) {
+    if (const auto viewer = node.try_as<controls::ScrollViewer>(); viewer != nullptr && !scrollDisabled(viewer)) {
       if ((horizontal ? viewer.ScrollableWidth() : viewer.ScrollableHeight()) > 0.5) {
         return true;
       }
@@ -88,7 +92,7 @@ void followDescendants(const mux::DependencyObject& element) {
  the feed).
  */
 void followContent(const controls::ScrollViewer& viewer) {
-  const bool enabled = winrt::unbox_value_or<winrt::hstring>(viewer.Tag(), L"") != kScrollDisabledTag;
+  const bool enabled = !scrollDisabled(viewer);
   const bool horizontal = enabled && viewer.ScrollableWidth() > 0.5;
   const bool vertical = enabled && viewer.ScrollableHeight() > 0.5;
   const auto mode = [](bool scrolls) { return scrolls ? controls::ScrollMode::Enabled : controls::ScrollMode::Disabled; };

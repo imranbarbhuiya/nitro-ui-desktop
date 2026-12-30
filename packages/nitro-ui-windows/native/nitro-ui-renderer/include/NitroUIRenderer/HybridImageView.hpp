@@ -60,6 +60,13 @@ public:
   uint64_t currentRequest() const {
     return _request;
   }
+  /** The latest request failed. */
+  void requestFailed();
+  /**
+   Asks again for the images in `shown` whose latest request failed, as iOS does when their screen comes back into the
+   window: a navigator only collapses a screen it hides.
+   */
+  static void retryFailed(WinView& shown);
   /** Whether an image is showing (tinted, if a tint is set), for tests. */
   bool hasLoadedImage() const {
     return _loaded;

@@ -15,6 +15,7 @@ import { intlChecks, intlTimings } from './intlTests'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
+import { dismissSheetSplit, presentSheetSplit } from './SheetSplit'
 
 /** One JS-side check, read by the native self-test (windows/native/SelfTest.cpp) through `globalThis.nitroWindowsExample`. */
 export interface ProbeCheck {
@@ -208,6 +209,40 @@ export function installSelfTestProbe(controller: ViewController): void {
   }
   probeActions.stackFirstStateClose = () => {
     dismissFirstStateStack()
+  }
+  // A split navigator in a presented controller, its inspector in a sheet over it.
+  probeActions.sheetSplit = () => {
+    presentSheetSplit(controller)
+  }
+  probeActions.sheetSplitClose = () => {
+    dismissSheetSplit()
+  }
+  // A frame callback and a timer each cancel another that is due with them, and an interval falls due many times, all
+  // while JS is busy: the UI thread has the calls queued by the time it is free.
+  probeActions.timersWhileBusy = () => {
+    const timers = probeState.timers
+    requestAnimationFrame(() => cancelAnimationFrame(frame))
+    const frame = requestAnimationFrame(() => {
+      timers.cancelledFrames++
+    })
+    setTimeout(() => clearTimeout(timeout), 10)
+    const timeout = setTimeout(() => {
+      timers.cancelledTimeouts++
+    }, 100)
+    const interval = setInterval(() => {
+      timers.intervals++
+    }, 5)
+    setTimeout(() => {
+      clearInterval(interval)
+      // Once a frame has run too.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        timers.finished = true
+      }))
+    }, 250)
+    const until = Date.now() + 300
+    while (Date.now() < until) {
+      // Busy.
+    }
   }
   // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
   probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {

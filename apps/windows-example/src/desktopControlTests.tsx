@@ -162,6 +162,8 @@ interface EdgeSettings {
   lastDay: number | undefined
   idle: boolean
   disabled: boolean
+  /** Whether the source list's row is a section. */
+  section: boolean
 }
 
 let edges: DesktopWindow | undefined
@@ -171,7 +173,7 @@ const evening = new Date(2026, 4, 15, 18, 45).getTime()
 /** Props and input that the first window leaves out. */
 function EdgeScene() {
   const theme = useExampleTheme()
-  const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true, disabled: false })
+  const [settings, setSettings] = useState<EdgeSettings>({ toolbar: 1, lastDay: undefined, idle: true, disabled: false, section: true })
   const [values, setValues] = useState({ free: '', plain: '', tag: '', ticks: 5, held: 50, single: 5, date: evening, calendar: evening })
   const set = <Key extends keyof typeof values>(key: Key) => (value: (typeof values)[Key]) => {
     state.log += `${key}=${JSON.stringify(value)}|`
@@ -223,15 +225,20 @@ function EdgeScene() {
           <Button title="Tinted delete" variant="destructive" tintColor={0xaf52deff} />
         </View>
         <View layout={row}>
-          <SearchField value="" accessibilityLabel="Idle search" isUserInteractionEnabled={!settings.idle} layout={{ width: 160 }} />
+          <SearchField
+            value="" sendsWholeSearchString accessibilityLabel="Idle search" isUserInteractionEnabled={!settings.idle} layout={{ width: 160 }}
+            onValueChange={(text) => { state.log += `search=${text}|` }} onCancel={() => { state.log += 'cancelled|' }}
+          />
           <RadioGroup options={[{ id: 'one', label: 'Idle radio' }]} selectedId="one" isUserInteractionEnabled={!settings.idle} />
           <DatePicker timestampMs={values.date} maxTimestampMs={settings.lastDay} mode="time" accessibilityLabel="Edge time" onValueChange={set('date')} />
           <DatePicker timestampMs={values.date} maxTimestampMs={settings.lastDay} accessibilityLabel="Edge date" onValueChange={set('date')} />
         </View>
-        <DatePicker
-          timestampMs={values.calendar} maxTimestampMs={settings.lastDay} pickerStyle="graphical" accessibilityLabel="Edge calendar" onValueChange={set('calendar')}
-          layout={{ alignSelf: 'flex-start' }}
-        />
+        <View layout={{ ...row, alignItems: 'flex-start' }}>
+          <DatePicker
+            timestampMs={values.calendar} maxTimestampMs={settings.lastDay} pickerStyle="graphical" accessibilityLabel="Edge calendar" onValueChange={set('calendar')}
+          />
+          <SourceList items={[{ id: 'row', label: 'Edge row', isSection: settings.section }]} accessibilityLabel="Edge sources" layout={{ width: 140, height: 80 }} />
+        </View>
       </View>
     </View>
   )
@@ -316,6 +323,7 @@ export const desktopControlActions = {
   desktopControlsEdgeToolbar(toolbar = 0) { edge({ toolbar }) },
   desktopControlsLastDay(day = 0) { edge({ lastDay: day === 0 ? undefined : new Date(2026, 4, day, 12).getTime() }) },
   desktopControlsEdgeDisable(disabled = 1) { edge({ disabled: disabled === 1 }) },
+  desktopControlsEdgeSection(section = 1) { edge({ section: section === 1 }) },
   desktopControlsIdle(idle = 1) { edge({ idle: idle === 1 }) },
   desktopControlsClose() {
     edges?.destroy()

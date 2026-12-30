@@ -108,6 +108,8 @@ void HybridDesktopSearchField::submit() {
 
 void HybridDesktopSearchField::cancel() {
   if (_disabled) return;
+  // Text that was never sent is not in the value, so JS has nothing to change.
+  partsOf<SearchParts>(*this).search.text->write("");
   change("");
   if (const auto listener = _onCancel) listener->callSync();
 }

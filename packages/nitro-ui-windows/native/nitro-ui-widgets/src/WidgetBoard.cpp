@@ -124,7 +124,7 @@ private:
     result.Insert(L"width", text(length(area.right - area.left)));
     result.Insert(L"height", text(length(area.bottom - area.top)));
     result.Insert(L"spacing", text(L"None"));
-    result.Insert(L"altText", text(values.add(renderer::toHString(std::exchange(description, area.url)))));
+    result.Insert(L"altText", text(values.add(renderer::toHString(description.empty() ? area.url : std::exchange(description, {})))));
     result.Insert(L"selectAction", tapAction(area.url, values));
     return result;
   }

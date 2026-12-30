@@ -1,5 +1,6 @@
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridTimers.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -11,6 +12,8 @@ struct HybridTimers::Timer {
   Callback<void()> callback;
   bool repeats = false;
   std::atomic<bool> cancelled{false};
+  // Set while a tick waits on the UI thread, so a busy UI thread gets one late call, not a burst.
+  std::atomic<bool> tickQueued{false};
   PTP_TIMER handle = nullptr;
   uint32_t id = 0;
   std::weak_ptr<std::unordered_map<uint32_t, std::shared_ptr<Timer>>> owner;
@@ -37,10 +40,11 @@ namespace {
       return;
     }
     std::shared_ptr<HybridTimers::Timer> strong = timer->self;
-    if (strong == nullptr) {
+    if (strong == nullptr || strong->tickQueued.exchange(true)) {
       return;
     }
     nitro::windows::enqueueOnUIThread([strong] {
+      strong->tickQueued = false;
       if (strong->cancelled) {
         return;
       }
@@ -52,7 +56,12 @@ namespace {
         // callback alive until it returns.
         release(strong);
       }
-      strong->callback();
+      // Called in this task, not in one of its own that a clearTimeout in between could no longer stop.
+      try {
+        strong->callback.callSync();
+      } catch (...) {
+        nitroui::UncaughtErrorReporter::report(ErrorSource::Timer, std::current_exception());
+      }
     });
   }
 

@@ -121,8 +121,12 @@ private:
   bool _composing = false;
   int32_t _compositionStart = 0;
   int32_t _compositionLength = 0;
-  /** The text before the composition began, the `text` of the edit the filter sees when it is confirmed. */
-  std::string _textBeforeComposition;
+  /**
+   The text before the composition began, the `text` of the edit the filter sees when it is confirmed. Kept until the
+   filter ran, from the first of several compositions when an input method starts the next one before that. Not set once
+   setText replaced the text: its value does not go through the filter.
+   */
+  std::optional<std::string> _textBeforeComposition;
   /** A setText that arrived during composition, applied when it ends. */
   std::optional<std::string> _pendingText;
   /**

@@ -23,17 +23,20 @@ export function SplitExample() {
   const [collapsed, setCollapsed] = useState(false)
   const [displayMode, setDisplayMode] = useState<SplitDisplayMode>('automatic')
   const [splitBehavior, setSplitBehavior] = useState<SplitBehavior>('automatic')
+  const [minimumDetailWidth, setMinimumDetailWidth] = useState<number | undefined>(undefined)
   // Bumped to mount the navigator again (the self-test's first mount with a display mode set).
   const [mount, setMount] = useState(0)
   useEffect(() => {
     probeActions.splitPrefersCollapsed = (on = 1) => setCollapsed(on !== 0)
     probeActions.splitDisplayMode = (index = 0) => setDisplayMode(displayModes[index] ?? 'automatic')
     probeActions.splitBehavior = (index = 0) => setSplitBehavior(splitBehaviors[index] ?? 'automatic')
+    probeActions.splitMinimumDetailWidth = (width = 0) => setMinimumDetailWidth(width === 0 ? undefined : width)
     probeActions.splitRemount = () => setMount((count) => count + 1)
     return () => {
       delete probeActions.splitPrefersCollapsed
       delete probeActions.splitDisplayMode
       delete probeActions.splitBehavior
+      delete probeActions.splitMinimumDetailWidth
       delete probeActions.splitRemount
     }
   }, [])
@@ -43,6 +46,7 @@ export function SplitExample() {
       collapsed={collapsed}
       displayMode={displayMode}
       splitBehavior={splitBehavior}
+      minimumDetailWidth={minimumDetailWidth}
       onDisplayModeChange={(mode) => {
         probeState.split.displayModeEvents += `${mode},`
       }}

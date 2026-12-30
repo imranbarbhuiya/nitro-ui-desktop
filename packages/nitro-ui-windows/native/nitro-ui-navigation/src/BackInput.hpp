@@ -2,11 +2,17 @@
 #pragma once
 
 #include "WinUI.hpp"
+#include <NitroUIRenderer/HybridWindow.hpp>
 #include <cstdint>
 
 namespace margelo::nitro::navigation {
 
 namespace mux = winrt::Microsoft::UI::Xaml;
+
+/** Alt is down, as in the window's key listeners: AltGr is no Alt. */
+inline bool altDown() {
+  return (GetKeyState(VK_MENU) & 0x8000) != 0 && !renderer::HybridWindow::altGrDown();
+}
 
 /**
  The mouse's back button. A press reaches the innermost navigator under the pointer first, and the outer ones see it too

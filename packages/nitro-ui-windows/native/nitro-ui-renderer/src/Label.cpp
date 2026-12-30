@@ -168,6 +168,8 @@ std::optional<double> HybridLabel::getLineHeight() {
 void HybridLabel::setLineHeight(const std::optional<double>& lineHeight) {
   _lineHeight = lineHeight;
   _native->text.LineHeight(lineHeight.value_or(0));
+  // The default takes the font's own line height as a minimum.
+  _native->text.LineStackingStrategy(mux::LineStackingStrategy::BlockLineHeight);
   textChanged();
 }
 std::optional<TextAlignment> HybridLabel::getTextAlign() {

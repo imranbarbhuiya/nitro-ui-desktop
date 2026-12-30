@@ -1101,7 +1101,7 @@ class NumberFormatWindows : public NumberFormat {
       case UNUM_GROUPING_SEPARATOR_FIELD: return u"group";
       case UNUM_CURRENCY_FIELD: return u"currency";
       case UNUM_PERCENT_FIELD: return data->unit ? u"unit" : u"percentSign";
-      case UNUM_SIGN_FIELD: return std::signbit(number) ? u"minusSign" : u"plusSign";
+      case UNUM_SIGN_FIELD: return !std::isnan(number) && std::signbit(number) ? u"minusSign" : u"plusSign";
       // UNUM_MEASURE_UNIT_FIELD and UNUM_COMPACT_FIELD, which <icu.h> declares for Windows 11 only.
       case 11: return u"unit";
       case 12: return u"compact";

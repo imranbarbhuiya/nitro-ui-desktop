@@ -10,6 +10,7 @@
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <algorithm>
 #include <atomic>
+#include <limits>
 
 namespace margelo::nitro::navigation {
 
@@ -116,11 +117,6 @@ struct StackNative {
 
 StackNative& stackNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<StackNative>(native.extension);
-}
-
-/** Alt is down, as the window's key handling reads it (Window.cpp). */
-bool altDown() {
-  return (GetKeyState(VK_MENU) & 0x8000) != 0;
 }
 
 /** `element`'s bounds in `to`, empty if it is not laid out. */
@@ -549,7 +545,14 @@ void HybridNavigationStack::updateCards(bool animated) {
   auto& state = stackNative(*_native);
   auto panel = _native->panel;
   const auto desired = cards();
-  if (state.timer != nullptr && !placedAre(desired)) {
+  if (state.timer != nullptr && placedAre(desired)) {
+    // The running transition has the cards in an order of its own, put right when it ends.
+    for (const auto& screen : desired) {
+      screen->controller()->setSize(_contentWidth, _contentHeight);
+    }
+    return;
+  }
+  if (state.timer != nullptr) {
     // A pop or replace while a transition runs: that one ends where it was going first, so this one starts from there and
     // moves the card that leaves (rather than placing the cards at once, which would take it out unanimated).
     endTransition();
@@ -582,12 +585,14 @@ void HybridNavigationStack::updateCards(bool animated) {
         children.Move(index, position);
       }
     } else {
-      // From a sheet, when its presentation changed from modal.
+      // From a sheet, when its presentation changed from modal. The sheet set its size.
       if (auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<controls::Panel>()) {
         uint32_t at = 0;
         if (parent.Children().IndexOf(element, at)) {
           parent.Children().RemoveAt(at);
         }
+        element.Width(std::numeric_limits<double>::quiet_NaN());
+        element.Height(std::numeric_limits<double>::quiet_NaN());
       }
       children.InsertAt(position, element);
     }
@@ -612,10 +617,8 @@ void HybridNavigationStack::updateCards(bool animated) {
     }
     return;
   }
-  if (state.timer == nullptr) {
-    for (const auto& screen : desired) {
-      screen->native().element.Visibility(screen == newTop ? mux::Visibility::Visible : mux::Visibility::Collapsed);
-    }
+  for (const auto& screen : desired) {
+    screen->setShown(screen == newTop);
   }
 }
 
@@ -626,7 +629,7 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
   auto& state = stackNative(*_native);
   const auto in = incoming->native().element;
   const auto out = outgoing->native().element;
-  in.Visibility(mux::Visibility::Visible);
+  incoming->setShown(true);
   out.Visibility(mux::Visibility::Visible);
   auto children = _native->panel.Children();
   uint32_t inIndex = 0;

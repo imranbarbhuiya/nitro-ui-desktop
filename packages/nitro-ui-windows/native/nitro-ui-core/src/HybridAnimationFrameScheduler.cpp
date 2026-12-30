@@ -1,8 +1,10 @@
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <vector>
 #include <windows.h>
 
 namespace margelo::nitro::core {
@@ -45,10 +47,23 @@ struct HybridAnimationFrameScheduler::State : std::enable_shared_from_this<State
       return;
     }
     const double timestamp = nowMs() - origin;
-    auto callbacks = std::move(pending);
-    pending.clear();
-    for (auto& [id, callback] : callbacks) {
-      callback(timestamp);
+    std::vector<uint32_t> ids;
+    ids.reserve(pending.size());
+    for (const auto& [id, callback] : pending) {
+      ids.push_back(id);
+    }
+    // Each request is removed just before its call: a callback can cancel a later one of the same frame, and the ones it
+    // requests wait for the next frame.
+    for (const uint32_t id : ids) {
+      const auto request = pending.extract(id);
+      if (request.empty()) {
+        continue;
+      }
+      try {
+        request.mapped().callSync(timestamp);
+      } catch (...) {
+        nitroui::UncaughtErrorReporter::report(ErrorSource::AnimationFrame, std::current_exception());
+      }
     }
     if (pending.empty()) {
       stop();

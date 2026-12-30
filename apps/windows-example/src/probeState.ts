@@ -132,6 +132,8 @@ export const probeState = {
     controlAltK: 0,
     escape: 0,
   },
+  /** What still ran of what `timersWhileBusy` cancelled, the calls its interval got, and whether it is over. */
+  timers: { cancelledFrames: 0, cancelledTimeouts: 0, intervals: 0, finished: false },
   motion: {
     /** The Motion box's model values after the latest action. */
     opacity: 1,
@@ -206,6 +208,8 @@ export const probeState = {
     inspector: false,
     /** Every display mode `onDisplayModeChange` reported, each followed by a comma. */
     displayModeEvents: '',
+    /** The routes on the split navigator in a sheet (SheetSplit). */
+    sheetRoutes: '',
   },
   list: {
     /** onScroll calls of the List tab's harness scene since it was last set up, and the offsets it reported. */

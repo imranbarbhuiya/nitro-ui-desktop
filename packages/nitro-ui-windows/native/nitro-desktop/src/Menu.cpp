@@ -146,8 +146,8 @@ void handleKey(const std::shared_ptr<Bar>& bar, const mux::Input::KeyRoutedEvent
   if (!host || renderer::SheetHost::topLayer(host)) return;
   const auto source = args.OriginalSource().try_as<mux::DependencyObject>();
   if (source && (renderer::inOverlayLayer(source) || renderer::isMenuNavigationKey(source, host, args.Key()))) return;
+  if (renderer::HybridWindow::altGrDown()) return;
   const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
-  if (down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && renderer::HybridWindow::layoutHasAltGr()) return;
   const UINT modifiers = (down(VK_CONTROL) ? MOD_CONTROL : 0) | (down(VK_MENU) ? MOD_ALT : 0) |
                          (down(VK_SHIFT) ? MOD_SHIFT : 0) | (down(VK_LWIN) || down(VK_RWIN) ? MOD_WIN : 0);
   const auto vk = static_cast<UINT>(args.Key());

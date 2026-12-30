@@ -292,6 +292,7 @@ void HybridTextInput::setText(const std::string& text) {
     return;
   }
   _pendingText.reset();
+  _textBeforeComposition.reset();
   replaceText(value);
   _knownText = value;
   _knownSelection = getSelectedTextRange();
@@ -636,7 +637,9 @@ void HybridTextInput::selectionChanged() {
 void HybridTextInput::compositionStarted(int32_t start, int32_t length) {
   _composing = true;
   // What the box shows now: _knownText follows TextChanged, which XAML raises later.
-  _textBeforeComposition = getText();
+  if (!_textBeforeComposition.has_value()) {
+    _textBeforeComposition = getText();
+  }
   _compositionStart = start;
   _compositionLength = length;
   emitSelection();
@@ -684,11 +687,13 @@ void HybridTextInput::compositionEnded() {
       return;
     }
     try {
-      const auto confirmed = input->getText();
-      if (const auto decided = input->filter(input->_textBeforeComposition, confirmed); decided.has_value()) {
-        const auto caret = input->_native->textBox.SelectionStart() + (utf16Length(*decided) - utf16Length(confirmed));
-        input->replaceText(*decided, caret);
-        input->textChanged();
+      if (const auto before = std::exchange(input->_textBeforeComposition, std::nullopt); before.has_value()) {
+        const auto confirmed = input->getText();
+        if (const auto decided = input->filter(*before, confirmed); decided.has_value()) {
+          const auto caret = input->_native->textBox.SelectionStart() + (utf16Length(*decided) - utf16Length(confirmed));
+          input->replaceText(*decided, caret);
+          input->textChanged();
+        }
       }
       if (auto pending = std::move(input->_pendingText); pending.has_value()) {
         input->_pendingText.reset();

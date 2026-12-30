@@ -43,6 +43,12 @@ public:
   static void setTestLayoutHasAltGr(std::optional<bool> hasAltGr);
   /** Whether the current keyboard layout has AltGr: a character it types with Ctrl+Alt (right Alt). */
   static bool layoutHasAltGr();
+  /**
+   Whether AltGr (right Alt on layouts that have it) is down. It arrives as left Ctrl and right Alt, but it types
+   characters (`@` on a German layout) and is not a modifier of shortcuts. On a layout without AltGr (US English), left
+   Ctrl with right Alt is Ctrl+Alt.
+   */
+  static bool altGrDown();
   /** Resizes the client area, in points at the current scale. */
   void resizeClient(double width, double height);
   /** Closes the native window. Only the host window signals runtime teardown. */
