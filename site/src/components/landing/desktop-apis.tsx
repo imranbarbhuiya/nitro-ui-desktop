@@ -63,8 +63,8 @@ export function DesktopApis() {
 					<h2 id="apis-title">Explore desktop APIs</h2>
 				</div>
 				<p>
-					Try an API in the macOS demo. In shared code, guard desktop calls with <code>isDesktopSupported()</code> and
-					AppKit controls with <code>isMacOS()</code>.
+					Try an API in the macOS demo. In shared code, guard desktop calls and native controls with{' '}
+					<code>isDesktopSupported()</code>, and macOS-only calls with <code>isMacOS()</code>.
 				</p>
 			</div>
 			<div className="api">
@@ -111,8 +111,9 @@ export function DesktopApis() {
 				</div>
 			</div>
 			<p className="controls-line">
-				On macOS, you can also use AppKit controls as React components, from <code>Button</code> and <code>Slider</code>{' '}
-				to <code>DatePicker</code>, <code>SourceList</code> and <code>WindowToolbar</code>.{' '}
+				You can also use AppKit controls on macOS and WinUI 3 controls on Windows as React components, from{' '}
+				<code>Button</code> and <code>Slider</code> to <code>DatePicker</code>, <code>SourceList</code> and{' '}
+				<code>WindowToolbar</code>.{' '}
 				<Link className="textlink" params={{ _splat: 'controls' }} to="/docs/$">
 					See all controls
 				</Link>{' '}

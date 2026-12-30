@@ -32,9 +32,16 @@ function Requirements({ windows }: { readonly windows: boolean }) {
 			<p>
 				Add the matching version of <code>nitro-ui-desktop</code> for{' '}
 				<Link className="textlink" params={{ _splat: 'desktop-apis' }} to="/docs/$">
-					windows, menus, tray icons and dialogs
+					windows, menus, tray icons, dialogs and native controls
 				</Link>
 				.
+			</p>
+			<p>
+				Your{' '}
+				<Link className="textlink" params={{ _splat: 'widgets' }} to="/docs/$">
+					iOS widgets
+				</Link>{' '}
+				run on the Windows 11 Widgets Board too, from the same files.
 			</p>
 			<div className="setup-links">
 				<a href={repositoryUrl + '/blob/main/packages/nitro-ui-windows/PARITY.md'}>Feature matrix ↗</a>

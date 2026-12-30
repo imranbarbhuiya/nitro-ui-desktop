@@ -79,7 +79,7 @@ function Live({
  * on the stage and names it for each platform; the live values can be clicked to change the app.
  */
 export function CodePanel({ app, onApp, onPreview, onPin, shown, device, snippet, onSource }: CodePanelProps) {
-	const isMac = device === 'mac';
+	const isDesktop = device === 'mac' || device === 'win';
 	const target = targets[app.target];
 	const nextTarget = () =>
 		onApp((state) => ({ ...state, target: order[(order.indexOf(state.target) + 1) % order.length] }));
@@ -225,7 +225,7 @@ export function CodePanel({ app, onApp, onPreview, onPin, shown, device, snippet
 			depth: 1,
 			code: (
 				<>
-					<Tag name={isMac ? 'SegmentedControl' : 'Pills'} own={!isMac} />
+					<Tag name={isDesktop ? 'SegmentedControl' : 'Pills'} own={!isDesktop} />
 					<Attr name="segments">{expr('views')}</Attr>
 				</>
 			),

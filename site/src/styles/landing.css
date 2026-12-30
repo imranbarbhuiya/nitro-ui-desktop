@@ -933,7 +933,7 @@
 		left: 28px;
 		right: auto;
 		bottom: 22px;
-		width: 168px;
+		width: 268px;
 		height: 34px;
 		padding: 0;
 		background: none;
@@ -948,6 +948,29 @@
 	.winui .capsule.stop {
 		background: #c42b1c;
 		color: #fff;
+	}
+	/* WinUI's ToggleSwitch: outlined when off, its knob dark on the light accent when on. */
+	.winui .switch {
+		width: 40px;
+		height: 20px;
+		border-radius: 10px;
+		background: var(--win-accent);
+	}
+	.winui .switch::after {
+		left: 24px;
+		top: 4px;
+		width: 12px;
+		height: 12px;
+		background: var(--win-accent-ink);
+		box-shadow: none;
+	}
+	.winui .switch.off {
+		background: none;
+		box-shadow: inset 0 0 0 1px var(--app-dim);
+	}
+	.winui .switch.off::after {
+		left: 4px;
+		background: var(--app-dim);
 	}
 
 	.sheen {
